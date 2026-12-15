@@ -88,25 +88,63 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
     let clear = a.f("clear").unwrap_or(0.0);
     let large = a.f("large").unwrap_or(f64::INFINITY);
     let run = a.f("run").unwrap_or(0.0);
+    let extra_when = a.when.is_some_and(|w| w.keys().any(|k| !matches!(k.as_str(), "kind" | "level" | "class" | "use" | "category" | "unit" | "large" | "fits")));
+    let need_tags = a.need_tags || a.when.is_none() || extra_when;
     let mut list = vec![];
     let mut group = 0;
     for (ii, it) in m.interiors.iter().enumerate() {
         let b = &m.buildings[it.building];
-        let outer_doors: Vec<P> = b.doors.iter().map(|d| p(d.p)).collect();
+        let category = b.business.first().map(|x| x.category.as_str()).unwrap_or("");
+        let b_ok = a.allows("class", &b.class) && a.allows("use", &b.use_) && a.allows("category", category);
+        let outer_doors: Vec<P> = if b_ok { b.doors.iter().map(|d| p(d.p)).collect() } else { vec![] };
         for (li, lvl) in it.levels.iter().enumerate() {
+            let l_ok = b_ok && a.allows("level", &lvl.kind);
+            if !l_ok {
+                group += lvl.rooms.iter().filter(|r| r.rings.first().is_some_and(|ring| ring.len() >= 4)).count();
+                continue;
+            }
             let z = b.base + lvl.z;
+            // pre-group doors by room index once per level instead of scanning all doors per room
+            let mut room_doors: Vec<Vec<P>> = vec![vec![]; lvl.rooms.len()];
+            for d in &lvl.doors {
+                let dp = p(d.p);
+                for &ri in &d.rooms {
+                    if let Some(slot) = room_doors.get_mut(ri) {
+                        slot.push(dp);
+                    }
+                }
+            }
             for (ri, room) in lvl.rooms.iter().enumerate() {
-                let Some(ring) = room.rings.first().map(|r| line(r)) else { continue };
-                if ring.len() < 4 {
+                if room.rings.first().is_none_or(|r| r.len() < 4) {
                     continue;
                 }
+                let g = group;
+                group += 1;
+                let unit_str = if room.unit.is_some() { "yes" } else { "no" };
+                if !a.allows("kind", &room.kind) || !a.allows("unit", unit_str) {
+                    continue;
+                }
+                let ring = line(&room.rings[0]);
                 let area = ring_area(&ring).abs();
-                let doors: Vec<P> = lvl.doors.iter().filter(|d| d.rooms.contains(&ri)).map(|d| p(d.p)).chain(outer_doors.iter().copied()).collect();
+                let large_str = if area >= large { "yes" } else { "no" };
+                if !a.allows("large", large_str) {
+                    continue;
+                }
+                let mut doors = std::mem::take(&mut room_doors[ri]);
+                doors.extend(outer_doors.iter().copied());
                 let host = Host::Room { interior: ii, level: li, room: ri };
                 let wall = wall_of(&ring, &doors, clear);
                 let fits = wall.is_some_and(|w| w.2 >= run);
+                let fits_str = if fits { "yes" } else { "no" };
+                if !a.allows("fits", fits_str) {
+                    continue;
+                }
                 let mut put = |q: P, dir: P| {
-                    let mut s = tags(Site::new(gx::add(q, gx::mul(dir, a.offset)), dir, group, 1.0), m, it, lvl, room, area, large, fits);
+                    let base = Site::new(gx::add(q, gx::mul(dir, a.offset)), dir, g, 1.0);
+                    let mut s = if need_tags { tags(base, m, it, lvl, room, area, large, fits) } else { base };
+                    if extra_when && a.when.is_some_and(|w| !super::selects(&s, w)) {
+                        return;
+                    }
                     s.z = z;
                     s.host = host;
                     list.push(s);
@@ -174,7 +212,6 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                         }
                     }
                 }
-                group += 1;
             }
         }
     }

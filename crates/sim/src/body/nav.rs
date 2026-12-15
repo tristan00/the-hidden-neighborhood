@@ -98,17 +98,57 @@ impl Nav {
             open: BinaryHeap::new(),
             rev_queue: Vec::new(),
         };
+        let apply_cell = |cells: &mut [Cell], c: usize, ground: f32, s_top: f32, s_gap: f32, gi: u8, is_building: bool, is_gate: bool| {
+            let top = (s_top - ground).max(0.0);
+            let cell_ref = &mut cells[c];
+            if top >= cell_ref.top {
+                cell_ref.top = top;
+                cell_ref.grip = gi;
+            }
+            if is_building {
+                cell_ref.flags |= BUILDING;
+                cell_ref.gap = 0.0;
+            } else {
+                cell_ref.gap = cell_ref.gap.min(s_gap);
+            }
+            if is_gate {
+                cell_ref.flags |= GATE;
+            }
+        };
+        let mut cells: Vec<usize> = Vec::new();
         for s in &w.list {
-            let gi = match nav.grips.iter().position(|g| *g == s.grip) {
-                Some(i) => i,
-                None => {
-                    nav.grips.push(s.grip.clone());
-                    nav.grips.len() - 1
+            let gi = if s.grip == "none" {
+                0u8
+            } else {
+                match nav.grips.iter().position(|g| g == s.grip) {
+                    Some(i) => i as u8,
+                    None => {
+                        nav.grips.push(s.grip.to_string());
+                        (nav.grips.len() - 1) as u8
+                    }
                 }
-            } as u8;
-            let mut cells = vec![];
+            };
+            let is_building = matches!(s.owner, Owner::Building(_));
+            let is_gate = matches!(s.owner, Owner::Gate(_));
+            let s_top = s.top as f32;
+            let s_gap = s.gap as f32;
             match &s.form {
+                Form::Disc { c, r } => {
+                    let i0 = ((c[0] - r - nav.origin[0]) * nav.inv_cell).floor().max(0.0) as usize;
+                    let j0 = ((c[1] - r - nav.origin[1]) * nav.inv_cell).floor().max(0.0) as usize;
+                    let i1 = (((c[0] + r - nav.origin[0]) * nav.inv_cell).floor().max(0.0) as usize).min(nav.n[0] - 1);
+                    let j1 = (((c[1] + r - nav.origin[1]) * nav.inv_cell).floor().max(0.0) as usize).min(nav.n[1] - 1);
+                    for j in j0..=j1 {
+                        let y = nav.origin[1] + (j as f64 + 0.5) * nav.cell;
+                        let row = j * nav.n[0];
+                        for i in i0..=i1 {
+                            let ground = w.ground([nav.origin[0] + (i as f64 + 0.5) * nav.cell, y]) as f32;
+                            apply_cell(&mut nav.cells, row + i, ground, s_top, s_gap, gi, is_building, is_gate);
+                        }
+                    }
+                }
                 Form::Ring { ring, .. } => {
+                    cells.clear();
                     let (lo, hi) = geom::bbox(ring.iter());
                     nav.each_cell(lo, hi, |c, p| {
                         if geom::inside(p, ring) {
@@ -125,38 +165,33 @@ impl Nav {
                             }
                         }
                     }
+                    let mut last_c = usize::MAX;
+                    for &c in &cells {
+                        if c == last_c {
+                            continue;
+                        }
+                        last_c = c;
+                        let ground = w.ground(nav.centre(c)) as f32;
+                        apply_cell(&mut nav.cells, c, ground, s_top, s_gap, gi, is_building, is_gate);
+                    }
                 }
                 Form::Line { a, b, half } => {
+                    cells.clear();
                     let l = geom::dist(*a, *b);
                     let k = (l / (cell * 0.5)).ceil().max(1.0) as usize;
                     for i in 0..=k {
                         let p = geom::lerp(*a, *b, i as f64 / k as f64);
                         nav.each_cell([p[0] - half, p[1] - half], [p[0] + half, p[1] + half], |c, _| cells.push(c));
                     }
-                }
-                Form::Disc { c, r } => nav.each_cell([c[0] - r, c[1] - r], [c[0] + r, c[1] + r], |k, _| cells.push(k)),
-            }
-            let mut last_c = usize::MAX;
-            for c in cells {
-                if c == last_c {
-                    continue;
-                }
-                last_c = c;
-                let ground = w.ground(nav.centre(c)) as f32;
-                let top = (s.top as f32 - ground).max(0.0);
-                let cell_ref = &mut nav.cells[c];
-                if top >= cell_ref.top {
-                    cell_ref.top = top;
-                    cell_ref.grip = gi;
-                }
-                if matches!(s.owner, Owner::Building(_)) {
-                    cell_ref.flags |= BUILDING;
-                    cell_ref.gap = 0.0;
-                } else {
-                    cell_ref.gap = cell_ref.gap.min(s.gap as f32);
-                }
-                if matches!(s.owner, Owner::Gate(_)) {
-                    cell_ref.flags |= GATE;
+                    let mut last_c = usize::MAX;
+                    for &c in &cells {
+                        if c == last_c {
+                            continue;
+                        }
+                        last_c = c;
+                        let ground = w.ground(nav.centre(c)) as f32;
+                        apply_cell(&mut nav.cells, c, ground, s_top, s_gap, gi, is_building, is_gate);
+                    }
                 }
             }
             for (d, _) in &s.doors {

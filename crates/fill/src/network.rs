@@ -141,7 +141,7 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
     let opt = toml::Table::new();
     let half = c.map.meta.half_size;
     let in_map = |q: P| half <= 0.0 || (q.x.abs() <= half && q.y.abs() <= half);
-    let lows = anchor::sites(c.map, &Args { name: "kerb_low", step: d.kerb_sample, offset: 0.0, opt: &opt })?;
+    let lows = anchor::sites(c.map, &Args { name: "kerb_low", step: d.kerb_sample, offset: 0.0, opt: &opt, when: None, need_tags: true })?;
     let lows: Vec<_> = lows.list.into_iter().filter(|s| in_map(s.p) && s.tags.get("class").is_some_and(|k| d.drain_classes.contains(k))).collect();
     if lows.is_empty() {
         c.ledger.gap("fill/network drains", "no terrain, or no kerb low points on draining streets");

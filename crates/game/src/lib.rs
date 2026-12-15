@@ -90,8 +90,9 @@ fn step(name: &str, c: &mut Ctx) -> Result<()> {
 
 /// the map a layer belongs to: its generator and a hash of its bytes as written
 pub fn map_id(map: &Map) -> Result<String> {
-    let bytes = serde_json::to_vec(map)?;
-    Ok(format!("{} {}", map.meta.generated_by, rng::hash_bytes(&bytes)))
+    let mut w = rng::FnvWriter::default();
+    serde_json::to_writer(&mut w, map)?;
+    Ok(format!("{} {}", map.meta.generated_by, w.finish_hex()))
 }
 
 /// a module's definition file, `defs/game/<name>.toml`

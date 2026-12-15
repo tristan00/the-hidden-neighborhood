@@ -10,6 +10,7 @@ use anyhow::Result;
 use map::game::GameLayer;
 use map::schema::Map;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// what the bodies present are doing: activity name -> count
 fn doing(sim: &Sim, wild: bool) -> BTreeMap<String, usize> {
@@ -22,11 +23,11 @@ fn doing(sim: &Sim, wild: bool) -> BTreeMap<String, usize> {
 
 /// the kingdoms' animals from their dens, from local midnight: every activity change logged, a
 /// summary each summary_s
-pub fn kingdoms(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
+pub fn kingdoms(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
     let mut sp = spec(map, true, vec![]);
     sp.bare = false;
-    let mut sim = Sim::new(map.clone(), layer.clone(), sp)?;
+    let mut sim = Sim::new(Arc::clone(map), Arc::clone(layer), sp)?;
     sim.watch = true;
     let animals = sim.agents.iter().filter(|a| a.den.is_some()).count();
     let starts: Vec<_> = sim.agents.iter().map(|a| a.body.p).collect();
@@ -80,19 +81,19 @@ pub fn kingdoms(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result
 
 /// week_runs seeds in parallel, each over week_days days: fast-forward to week_hour, run live for
 /// week_live_s, and count who is home, out of the neighbourhood and abroad
-pub fn week(map: &Map, layer: &GameLayer, lines: &mut Vec<String>) -> Result<bool> {
+pub fn week(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Result<bool> {
     let sc = &def().scenario;
-    let map = std::sync::Arc::new(map.clone());
     let runs: Vec<Result<Vec<String>>> = std::thread::scope(|s| {
         let hs: Vec<_> = (0..sc.week_runs)
             .map(|seed| {
-                let map = std::sync::Arc::clone(&map);
+                let map = Arc::clone(map);
+                let layer = Arc::clone(layer);
                 s.spawn(move || -> Result<Vec<String>> {
                     let mut sp = spec(&map, false, vec![]);
                     sp.bare = false;
                     sp.seed = seed;
                     sp.start = start_at(&map, map::units::NOON_HOUR);
-                    let mut sim = Sim::new(map, layer.clone(), sp)?;
+                    let mut sim = Sim::new(map, layer, sp)?;
                     let mut out = vec![];
                     for day in 0..sc.week_days {
                         let target = day as f64 * crate::clock::Clock::day_secs() + sc.week_hour * crate::clock::Clock::hour_secs();

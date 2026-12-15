@@ -22,10 +22,14 @@ struct Def {
 pub fn run(c: &mut Ctx) -> Result<()> {
     let d: Def = defs::load("fill/furnish")?;
     let mut check = Check::new(c.map);
+    let keep_placed: std::collections::BTreeSet<&str> = d.row.iter().filter(|r| !r.with.is_empty()).map(|r| r.with.as_str()).collect();
     let mut placed = BTreeMap::new();
     for row in &d.row {
-        let got = place::place_row(c, row, &mut check, None, &placed)?;
-        placed.entry(row.name.clone()).or_insert_with(Vec::new).extend(got);
+        let keep = keep_placed.contains(row.name.as_str());
+        let got = place::place_row(c, row, &mut check, None, &placed, keep)?;
+        if keep {
+            placed.entry(row.name.clone()).or_insert_with(Vec::new).extend(got);
+        }
     }
     Ok(())
 }

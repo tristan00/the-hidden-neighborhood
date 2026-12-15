@@ -23,16 +23,20 @@ pub fn draw(b: &mut Builder, bl: &Building, kit: &Kit, unknown: &mut BTreeMap<St
     for e in &bl.elements {
         let on_wall = format!("wall/{}", e.kind);
         let kind = if kit.table.kind.contains_key(&on_wall) { on_wall } else { e.kind.clone() };
-        let mut nums: BTreeMap<String, f64> = e.attrs.iter().filter_map(|(k, v)| v.trim().parse::<f64>().ok().map(|x| (k.clone(), x))).collect();
-        for (k, v) in ["w", "d", "h"].iter().zip(e.size) {
-            nums.insert(k.to_string(), v);
+        let mut nums = BTreeMap::new();
+        for (k, v) in &e.attrs {
+            if let Ok(x) = v.trim().parse::<f64>() {
+                if !matches!(k.as_str(), "w" | "d" | "h") {
+                    nums.insert(k.clone(), x);
+                }
+            }
         }
         if let Some(f) = bl.floor {
             nums.insert("floor_h".into(), f);
         }
         if e.z <= 0.05 {
             if let (Some(g), Some(bg)) = (b.ground(), bl.ground) {
-                let drop = kit.footprint_drop(g, &kind, e.p, e.dir, &nums, false, bg + e.z);
+                let drop = kit.footprint_drop(g, &kind, e.p, e.dir, e.size, false, bg + e.z);
                 if drop > 0.0 {
                     nums.insert("drop".into(), drop);
                 }
@@ -42,7 +46,7 @@ pub fn draw(b: &mut Builder, bl: &Building, kit: &Kit, unknown: &mut BTreeMap<St
             [r, g, bb] => Some([*r, *g, *bb]),
             _ => None,
         };
-        let t = Thing { p: e.p, out: e.dir, z: e.z, nums, attrs: &e.attrs, colour, text: &e.text };
+        let t = Thing { p: e.p, out: e.dir, z: e.z, size: e.size, nums, attrs: &e.attrs, colour, text: &e.text };
         if !kit.draw(b, &kind, &t).map_err(|err| anyhow!("defs/render/parts.toml {err}"))? {
             *unknown.entry(kind).or_default() += 1;
         }

@@ -106,7 +106,7 @@ pub fn pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<
     unknown(map, &d);
     let kit = element::load()?;
     let inside: BTreeMap<usize, &map::layers::Interior> = map.interiors.iter().map(|it| (it.building, it)).collect();
-    let chunk_size = 16usize;
+    let chunk_size = 2usize;
     let batches: Vec<(Vec<Piece>, BTreeMap<String, usize>, BTreeMap<String, usize>)> = map
         .buildings
         .par_chunks(chunk_size)

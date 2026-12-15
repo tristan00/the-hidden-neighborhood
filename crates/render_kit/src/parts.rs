@@ -119,7 +119,9 @@ pub struct Thing<'a> {
     pub out: Pt,
     /// the height of its foot over the ground (or over the stand the builder is set to)
     pub z: f64,
-    /// stated measures: h, w, d and numeric attributes; what is missing comes from the kind's size
+    /// direct [w, d, h] measures (<= 0.0 falls back to `nums` or the kind's default size)
+    pub size: [f64; 3],
+    /// further stated numeric attributes; empty for common props/furniture (avoids BTreeMap alloc)
     pub nums: BTreeMap<String, f64>,
     pub attrs: &'a BTreeMap<String, String>,
     pub colour: Option<Rgb>,
@@ -136,10 +138,10 @@ impl Kit {
     /// the terrain drop from `base_z` down to the lowest corner of a thing's footprint (`w` wide
     /// across `out`, `y0..=y1` along `out`), so props and building steps on sloped hillsides can
     /// extend their plinths/posts cleanly into the earth without floating
-    pub fn footprint_drop(&self, g: &crate::Grid, kind: &str, p: Pt, out: Pt, nums: &BTreeMap<String, f64>, centered: bool, base_z: f64) -> f64 {
-        let Some(k) = self.table.kind.get(kind) else { return 0.0 };
-        let w = nums.get("w").copied().filter(|v| *v > 0.0).unwrap_or(k.size[0]);
-        let d = nums.get("d").copied().filter(|v| *v > 0.0).unwrap_or(k.size[1]);
+    pub fn footprint_drop(&self, g: &crate::Grid, kind: &str, p: Pt, out: Pt, size: [f64; 3], centered: bool, base_z: f64) -> f64 {
+        let Some(k) = self.table.kind.get(kind).filter(|k| k.vars.contains_key("drop")) else { return 0.0 };
+        let w = if size[0] > 0.0 { size[0] } else { k.size[0] };
+        let d = if size[1] > 0.0 { size[1] } else { k.size[1] };
         if w <= 0.0 && d <= 0.0 {
             return 0.0;
         }
@@ -170,7 +172,7 @@ impl Kit {
         let none = BTreeMap::new();
         for (name, k) in &self.table.kind {
             let mut b = Builder::new(None);
-            let t = Thing { p: [0.0, 0.0], out: [0.0, 1.0], z: 0.0, nums: BTreeMap::new(), attrs: &none, colour: None, text: "A" };
+            let t = Thing { p: [0.0, 0.0], out: [0.0, 1.0], z: 0.0, size: [0.0; 3], nums: BTreeMap::new(), attrs: &none, colour: None, text: "A" };
             for parts in std::iter::once(&k.parts).chain(k.form.values()) {
                 for part in parts {
                     self.part(&mut b, k, part, &t).map_err(|e| format!("parts: [kind.{name}] {} part: {e}", part.shape))?;
@@ -206,16 +208,31 @@ impl Kit {
                 return Ok(());
             }
         }
-        let size = |n: &str| match n {
-            "w" => Some(k.size[0]),
-            "d" => Some(k.size[1]),
-            "h" => Some(k.size[2]),
-            _ => k.vars.get(n).copied(),
+        let resolve_dim = |direct: f64, key: &str, fallback: f64| -> f64 {
+            if direct > 0.0 {
+                direct
+            } else if !t.nums.is_empty() {
+                t.nums.get(key).copied().filter(|v| *v > 0.0).unwrap_or(fallback)
+            } else {
+                fallback
+            }
         };
-        let stated = |n: &str| t.nums.get(n).copied().filter(|v| *v > 0.0).or_else(|| size(n));
+        let dw = resolve_dim(t.size[0], "w", k.size[0]);
+        let dd = resolve_dim(t.size[1], "d", k.size[1]);
+        let dh = resolve_dim(t.size[2], "h", k.size[2]);
+        let extra = |n: &str| {
+            if !t.nums.is_empty() {
+                if let Some(&v) = t.nums.get(n) {
+                    if v > 0.0 {
+                        return Some(v);
+                    }
+                }
+            }
+            k.vars.get(n).copied()
+        };
         let (n, step) = match &part.repeat {
             Some(r) => {
-                let ev = |v: &V| v.of(&stated);
+                let ev = |v: &V| v.eval_fast(dw, dd, dh, None, &extra);
                 (ev(&r.n)?.floor().max(0.0) as usize, [ev(&r.step[0])?, ev(&r.step[1])?, ev(&r.step[2])?])
             }
             None => (1, [0.0; 3]),
@@ -232,12 +249,10 @@ impl Kit {
         let za: P3 = [0.0, 0.0, 1.0];
         let neg = |v: P3| [-v[0], -v[1], -v[2]];
         for i in 0..n {
-            let var = |name: &str| if name == "i" { Some(i as f64) } else { stated(name) };
-            let ev = |v: &V| v.of(&var);
+            let ev = |v: &V| v.eval_fast(dw, dd, dh, Some(i as f64), &extra);
             let at = [ev(&part.at[0])?, ev(&part.at[1])?, ev(&part.at[2])?];
             let sz = [ev(&part.size[0])?, ev(&part.size[1])?, ev(&part.size[2])?];
             let (r, r1) = (ev(&part.r)?, ev(&part.r1)?);
-            let path: Vec<P3> = part.path.iter().map(|q| Ok([ev(&q[0])?, ev(&q[1])?, ev(&q[2])?])).collect::<Result<_, String>>()?;
             let turn = ev(&part.turn)?;
             let o = [at[0] + step[0] * i as f64, at[1] + step[1] * i as f64, at[2] + step[2] * i as f64];
             let (z0, z1) = (t.z + o[2], t.z + o[2] + sz[2]);
@@ -254,11 +269,23 @@ impl Kit {
                 }
                 "blob" => {
                     // an ellipsoid: r across, sz[2] tall, from its foot
-                    let outline: Vec<[f64; 2]> = (0..=sides / 2).map(|k| {
-                        let a = std::f64::consts::PI * k as f64 / (sides / 2).max(1) as f64;
-                        [(1.0 - a.cos()) / 2.0, a.sin()]
-                    }).collect();
-                    b.revolve(w2(o), r, z0, z1, &outline, sides, &paint);
+                    let half = (sides / 2).max(1);
+                    let mut stack_buf = [[0.0f64; 2]; 17];
+                    if half < stack_buf.len() {
+                        for k in 0..=half {
+                            let a = std::f64::consts::PI * k as f64 / half as f64;
+                            stack_buf[k] = [(1.0 - a.cos()) / 2.0, a.sin()];
+                        }
+                        b.revolve(w2(o), r, z0, z1, &stack_buf[..=half], sides, &paint);
+                    } else {
+                        let outline: Vec<[f64; 2]> = (0..=half)
+                            .map(|k| {
+                                let a = std::f64::consts::PI * k as f64 / half as f64;
+                                [(1.0 - a.cos()) / 2.0, a.sin()]
+                            })
+                            .collect();
+                        b.revolve(w2(o), r, z0, z1, &outline, sides, &paint);
+                    }
                 }
                 "disc" => {
                     let (u, v) = match part.axis.as_str() {
@@ -280,8 +307,9 @@ impl Kit {
                 }
                 "tube" => {
                     let mut prev = w(o);
-                    for q in &path {
-                        let next = w([q[0] + step[0] * i as f64, q[1] + step[1] * i as f64, q[2] + step[2] * i as f64]);
+                    for q in &part.path {
+                        let pq = [ev(&q[0])?, ev(&q[1])?, ev(&q[2])?];
+                        let next = w([pq[0] + step[0] * i as f64, pq[1] + step[1] * i as f64, pq[2] + step[2] * i as f64]);
                         b.tube(prev, next, r, sides, &paint);
                         prev = next;
                     }
@@ -343,13 +371,18 @@ mod tests {
         }
         let g = crate::Grid { cell: 1.0, x0: 0.0, y0: 0.0, nx, ny, z: Arc::from(z) };
         let mut kind = BTreeMap::new();
-        kind.insert("shed".into(), Kind { size: [2.0, 2.0, 2.2], material: "wall".into(), ..Default::default() });
+        kind.insert("shed".into(), Kind { size: [2.0, 2.0, 2.2], material: "wall".into(), vars: BTreeMap::from([("drop".into(), 0.0)]), ..Default::default() });
+        kind.insert("post".into(), Kind { size: [2.0, 2.0, 2.2], material: "wall".into(), ..Default::default() });
         let kit = Kit { table: Table { sides: 8, text_lift: 0.004, unknown: "shed".into(), kind }, font: Font::default() };
-        let nums = BTreeMap::new();
-        let drop = kit.footprint_drop(&g, "shed", [5.0, 5.0], [0.0, 1.0], &nums, true, g.at([5.0, 5.0]));
+        let drop = kit.footprint_drop(&g, "shed", [5.0, 5.0], [0.0, 1.0], [0.0; 3], true, g.at([5.0, 5.0]));
         assert!((drop - 0.5).abs() < 1e-4, "expected 0.5 m downhill drop across 2 m width, got {drop}");
+        // explicit width overrides kind default
+        let wide_drop = kit.footprint_drop(&g, "shed", [5.0, 5.0], [0.0, 1.0], [4.0, 2.0, 2.2], true, g.at([5.0, 5.0]));
+        assert!((wide_drop - 1.0).abs() < 1e-4, "expected 1.0 m downhill drop across 4 m width, got {wide_drop}");
+        // kinds without a `drop` var skip terrain sampling and return zero
+        assert_eq!(kit.footprint_drop(&g, "post", [5.0, 5.0], [0.0, 1.0], [0.0; 3], true, g.at([5.0, 5.0])), 0.0);
         // flat grid produces zero drop
         let flat = crate::Grid { cell: 1.0, x0: 0.0, y0: 0.0, nx: 4, ny: 4, z: Arc::from(vec![3.0; 16]) };
-        assert_eq!(kit.footprint_drop(&flat, "shed", [2.0, 2.0], [0.0, 1.0], &nums, true, 3.0), 0.0);
+        assert_eq!(kit.footprint_drop(&flat, "shed", [2.0, 2.0], [0.0, 1.0], [0.0; 3], true, 3.0), 0.0);
     }
 }

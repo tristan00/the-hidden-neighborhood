@@ -60,16 +60,23 @@ pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs, k
 /// piece floats outside multi-part setbacks or pokes through sloped roofs
 fn furniture(b: &mut Builder, lvl: &Level, floor: f64, under: Option<&crate::inside::Under>, kit: &Kit, unknown: &mut BTreeMap<String, usize>, d: &Def) -> Result<()> {
     for p in &lvl.furniture {
-        let mut nums: BTreeMap<String, f64> = p.attrs.iter().filter_map(|(k, v)| v.trim().parse::<f64>().ok().map(|x| (k.clone(), x))).collect();
-        nums.insert("h".into(), p.height);
-        for (from, to) in [("width", "w"), ("depth", "d")] {
-            if let Some(v) = nums.get(from).copied() {
-                nums.insert(to.into(), v);
+        let mut size = [0.0, 0.0, p.height];
+        let mut nums = BTreeMap::new();
+        for (k, v) in &p.attrs {
+            if let Ok(x) = v.trim().parse::<f64>() {
+                match k.as_str() {
+                    "width" | "w" => size[0] = x,
+                    "depth" | "d" => size[1] = x,
+                    "h" => {}
+                    _ => {
+                        nums.insert(k.clone(), x);
+                    }
+                }
             }
         }
         let def_size = kit.table.kind.get(&p.kind).map_or([0.6, 0.6, 0.8], |k| k.size);
-        let fw = nums.get("w").copied().filter(|v| *v > 0.0).unwrap_or(def_size[0]);
-        let fd = nums.get("d").copied().filter(|v| *v > 0.0).unwrap_or(def_size[1]);
+        let fw = if size[0] > 0.0 { size[0] } else { def_size[0] };
+        let fd = if size[1] > 0.0 { size[1] } else { def_size[1] };
         let fh = if p.height > 0.0 { p.height } else { def_size[2] };
         let half = (fw.hypot(fd) * 0.5).max(0.15);
         let ceiling_mount = p.attrs.get("mount").is_some_and(|m| m == "ceiling");
@@ -88,7 +95,7 @@ fn furniture(b: &mut Builder, lvl: &Level, floor: f64, under: Option<&crate::ins
             }
             floor
         };
-        let t = Thing { p: p.p, out: [p.yaw.sin(), p.yaw.cos()], z, nums, attrs: &p.attrs, colour: p.attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
+        let t = Thing { p: p.p, out: [p.yaw.sin(), p.yaw.cos()], z, size, nums, attrs: &p.attrs, colour: p.attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
         if !kit.draw(b, &p.kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
             *unknown.entry(p.kind.clone()).or_default() += 1;
         }
@@ -170,10 +177,12 @@ fn walls(b: &mut Builder, lvl: &Level, z: f64, under: Option<&crate::inside::Und
             let Some((u, len)) = dir(a, c) else { continue };
             let at = |s: f64| -> Pt { [a[0] + u[0] * s, a[1] + u[1] * s] };
             // the doors on this segment, as spans along it, and their heads
+            let (x0, x1) = (a[0].min(c[0]) - w.thickness, a[0].max(c[0]) + w.thickness);
+            let (y0, y1) = (a[1].min(c[1]) - w.thickness, a[1].max(c[1]) + w.thickness);
             let mut cuts: Vec<(f64, f64, f64)> = lvl
                 .doors
                 .iter()
-                .filter(|dr| render_kit::plane::seg_dist(dr.p, a, c) <= w.thickness)
+                .filter(|dr| dr.p[0] >= x0 && dr.p[0] <= x1 && dr.p[1] >= y0 && dr.p[1] <= y1 && render_kit::plane::seg_dist(dr.p, a, c) <= w.thickness)
                 .map(|dr| {
                     let s = (dr.p[0] - a[0]) * u[0] + (dr.p[1] - a[1]) * u[1];
                     (s - dr.width / 2.0, s + dr.width / 2.0, if dr.height > 0.0 { z + dr.height } else { top })

@@ -66,8 +66,11 @@ fn main() -> Result<()> {
     defs.materials.check()?;
     let (mut a, map, map_text) = shots::args::parse(&argv, &root, &defs)?;
     let map = Arc::new(map);
-    let game_loaded = shots::args::read_game(&a.map)?;
-    let files_hash = game_loaded.as_ref().map(|(_, gt)| sim::replay::log::files(&map_text, gt));
+    let game_loaded = shots::args::read_game(&a.map, a.shots.is_some())?;
+    let files_hash = match (map_text.as_deref(), game_loaded.as_ref().and_then(|(_, gt)| gt.as_deref())) {
+        (Some(mt), Some(gt)) => Some(sim::replay::log::files(mt, gt)),
+        _ => None,
+    };
     drop(map_text);
     let mut layer = game_loaded.map(|(g, _)| g);
     let ground = |c: &mut Cam| c.ground = map.terrain.as_ref().map_or(0.0, |t| t.at([c.x, c.y]));

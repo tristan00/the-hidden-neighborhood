@@ -19,43 +19,83 @@ pub fn load() -> Result<Kit> {
 }
 
 /// the row a prop is drawn by
-fn key<'a>(kit: &Kit, p: &'a Prop) -> String {
-    let typed = format!("{}/{}", p.kind, p.text);
-    if !p.text.is_empty() && kit.table.kind.contains_key(&typed) {
-        typed
-    } else {
-        p.kind.clone()
+fn key<'a>(kit: &Kit, p: &'a Prop) -> std::borrow::Cow<'a, str> {
+    if !p.text.is_empty() {
+        let typed = format!("{}/{}", p.kind, p.text);
+        if kit.table.kind.contains_key(&typed) {
+            return std::borrow::Cow::Owned(typed);
+        }
     }
+    std::borrow::Cow::Borrowed(p.kind.as_str())
 }
 
-/// a thing's measures: its height and every attribute that reads as a number
-pub fn measures(h: f64, attrs: &BTreeMap<String, String>) -> BTreeMap<String, f64> {
-    let mut nums: BTreeMap<String, f64> = attrs.iter().filter_map(|(k, v)| v.trim().parse::<f64>().ok().map(|x| (k.clone(), x))).collect();
-    nums.insert("h".into(), h);
-    nums
+/// a thing's measures: direct `[w, d, h]` plus any extra numeric attributes (empty BTreeMap when none)
+fn measures_parts(h: f64, attrs: &BTreeMap<String, String>) -> ([f64; 3], BTreeMap<String, f64>) {
+    let mut size = [0.0, 0.0, h];
+    let mut nums = BTreeMap::new();
+    for (k, v) in attrs {
+        if let Ok(x) = v.trim().parse::<f64>() {
+            match k.as_str() {
+                "w" => size[0] = x,
+                "d" => size[1] = x,
+                "h" => {}
+                _ => {
+                    nums.insert(k.clone(), x);
+                }
+            }
+        }
+    }
+    (size, nums)
 }
 
 pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &std::collections::BTreeSet<usize>) -> Result<()> {
-    let mut unknown = BTreeMap::<String, usize>::new();
-    for (_, p) in map.props.iter().enumerate().filter(|(i, p)| !vehicles.contains(&p.kind) && !skip.contains(i)) {
-        let foot = b.ground().map(|g| g.at(p.p));
-        b.stand(foot);
-        let kind = key(kit, p);
-        // yaw is the compass bearing the prop faces
-        let out = [p.yaw.sin(), p.yaw.cos()];
-        let mut nums = measures(p.height, &p.attrs);
-        if let (Some(g), Some(z0)) = (b.ground(), foot) {
-            let drop = kit.footprint_drop(g, &kind, p.p, out, &nums, true, z0);
-            if drop > 0.0 {
-                nums.insert("drop".into(), drop);
+    use rayon::prelude::*;
+    let ground = b.ground().cloned();
+    let chunk_size = 1024usize;
+    let batches: Vec<(Vec<render_kit::Piece>, BTreeMap<String, usize>)> = map
+        .props
+        .par_chunks(chunk_size)
+        .enumerate()
+        .map(|(ci, slice)| -> Result<(Vec<render_kit::Piece>, BTreeMap<String, usize>)> {
+            let mut local = Builder::new(ground.clone());
+            let mut unknown = BTreeMap::<String, usize>::new();
+            let base = ci * chunk_size;
+            for (k, p) in slice.iter().enumerate() {
+                let i = base + k;
+                if vehicles.contains(&p.kind) || skip.contains(&i) {
+                    continue;
+                }
+                let foot = local.ground().map(|g| g.at(p.p));
+                local.stand(foot);
+                let kind = key(kit, p);
+                // yaw is the compass bearing the prop faces
+                let out = [p.yaw.sin(), p.yaw.cos()];
+                let (size, mut nums) = measures_parts(p.height, &p.attrs);
+                if let (Some(g), Some(z0)) = (local.ground(), foot) {
+                    let drop = kit.footprint_drop(g, &kind, p.p, out, size, true, z0);
+                    if drop > 0.0 {
+                        nums.insert("drop".into(), drop);
+                    }
+                }
+                let colour = p.attrs.get("colour").and_then(|c| map::colour::parse(c));
+                let t = Thing { p: p.p, out, z: 0.0, size, nums, attrs: &p.attrs, colour, text: "" };
+                if !kit.draw(&mut local, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
+                    *unknown.entry(kind.into_owned()).or_default() += 1;
+                }
             }
+            local.stand(None);
+            Ok((local.finish(), unknown))
+        })
+        .collect::<Result<_>>()?;
+    let mut unknown = BTreeMap::<String, usize>::new();
+    for (pieces, unk) in batches {
+        for piece in pieces {
+            b.add(piece);
         }
-        let t = Thing { p: p.p, out, z: 0.0, nums, attrs: &p.attrs, colour: p.attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
-        if !kit.draw(b, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
-            *unknown.entry(kind).or_default() += 1;
+        for (k, v) in unk {
+            *unknown.entry(k).or_default() += v;
         }
     }
-    b.stand(None);
     report(&unknown, "props");
     Ok(())
 }
@@ -73,7 +113,8 @@ pub fn one(b: &mut Builder, p: &Prop, kit: &Kit, open: bool, tipped: bool) -> Re
     let foot = b.ground().map_or(0.0, |g| g.at(p.p));
     let mut own = Builder::new(None);
     let out = [p.yaw.sin(), p.yaw.cos()];
-    let t = Thing { p: [0.0, 0.0], out, z: 0.0, nums: measures(p.height, &attrs), attrs: &attrs, colour: attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
+    let (size, nums) = measures_parts(p.height, &attrs);
+    let t = Thing { p: [0.0, 0.0], out, z: 0.0, size, nums, attrs: &attrs, colour: attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
     kit.draw(&mut own, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))?;
     // turned a quarter about the horizontal axis across its facing, its top falling back: what
     // pointed up points back, what pointed out points up; then set down on its lowest point
@@ -110,7 +151,7 @@ pub fn dens(b: &mut Builder, game: &GameLayer, kit: &Kit) -> Result<()> {
     for d in &game.dens {
         b.stand(b.ground().map(|g| g.at(d.p)));
         let kind = format!("den/{}", d.kind);
-        let t = Thing { p: d.p, out: [0.0, 1.0], z: d.z, nums: BTreeMap::new(), attrs: &none, colour: None, text: "" };
+        let t = Thing { p: d.p, out: [0.0, 1.0], z: d.z, size: [0.0; 3], nums: BTreeMap::new(), attrs: &none, colour: None, text: "" };
         if !kit.draw(b, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
             *unknown.entry(kind).or_default() += 1;
         }

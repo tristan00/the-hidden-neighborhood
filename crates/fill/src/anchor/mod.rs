@@ -82,6 +82,10 @@ pub struct Args<'a> {
     pub offset: f64,
     /// anchor options from the table row (`at`)
     pub opt: &'a toml::Table,
+    /// optional `when` filter from the row so anchors can reject unmatched features before building sites
+    pub when: Option<&'a BTreeMap<String, Vec<String>>>,
+    /// whether the caller reads `Site.tags` after filtering (e.g. `@tag` attrs or `with`)
+    pub need_tags: bool,
 }
 
 impl Args<'_> {
@@ -90,6 +94,14 @@ impl Args<'_> {
     }
     pub fn f(&self, k: &str) -> Option<f64> {
         self.opt.get(k).and_then(crate::common::num)
+    }
+    /// whether `when` allows value `v` for tag key `k`
+    #[inline]
+    pub fn allows(&self, k: &str, v: &str) -> bool {
+        match self.when.and_then(|w| w.get(k)) {
+            Some(vals) => vals.iter().any(|x| x == v || x.strip_prefix('!').is_some_and(|n| n != v) || x == "*" && !v.is_empty()),
+            None => true,
+        }
     }
 }
 
@@ -100,7 +112,12 @@ pub const FAMILIES: &[Family] = &[street::sites, lot::sites, building::sites, ar
 
 pub fn sites(m: &Map, a: &Args) -> Result<Sites> {
     for f in FAMILIES {
-        if let Some(s) = f(m, a) {
+        if let Some(mut s) = f(m, a) {
+            if let Some(w) = a.when {
+                if !matches!(a.name, "area" | "room_wall" | "room_opposite" | "room_centre" | "room_corner" | "room_grid") {
+                    s.list.retain(|x| selects(x, w));
+                }
+            }
             return Ok(s);
         }
     }

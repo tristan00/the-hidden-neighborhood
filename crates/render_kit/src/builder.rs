@@ -253,18 +253,35 @@ impl Builder {
                 [nr / l, nz / l]
             })
             .collect();
+        let mut sc_buf = [[0.0f64; 2]; 33];
+        let sc_vec;
+        let sc: &[[f64; 2]] = if seg < sc_buf.len() {
+            for i in 0..=seg {
+                let (s, co) = (std::f64::consts::TAU * i as f64 / seg as f64).sin_cos();
+                sc_buf[i] = [co, s];
+            }
+            &sc_buf[..=seg]
+        } else {
+            sc_vec = (0..=seg)
+                .map(|i| {
+                    let (s, co) = (std::f64::consts::TAU * i as f64 / seg as f64).sin_cos();
+                    [co, s]
+                })
+                .collect::<Vec<_>>();
+            &sc_vec
+        };
         let at = |k: usize, i: usize| -> P3 {
-            let a = std::f64::consts::TAU * i as f64 / seg as f64;
+            let [ca, sa] = sc[i];
             let [t, s] = outline[k];
-            [c[0] + r * s * a.cos(), c[1] + r * s * a.sin(), z0 + t * h]
+            [c[0] + r * s * ca, c[1] + r * s * sa, z0 + t * h]
         };
         let nrm = |k: usize, i: usize| -> P3 {
             let [nr, nz] = ring_n[k];
             if outline[k][1] <= 0.0 && nz.abs() > 0.7 {
                 return [0.0, 0.0, nz.signum()];
             }
-            let a = std::f64::consts::TAU * i as f64 / seg as f64;
-            [nr * a.cos(), nr * a.sin(), nz]
+            let [ca, sa] = sc[i];
+            [nr * ca, nr * sa, nz]
         };
         for k in 0..outline.len() - 1 {
             for i in 0..seg {

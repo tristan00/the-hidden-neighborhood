@@ -343,10 +343,34 @@ pub fn obb(m: &MultiPolygon) -> Option<(P, P, f64, f64)> {
 
 
 /// Segments indexed on a grid, for nearest and ray queries.
+#[derive(Default)]
+pub struct GridHasher(u64);
+
+impl std::hash::Hasher for GridHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(0x517cc1b727220a95);
+        }
+    }
+    #[inline]
+    fn write_i64(&mut self, i: i64) {
+        self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517cc1b727220a95);
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// fast non-cryptographic map for integer grid keys
+pub type GridMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<GridHasher>>;
+
 pub struct SegIndex {
     pub segs: Vec<(P, P, usize)>,
-    grid: HashMap<(i64, i64), Vec<usize>>,
+    grid: GridMap<(i64, i64), Vec<usize>>,
     cell: f64,
+    inv_cell: f64,
 }
 
 impl Default for SegIndex {
@@ -357,11 +381,12 @@ impl Default for SegIndex {
 
 impl SegIndex {
     pub fn new() -> Self {
-        SegIndex { segs: vec![], grid: HashMap::new(), cell: gd().index_cell }
+        let cell = gd().index_cell;
+        SegIndex { segs: vec![], grid: GridMap::default(), cell, inv_cell: 1.0 / cell }
     }
     #[inline]
     fn key(&self, p: P) -> (i64, i64) {
-        ((p.x / self.cell).floor() as i64, (p.y / self.cell).floor() as i64)
+        ((p.x * self.inv_cell).floor() as i64, (p.y * self.inv_cell).floor() as i64)
     }
     pub fn add(&mut self, a: P, b: P, tag: usize) {
         let i = self.segs.len();
@@ -798,7 +823,7 @@ mod tests {
     #[test]
     fn seg_index_near_and_ray_match_brute_force() {
         crate::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
-        let mut idx = SegIndex { segs: vec![], grid: HashMap::new(), cell: 5.0 };
+        let mut idx = SegIndex { segs: vec![], grid: GridMap::default(), cell: 5.0, inv_cell: 0.2 };
         idx.add(P { x: 2.0, y: -3.0 }, P { x: 2.0, y: 8.0 }, 1);
         idx.add(P { x: -4.0, y: 5.0 }, P { x: 12.0, y: 5.0 }, 2);
         idx.add(P { x: 10.0, y: 0.0 }, P { x: 15.0, y: 15.0 }, 3);
