@@ -104,11 +104,11 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let all: Vec<(usize, Stair)> = it.levels.iter().enumerate().flat_map(|(k, l)| l.stairs.iter().map(move |s| (k, s.clone()))).collect();
             for li in 0..it.levels.len() {
                 let sg = stair_ground(&all, li);
-                let (tidied, cached_spans) = behind_dead_ends(it, li, first, b, &sg, &d, &fp, &prog);
+                let (tidied, cached_spans, cached_all) = behind_dead_ends(it, li, first, b, &sg, &d, &fp, &prog);
                 t.tidied += tidied;
-                let roots = roots(it, li, first, b, &sg, &d, &fp);
+                let roots = roots(it, li, first, b, &sg, cached_all.as_deref(), &d, &fp);
                 let lvl = &mut it.levels[li];
-                let (doors, unreached, through) = doors(lvl, li, &roots, &sg, cached_spans, b, &d, &fp);
+                let (doors, unreached, through) = doors(lvl, li, &roots, &sg, cached_spans, cached_all, b, &d, &fp);
                 t.through += through;
                 t.openings += doors.iter().filter(|x| x.kind == "opening").count();
                 t.doors += doors.len();
@@ -154,18 +154,20 @@ pub fn run(c: &mut Ctx) -> Result<()> {
 /// as big as the corpus's rooms of the other kind (area p10), so the dead end lies at the end of
 /// the way; else the way goes through it (left to the door tree). Returns the rooms changed.
 #[allow(clippy::too_many_arguments)]
-fn behind_dead_ends(it: &mut Interior, li: usize, first: Option<usize>, b: &Building, stair: &MultiPolygon, d: &Def, fp: &FloorPlans, prog: &super::programme::Def) -> (usize, Option<Vec<Span>>) {
+fn behind_dead_ends(it: &mut Interior, li: usize, first: Option<usize>, b: &Building, stair: &MultiPolygon, d: &Def, fp: &FloorPlans, prog: &super::programme::Def) -> (usize, Option<Vec<Span>>, Option<Vec<Span>>) {
     let mut changed = 0;
     let mut tried: BTreeSet<(usize, usize)> = BTreeSet::new();
     let like = |k: &str| d.link_like.get(k).cloned().unwrap_or_else(|| k.to_string());
     let mut cached_spans: Option<Vec<Span>> = None;
+    let mut cached_all: Option<Vec<Span>> = None;
     for _ in 0..it.levels[li].rooms.len() {
-        let roots = roots(it, li, first, b, stair, d, fp);
-        let lvl = &mut it.levels[li];
-        let n = lvl.rooms.len();
+        let n = it.levels[li].rooms.len();
         if n < 2 {
-            return (changed, None);
+            return (changed, None, None);
         }
+        let all_spans = cached_all.take().unwrap_or_else(|| spans_with(&it.levels[li], stair, d, d.door.sample, true));
+        let roots = roots(it, li, first, b, stair, Some(&all_spans), d, fp);
+        let lvl = &mut it.levels[li];
         let dead = |i: usize| fp.room.get(&like(&lvl.rooms[i].kind)).is_some_and(|r| r.one_door >= d.dead_end_share);
         let cur_spans = cached_spans.take().unwrap_or_else(|| spans(lvl, stair, d, fp.door.inner_p50));
         // count rooms per unit so a multi-room dwelling does not enter via a dead end (bathroom)
@@ -217,41 +219,50 @@ fn behind_dead_ends(it: &mut Interior, li: usize, first: Option<usize>, b: &Buil
         let pair = cur_spans.iter().find_map(|s| {
             [(s.a, s.b), (s.b, s.a)].into_iter().find(|(dd, x)| reached.contains(dd) && dead(*dd) && !reached.contains(x) && lvl.rooms[*dd].unit == lvl.rooms[*x].unit && !tried.contains(&(*dd, *x)))
         });
-        let Some((dd, x)) = pair else { return (changed, Some(cur_spans)) };
+        let Some((dd, x)) = pair else { return (changed, Some(cur_spans), Some(all_spans)) };
         tried.insert((dd, x));
         let area = |i: usize| geo::Area::unsigned_area(&gx::poly_of(&lvl.rooms[i].rings));
         let p10 = |k: &str| fp.room.get(&like(k)).map(|r| r.area_p10).unwrap_or(f64::INFINITY);
         let (kd, kx) = (lvl.rooms[dd].kind.clone(), lvl.rooms[x].kind.clone());
-        if dead(x) || d.merge_behind.contains(&kx) {
+        let geom_changed = if dead(x) || d.merge_behind.contains(&kx) {
             let whole = gx::union_all(&[gx::poly_of(&lvl.rooms[dd].rings), gx::poly_of(&lvl.rooms[x].rings)]);
             if whole.0.len() != 1 {
                 cached_spans = Some(cur_spans);
+                cached_all = Some(all_spans);
                 continue;
             }
             lvl.rooms[dd].rings = gx::rings_of(&whole);
             lvl.rooms.remove(x);
+            true
         } else if area(dd) >= p10(&kx) && area(x) >= p10(&kd) {
             lvl.rooms[dd].kind = kx.clone();
             lvl.rooms[dd].floor = prog.floor_of(&kx);
             lvl.rooms[x].kind = kd.clone();
             lvl.rooms[x].floor = prog.floor_of(&kd);
             tried.clear();
+            cached_spans = Some(cur_spans);
+            cached_all = Some(all_spans);
+            false
         } else {
             cached_spans = Some(cur_spans);
+            cached_all = Some(all_spans);
             continue;
-        }
+        };
         changed += 1;
-        let outline = gx::poly_of(&lvl.outline);
-        lvl.walls = super::rooms::walls(&lvl.rooms, &outline).into_iter().map(|w| InnerWall { line: w.to_vec(), thickness: prog.wall, filled_by: super::rooms::NAME.into() }).collect();
+        if geom_changed {
+            let outline = gx::poly_of(&lvl.outline);
+            lvl.walls = super::rooms::walls(&lvl.rooms, &outline).into_iter().map(|w| InnerWall { line: w.to_vec(), thickness: prog.wall, filled_by: super::rooms::NAME.into() }).collect();
+        }
     }
-    (changed, cached_spans)
+    (changed, cached_spans, cached_all)
 }
 
 /// the rooms the ways on a level start from: one per connected room component of the level (so a
 /// single-part floor joins all its rooms internally, while each disconnected wing of a multi-part
 /// or multipolygon building gets its own root). Prefers a door or stair in a shared non-dead-end
 /// room, else any door/stair in that component, else the largest shared/non-dead-end room.
-fn roots(it: &Interior, li: usize, first: Option<usize>, b: &Building, stair: &MultiPolygon, d: &Def, fp: &FloorPlans) -> Vec<usize> {
+#[allow(clippy::too_many_arguments)]
+fn roots(it: &Interior, li: usize, first: Option<usize>, b: &Building, stair: &MultiPolygon, pre_all: Option<&[Span]>, d: &Def, fp: &FloorPlans) -> Vec<usize> {
     let lvl = &it.levels[li];
     let n = lvl.rooms.len();
     if n == 0 {
@@ -286,9 +297,16 @@ fn roots(it: &Interior, li: usize, first: Option<usize>, b: &Building, stair: &M
         }
     }
     // connected components of rooms across all possible door spans on this level
-    let all_spans = spans_with(lvl, stair, d, d.door.sample, true);
+    let owned_spans;
+    let all_spans: &[Span] = match pre_all {
+        Some(s) => s,
+        None => {
+            owned_spans = spans_with(lvl, stair, d, d.door.sample, true);
+            &owned_spans
+        }
+    };
     let mut adj: Vec<Vec<usize>> = vec![vec![]; n];
-    for s in &all_spans {
+    for s in all_spans {
         adj[s.a].push(s.b);
         adj[s.b].push(s.a);
     }
@@ -349,12 +367,8 @@ fn spans_with(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_len: f64, igno
         })
         .collect();
     let stair_bb = (!ignore_stairs).then(|| li_stairs.bounding_rect()).flatten();
-    let room_at = |q: P| {
-        polys.iter().position(|(bb, m)| {
-            bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y) && m.contains(&Point::from(q))
-        })
-    };
     let mut best: BTreeMap<(usize, usize), Span> = BTreeMap::new();
+    let mut near: Vec<usize> = Vec::new();
     for w in &lvl.walls {
         let (Some(a0), Some(b0)) = (w.line.first(), w.line.last()) else { continue };
         let (a, e) = (P { x: a0[0], y: a0[1] }, P { x: b0[0], y: b0[1] });
@@ -362,6 +376,26 @@ fn spans_with(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_len: f64, igno
         let t = gx::norm(gx::sub(e, a));
         let n = gx::perp(t);
         let off = w.thickness / 2.0 + d.door.sample / 2.0;
+        let wx0 = a.x.min(e.x) - off;
+        let wx1 = a.x.max(e.x) + off;
+        let wy0 = a.y.min(e.y) - off;
+        let wy1 = a.y.max(e.y) + off;
+        near.clear();
+        for (ri, (bb, _)) in polys.iter().enumerate() {
+            if bb.is_some_and(|r| r.max().x >= wx0 && r.min().x <= wx1 && r.max().y >= wy0 && r.min().y <= wy1) {
+                near.push(ri);
+            }
+        }
+        if near.len() < 2 {
+            continue;
+        }
+        let room_at = |q: P| {
+            near.iter().copied().find(|&ri| {
+                let (bb, m) = &polys[ri];
+                bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y) && m.contains(&Point::from(q))
+            })
+        };
+        let wall_hits_stair = stair_bb.is_some_and(|r| r.max().x >= wx0 && r.min().x <= wx1 && r.max().y >= wy0 && r.min().y <= wy1);
         // samples at most `sample` apart covering the whole wall
         let k = ((l / d.door.sample).ceil() as usize).max(1);
         let step = l / k as f64;
@@ -377,7 +411,9 @@ fn spans_with(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_len: f64, igno
         for j in 0..k {
             let s = (j as f64 + 0.5) * step;
             let q = gx::add(a, gx::mul(t, s));
-            let blocked = stair_bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y) && li_stairs.contains(&Point::from(q));
+            let blocked = wall_hits_stair
+                && stair_bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y)
+                && li_stairs.contains(&Point::from(q));
             let pair = if blocked {
                 None
             } else {
@@ -410,7 +446,7 @@ fn stair_ground(all: &[(usize, Stair)], li: usize) -> MultiPolygon {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, pre_spans: Option<Vec<Span>>, b: &Building, d: &Def, fp: &FloorPlans) -> (Vec<InnerDoor>, usize, usize) {
+fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, pre_spans: Option<Vec<Span>>, pre_all: Option<Vec<Span>>, b: &Building, d: &Def, fp: &FloorPlans) -> (Vec<InnerDoor>, usize, usize) {
     let n = lvl.rooms.len();
     if n < 2 {
         return (vec![], 0, 0);
@@ -420,7 +456,7 @@ fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, pre_span
     // if any room would be sealed off by strict jamb margin or stair overlap, add narrow/fallback
     // spans for pairs that have none so every room can be reached
     let mut have_pair: BTreeSet<(usize, usize)> = spans.iter().map(|s| (s.a.min(s.b), s.a.max(s.b))).collect();
-    for s in spans_with(lvl, stair, d, d.door.sample, true) {
+    for s in pre_all.unwrap_or_else(|| spans_with(lvl, stair, d, d.door.sample, true)) {
         let key = (s.a.min(s.b), s.a.max(s.b));
         if have_pair.insert(key) {
             spans.push(s);

@@ -93,6 +93,9 @@ impl On<'_> {
                 continue;
             }
             let bays: Vec<f64> = (0..n as usize).map(|q| (q as f64 + 0.5) * bay).filter(|s| !(l == 0 && self.at_door(doors, s - width / 2.0, s + width / 2.0)) && self.clear(*s, sill, sill + height)).collect();
+            if bays.is_empty() {
+                continue;
+            }
             let share = share(sill, sill + height);
             let allowed = if share >= 1.0 { usize::MAX } else { ((share * len * st.h) / (width * height)).floor() as usize };
             let keep = allowed.min(bays.len());

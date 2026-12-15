@@ -140,11 +140,15 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
 }
 
 /// updates the explored area and big-map fit BEFORE `minimap::follow` so opening the big map never flashes for 1 frame
-pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explored>, mut plan: ResMut<Plan>) {
+pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explored>, mut plan: ResMut<Plan>, mut last_cell: Local<Option<[i64; 2]>>) {
     let d = &defs.play;
     let s = &play.rec.sim;
     if let Some(p) = s.player.map(|i| s.agents[i].body.p) {
-        explored.see(p, d.explore_m);
+        let cell = [(p[0] / d.explore_cell).floor() as i64, (p[1] / d.explore_cell).floor() as i64];
+        if *last_cell != Some(cell) {
+            explored.see(p, d.explore_m);
+            *last_cell = Some(cell);
+        }
     }
     // observers (no wild kingdom) see the full neighborhood cleanly on the big map without fog of war
     let observer = s.player.is_none_or(|i| s.agents[i].kingdom.is_none());
@@ -166,10 +170,19 @@ pub fn follow(
     mut fog: Query<(&mut Node, &ImageNode), (With<Fog>, Without<Icon>)>,
     mut icons: Query<(&mut Node, &mut BackgroundColor, &mut BorderColor, &Children, &Icon), Without<Fog>>,
     mut glyphs: Query<(&mut Text, &mut TextColor)>,
+    mut last_key: Local<Option<(u64, bool, [i64; 4], Option<[i64; 2]>, Option<u32>, bool)>>,
 ) {
     let d = &defs.play;
     let s = &play.rec.sim;
     let [cx, cy, k, side] = plan.shown;
+    let q_shown = [(cx * 4.0).round() as i64, (cy * 4.0).round() as i64, (k * 100.0).round() as i64, side.round() as i64];
+    let q_goal = play.goal.as_ref().map(|g| [(g.p[0] * 4.0).round() as i64, (g.p[1] * 4.0).round() as i64]);
+    let show_markers = views.as_ref().is_some_and(|v| v.show_markers());
+    let key = (s.clock.tick, plan.big, q_shown, q_goal, play.follow, show_markers);
+    if !explored.changed && *last_key == Some(key) {
+        return;
+    }
+    *last_key = Some(key);
     let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
     let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
     let observer = my_kingdom.is_none();
@@ -208,7 +221,7 @@ pub fn follow(
         marks.push((d.icon_follow.clone(), a.body.p, Color::srgb_u8(110, 210, 255), true, MarkerStyle::Badge));
     }
     for k in 0..s.kingdoms.len() {
-        if let Some(seat) = sim::kingdom::seat_of(&s.layer, k) {
+        if let Some(seat) = s.kingdom_seat(k) {
             let contested = sim::kingdom::seat_contested(s, k).is_some();
             if my_kingdom == Some(k) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_seat, d.cue_seat_ally) };

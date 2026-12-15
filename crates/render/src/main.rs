@@ -210,11 +210,12 @@ fn main() -> Result<()> {
             if let Some(s) = scripted {
                 app.insert_resource(s).add_systems(PreUpdate, script::run.after(bevy::input::InputSystems));
             }
-            // the trees by level of detail and the grass round the camera (offline frames draw the
-            // trees in the chunks)
+            // the trees by level of detail, nearby building interiors, and the grass round the
+            // camera (offline frames draw the trees and interiors in the chunks)
             if !a.sheet {
                 flora::plugin(&mut app, season);
-                app.add_systems(Startup, flora::start_system.after(table));
+                app.add_systems(Startup, (flora::start_system, stream::interiors::start_system).after(table));
+                app.add_systems(Update, stream::interiors::stream);
             }
             // the named viewpoints and route markers of the map and its game layer
             let found = camera::views::find(&map, layer.as_ref(), &defs.camera.views);

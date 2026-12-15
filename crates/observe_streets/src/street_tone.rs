@@ -44,38 +44,64 @@ pub fn seen_material(w: &World, t: &Tone, m: &MultiPolygon) -> Option<String> {
 
 /// the median orthophoto colour over the visible cells of `m`
 pub fn colour(w: &World, t: &Tone, m: &MultiPolygon) -> Vec<u8> {
+    use rayon::prelude::*;
     let Some(img) = w.raster(&t.image) else { return vec![] };
     let (Some(ri), Some(gi), Some(bi)) = (img.band("red"), img.band("green"), img.band("blue")) else { return vec![] };
     let Some(r) = m.bounding_rect() else { return vec![] };
-    let (nx, ny) = (((r.max().x - r.min().x) / t.step).ceil() as usize, ((r.max().y - r.min().y) / t.step).ceil() as usize);
+    let (x0, y0) = (r.min().x, r.min().y);
     let hidden_ids: Vec<bool> = w.cover.as_ref().map(|c| c.names.iter().map(|k| matches(Some(k), &t.hidden)).collect()).unwrap_or_default();
-    let mut ch: [Vec<f32>; 3] = [vec![], vec![], vec![]];
-    let mut last_j = usize::MAX;
-    let mut cached_iy: Option<usize> = None;
-    map::scan::scan_mp(m, r.min().x, r.min().y, t.step, nx, ny, |i, j| {
-        let p = P { x: r.min().x + (i as f64 + 0.5) * t.step, y: r.min().y + (j as f64 + 0.5) * t.step };
-        if !w.in_bounds(p) {
-            return;
-        }
-        if let Some(c) = w.cover.as_ref() {
-            let ci = ((p.x - c.x0) / c.cell).floor();
-            let cj = ((p.y - c.y0) / c.cell).floor();
-            if ci >= 0.0 && cj >= 0.0 && (ci as usize) < c.nx && (cj as usize) < c.ny && hidden_ids[c.class[cj as usize * c.nx + ci as usize] as usize] {
-                return;
+    let per_poly: Vec<[Vec<f32>; 3]> = m
+        .0
+        .par_iter()
+        .map(|poly| {
+            let mut ch: [Vec<f32>; 3] = [vec![], vec![], vec![]];
+            let Some(pr) = poly.bounding_rect() else { return ch };
+            let i0 = ((pr.min().x - x0) / t.step).floor().max(0.0) as usize;
+            let j0 = ((pr.min().y - y0) / t.step).floor().max(0.0) as usize;
+            let i1 = ((pr.max().x - x0) / t.step).ceil().max(0.0) as usize;
+            let j1 = ((pr.max().y - y0) / t.step).ceil().max(0.0) as usize;
+            if i1 <= i0 || j1 <= j0 {
+                return ch;
             }
-        }
-        if j != last_j {
-            last_j = j;
-            cached_iy = img.row_y(p.y);
-        }
-        let Some(iy) = cached_iy else { return };
-        let Some(ix) = img.col_x(p.x) else { return };
-        ch[0].push(img.get(ri, ix, iy));
-        ch[1].push(img.get(gi, ix, iy));
-        ch[2].push(img.get(bi, ix, iy));
-    });
-    if ch[0].len() < t.min_cells {
+            let ox = x0 + i0 as f64 * t.step;
+            let oy = y0 + j0 as f64 * t.step;
+            let mut last_j = usize::MAX;
+            let mut cached_iy: Option<usize> = None;
+            let mp = MultiPolygon::new(vec![poly.clone()]);
+            map::scan::scan_mp(&mp, ox, oy, t.step, i1 - i0, j1 - j0, |i, j| {
+                let p = P { x: ox + (i as f64 + 0.5) * t.step, y: oy + (j as f64 + 0.5) * t.step };
+                if !w.in_bounds(p) {
+                    return;
+                }
+                if let Some(c) = w.cover.as_ref() {
+                    let ci = ((p.x - c.x0) / c.cell).floor();
+                    let cj = ((p.y - c.y0) / c.cell).floor();
+                    if ci >= 0.0 && cj >= 0.0 && (ci as usize) < c.nx && (cj as usize) < c.ny && hidden_ids[c.class[cj as usize * c.nx + ci as usize] as usize] {
+                        return;
+                    }
+                }
+                if j != last_j {
+                    last_j = j;
+                    cached_iy = img.row_y(p.y);
+                }
+                let Some(iy) = cached_iy else { return };
+                let Some(ix) = img.col_x(p.x) else { return };
+                ch[0].push(img.get(ri, ix, iy));
+                ch[1].push(img.get(gi, ix, iy));
+                ch[2].push(img.get(bi, ix, iy));
+            });
+            ch
+        })
+        .collect();
+    let total: usize = per_poly.iter().map(|c| c[0].len()).sum();
+    if total < t.min_cells {
         return vec![];
+    }
+    let mut ch: [Vec<f32>; 3] = [Vec::with_capacity(total), Vec::with_capacity(total), Vec::with_capacity(total)];
+    for mut p in per_poly {
+        ch[0].append(&mut p[0]);
+        ch[1].append(&mut p[1]);
+        ch[2].append(&mut p[2]);
     }
     ch.iter_mut().map(|v| {
         let mid = v.len() / 2;

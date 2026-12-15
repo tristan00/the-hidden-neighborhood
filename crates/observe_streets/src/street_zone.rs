@@ -113,70 +113,100 @@ pub fn run(w: &mut World) -> Result<()> {
         idx
     };
     let (mut by_trunks, mut by_parcels, mut described) = (0, 0, 0);
-    for e in edges.iter_mut() {
-        let st = &mut w.map.streets[e.street];
-        let total = gx::length(&e.pts);
-        let n = (total / d.wall.sample).ceil().max(1.0) as usize;
-        for s in 0..2 {
-            let side_name = if s == 0 { "left" } else { "right" };
-            let sg = if s == 0 { 1.0 } else { -1.0 };
-            let guessed = |st: &map::schema::Street, k: &str| st.inferred.iter().any(|x| *x == format!("{k}_{side_name}"));
-            // a trunk row: trunks beside this side past the kerb, within the reach
-            if guessed(st, "verge") && e.walk[s] + e.verge[s] > 0.0 {
-                let mut offs: Vec<f64> = trunks.iter().filter_map(|t| {
-                    let (q, along, i) = gx::line_closest(*t, &e.pts);
-                    let dir = gx::sub(e.pts[(i + 1).min(e.pts.len() - 1)], e.pts[i]);
-                    let side = if gx::cross(dir, gx::sub(*t, q)) > 0.0 { 0 } else { 1 };
-                    let off = gx::dist(*t, q) - e.hw[s];
-                    (side == s && along > 0.0 && along < total && off > 0.0 && off <= e.verge[s] + e.walk[s] + d.bounds.reach).then_some(off)
-                }).collect();
-                if offs.len() >= d.bounds.min_trunks {
-                    offs.sort_by(|a, b| a.total_cmp(b));
-                    let v = 2.0 * offs[offs.len() / 2];
-                    if v >= d.bounds.min_verge {
-                        e.verge[s] = v;
-                        by_trunks += 1;
+    {
+        use rayon::prelude::*;
+        let streets = &w.map.streets;
+        let res: Vec<([f64; 2], [f64; 2], Vec<(String, String)>, usize, usize, usize)> = edges
+            .par_iter()
+            .map(|e| {
+                let st = &streets[e.street];
+                let mut verge = e.verge;
+                let mut walk = e.walk;
+                let mut attrs_out: Vec<(String, String)> = Vec::with_capacity(4);
+                let (mut bt, mut bp, mut desc) = (0, 0, 0);
+                let total = gx::length(&e.pts);
+                let n = (total / d.wall.sample).ceil().max(1.0) as usize;
+                let e_bb = e.pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]);
+                for s in 0..2 {
+                    let side_name = if s == 0 { "left" } else { "right" };
+                    let sg = if s == 0 { 1.0 } else { -1.0 };
+                    let guessed = |k: &str| st.inferred.iter().any(|x| *x == format!("{k}_{side_name}"));
+                    // a trunk row: trunks beside this side past the kerb, within the reach
+                    if guessed("verge") && walk[s] + verge[s] > 0.0 {
+                        let reach = e.hw[s] + verge[s] + walk[s] + d.bounds.reach;
+                        let mut offs: Vec<f64> = trunks
+                            .iter()
+                            .filter(|t| t.x >= e_bb[0] - reach && t.x <= e_bb[2] + reach && t.y >= e_bb[1] - reach && t.y <= e_bb[3] + reach)
+                            .filter_map(|t| {
+                                let (q, along, i) = gx::line_closest(*t, &e.pts);
+                                let dir = gx::sub(e.pts[(i + 1).min(e.pts.len() - 1)], e.pts[i]);
+                                let side = if gx::cross(dir, gx::sub(*t, q)) > 0.0 { 0 } else { 1 };
+                                let off = gx::dist(*t, q) - e.hw[s];
+                                (side == s && along > 0.0 && along < total && off > 0.0 && off <= verge[s] + walk[s] + d.bounds.reach).then_some(off)
+                            })
+                            .collect();
+                        if offs.len() >= d.bounds.min_trunks {
+                            offs.sort_by(|a, b| a.total_cmp(b));
+                            let v = 2.0 * offs[offs.len() / 2];
+                            if v >= d.bounds.min_verge {
+                                verge[s] = v;
+                                bt += 1;
+                            }
+                        }
                     }
-                }
-            }
-            // the parcels' front line across this side
-            let mut hits: Vec<f64> = vec![];
-            let mut fronts: Vec<f64> = vec![];
-            for k in 0..=n {
-                let (p, dir) = gx::along(&e.pts, total * k as f64 / n as f64);
-                let ray = gx::mul(gx::perp(dir), sg);
-                if let Some((t, _)) = parcels.ray(p, ray, e.outer(s) + d.wall.reach) {
-                    hits.push(t);
-                }
-                if let Some((t, _)) = bld_idx.ray(gx::add(p, gx::mul(ray, e.outer(s))), ray, d.bounds.wall_reach) {
-                    fronts.push(t);
-                }
-            }
-            if hits.len() as f64 >= d.bounds.parcel_share * (n + 1) as f64 {
-                hits.sort_by(|a, b| a.total_cmp(b));
-                let front = hits[hits.len() / 2];
-                let mut excess = e.outer(s) - front;
-                if excess > 0.0 && front > e.hw[s] {
-                    if guessed(st, "verge") {
-                        let cut = excess.min(e.verge[s]);
-                        e.verge[s] -= cut;
-                        excess -= cut;
+                    let outer_s = e.hw[s] + verge[s] + walk[s];
+                    // the parcels' front line across this side
+                    let mut hits: Vec<f64> = vec![];
+                    let mut fronts: Vec<f64> = vec![];
+                    for k in 0..=n {
+                        let (p, dir) = gx::along(&e.pts, total * k as f64 / n as f64);
+                        let ray = gx::mul(gx::perp(dir), sg);
+                        if let Some((t, _)) = parcels.ray(p, ray, outer_s + d.wall.reach) {
+                            hits.push(t);
+                        }
+                        if let Some((t, _)) = bld_idx.ray(gx::add(p, gx::mul(ray, outer_s)), ray, d.bounds.wall_reach) {
+                            fronts.push(t);
+                        }
                     }
-                    if guessed(st, "sidewalk") {
-                        e.walk[s] -= excess.min(e.walk[s]);
+                    if hits.len() as f64 >= d.bounds.parcel_share * (n + 1) as f64 {
+                        hits.sort_by(|a, b| a.total_cmp(b));
+                        let front = hits[hits.len() / 2];
+                        let mut excess = outer_s - front;
+                        if excess > 0.0 && front > e.hw[s] {
+                            if guessed("verge") {
+                                let cut = excess.min(verge[s]);
+                                verge[s] -= cut;
+                                excess -= cut;
+                            }
+                            if guessed("sidewalk") {
+                                walk[s] -= excess.min(walk[s]);
+                            }
+                            bp += 1;
+                        }
                     }
-                    by_parcels += 1;
+                    // street-wall descriptor
+                    if !fronts.is_empty() {
+                        fronts.sort_by(|a, b| a.total_cmp(b));
+                        attrs_out.push((format!("setback_{side_name}"), format!("{:.1}", fronts[fronts.len() / 2])));
+                        desc += 1;
+                    }
+                    attrs_out.push((format!("wall_share_{side_name}"), format!("{:.2}", fronts.len() as f64 / (n + 1) as f64)));
                 }
+                (verge, walk, attrs_out, bt, bp, desc)
+            })
+            .collect();
+        for (e, (verge, walk, attrs_out, bt, bp, desc)) in edges.iter_mut().zip(res) {
+            e.verge = verge;
+            e.walk = walk;
+            let st = &mut w.map.streets[e.street];
+            st.verge = verge;
+            st.sidewalk = walk;
+            for (k, v) in attrs_out {
+                st.attrs.insert(k, v);
             }
-            // street-wall descriptor
-            if !fronts.is_empty() {
-                fronts.sort_by(|a, b| a.total_cmp(b));
-                st.attrs.insert(format!("setback_{side_name}"), format!("{:.1}", fronts[fronts.len() / 2]));
-                described += 1;
-            }
-            st.attrs.insert(format!("wall_share_{side_name}"), format!("{:.2}", fronts.len() as f64 / (n + 1) as f64));
-            st.verge = e.verge;
-            st.sidewalk = e.walk;
+            by_trunks += bt;
+            by_parcels += bp;
+            described += desc;
         }
     }
     w.ledger.infer("street sides whose guessed verge a row of street-tree trunks sets", by_trunks);
@@ -186,109 +216,124 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut walled = 0;
     let (mut kerb_kept, mut stated_cut, mut shared_tight) = (0, 0, 0);
     let bld_boxes: Vec<Option<geo::Rect>> = w.bld.iter().map(|b| geo::BoundingRect::bounding_rect(&b.poly)).collect();
-    for e in edges.iter_mut() {
-        let st = &mut w.map.streets[e.street];
-        let line = geo::LineString::new(e.pts.clone());
-        // building corners beside the line (rays across it miss a corner at a bend): distance to
-        // the line on their side, where they face its middle and not past an end
-        let mut corner = [f64::INFINITY; 2];
-        let far = e.outer(0).max(e.outer(1)) + d.wall.reach;
-        let lb = geo::BoundingRect::bounding_rect(&line);
-        let total_len = gx::length(&e.pts);
-        for (b, bb) in w.bld.iter().zip(&bld_boxes) {
-            let near = match (lb, *bb) {
-                (Some(a), Some(c)) => a.min().x - far <= c.max().x && c.min().x <= a.max().x + far && a.min().y - far <= c.max().y && c.min().y <= a.max().y + far,
-                _ => false,
-            };
-            if !near || b.poly.intersects(&line) {
-                continue;
-            }
-            for v in b.poly.0.iter().flat_map(|p| p.exterior().0.iter()) {
-                let (q, along, i) = gx::line_closest(*v, &e.pts);
-                let dv = gx::dist(*v, q);
-                if dv > far || along <= 0.0 || along >= total_len {
-                    continue;
+    {
+        use rayon::prelude::*;
+        let streets = &w.map.streets;
+        let blds = &w.bld;
+        let wall_res: Vec<([f64; 2], [f64; 2], [f64; 2], Vec<String>, usize, usize, usize, usize, usize)> = edges
+            .par_iter()
+            .map(|e| {
+                let st = &streets[e.street];
+                let mut hw = e.hw;
+                let mut verge = e.verge;
+                let mut walk = e.walk;
+                let mut conflicts = Vec::new();
+                let (mut l_narrowed, mut l_walled, mut l_kerb, mut l_stated, mut l_shared) = (0, 0, 0, 0, 0);
+                let line = geo::LineString::new(e.pts.clone());
+                let mut corner = [f64::INFINITY; 2];
+                let far = e.outer(0).max(e.outer(1)) + d.wall.reach;
+                let lb = geo::BoundingRect::bounding_rect(&line);
+                let total_len = gx::length(&e.pts);
+                for (b, bb) in blds.iter().zip(&bld_boxes) {
+                    let near = match (lb, *bb) {
+                        (Some(a), Some(c)) => a.min().x - far <= c.max().x && c.min().x <= a.max().x + far && a.min().y - far <= c.max().y && c.min().y <= a.max().y + far,
+                        _ => false,
+                    };
+                    if !near || b.poly.intersects(&line) {
+                        continue;
+                    }
+                    for v in b.poly.0.iter().flat_map(|p| p.exterior().0.iter()) {
+                        let (q, along, i) = gx::line_closest(*v, &e.pts);
+                        let dv = gx::dist(*v, q);
+                        if dv > far || along <= 0.0 || along >= total_len {
+                            continue;
+                        }
+                        let dir = gx::sub(e.pts[i + 1], e.pts[i]);
+                        let side = if dir.x * (v.y - q.y) - dir.y * (v.x - q.x) > 0.0 { 0 } else { 1 };
+                        corner[side] = corner[side].min(dv);
+                    }
                 }
-                let dir = gx::sub(e.pts[i + 1], e.pts[i]);
-                let side = if dir.x * (v.y - q.y) - dir.y * (v.x - q.x) > 0.0 { 0 } else { 1 };
-                corner[side] = corner[side].min(dv);
-            }
-        }
-        for s in 0..2 {
-            let reach = e.outer(s) + d.wall.reach;
-            let mut clear = corner[s];
-            let mut clear_bld = corner[s];
-            let total = gx::length(&e.pts);
-            let n = (total / d.wall.sample).ceil() as usize;
-            for k in 0..=n {
-                let at = k as f64 * total / n.max(1) as f64;
-                let (p, dir) = gx::along(&e.pts, at);
-                let side = if s == 0 { gx::perp(dir) } else { gx::mul(gx::perp(dir), -1.0) };
-                if let Some((t, bi)) = walls.ray(p, side, reach) {
-                    // a building or barrier the centreline runs through here (within a sample) is a
-                    // source conflict (or a gate line across the road), not a wall beside it; where
-                    // the line runs clear of it, it is a wall
-                    let here = geo::Line::new(gx::along(&e.pts, (at - d.wall.sample).max(0.0)).0, gx::along(&e.pts, (at + d.wall.sample).min(total)).0);
-                    let crosses = if bi < nb { w.bld[bi].poly.intersects(&here) } else { geo::LineString::new(lines[bi - nb].clone()).intersects(&here) };
-                    if !crosses {
-                        clear = clear.min(t);
-                        if bi < nb {
-                            clear_bld = clear_bld.min(t);
+                let n = (total_len / d.wall.sample).ceil() as usize;
+                for s in 0..2 {
+                    let outer_s = hw[s] + verge[s] + walk[s];
+                    let reach = outer_s + d.wall.reach;
+                    let mut clear = corner[s];
+                    let mut clear_bld = corner[s];
+                    for k in 0..=n {
+                        let at = k as f64 * total_len / n.max(1) as f64;
+                        let (p, dir) = gx::along(&e.pts, at);
+                        let side = if s == 0 { gx::perp(dir) } else { gx::mul(gx::perp(dir), -1.0) };
+                        if let Some((t, bi)) = walls.ray(p, side, reach) {
+                            let here = geo::Line::new(gx::along(&e.pts, (at - d.wall.sample).max(0.0)).0, gx::along(&e.pts, (at + d.wall.sample).min(total_len)).0);
+                            let crosses = if bi < nb { blds[bi].poly.intersects(&here) } else { geo::LineString::new(lines[bi - nb].clone()).intersects(&here) };
+                            if !crosses {
+                                clear = clear.min(t);
+                                if bi < nb {
+                                    clear_bld = clear_bld.min(t);
+                                }
+                            }
                         }
                     }
-                }
-            }
-            // a building wall inside even a measured carriageway bounds it (one width per edge: the
-            // reading's median can run past a wall standing at one spot); a footprint is seen whole,
-            // so it bounds the carriageway even below a lane's width (the centreline is hand-traced)
-            if clear_bld < e.hw[s] && !e.width_inferred {
-                let side_name = if s == 0 { "left" } else { "right" };
-                if e.kerb_seen[s] {
-                    w.ledger.conflicts.push(format!("street {} ({}) {side_name}: mapped kerb at {:.1} m, a building wall at {:.1} m; the kerb is kept", st.id, st.name, e.hw[s], clear_bld));
-                    kerb_kept += 1;
-                } else {
-                    if e.width_stated {
-                        w.ledger.conflicts.push(format!("street {} ({}) {side_name}: stated half-width {:.1} m, a building wall at {:.1} m; the wall bounds it", st.id, st.name, e.hw[s], clear_bld));
-                        stated_cut += 1;
-                    } else {
-                        walled += 1;
+                    if clear_bld < hw[s] && !e.width_inferred {
+                        let side_name = if s == 0 { "left" } else { "right" };
+                        if e.kerb_seen[s] {
+                            conflicts.push(format!("street {} ({}) {side_name}: mapped kerb at {:.1} m, a building wall at {:.1} m; the kerb is kept", st.id, st.name, hw[s], clear_bld));
+                            l_kerb += 1;
+                        } else {
+                            if e.width_stated {
+                                conflicts.push(format!("street {} ({}) {side_name}: stated half-width {:.1} m, a building wall at {:.1} m; the wall bounds it", st.id, st.name, hw[s], clear_bld));
+                                l_stated += 1;
+                            } else {
+                                l_walled += 1;
+                            }
+                            hw[s] = clear_bld;
+                        }
                     }
-                    e.hw[s] = clear_bld;
-                    st.half = e.hw;
+                    let outer_s = hw[s] + verge[s] + walk[s];
+                    if clear >= outer_s {
+                        continue;
+                    }
+                    let guessed = |n: &str| st.inferred.iter().any(|x| x == n);
+                    let mut excess = outer_s - clear;
+                    let side_name = if s == 0 { "left" } else { "right" };
+                    if guessed(&format!("verge_{side_name}")) {
+                        let cut = excess.min(verge[s]);
+                        verge[s] -= cut;
+                        excess -= cut;
+                    }
+                    if excess > 0.0 && guessed(&format!("sidewalk_{side_name}")) {
+                        let cut = excess.min(walk[s]);
+                        walk[s] -= cut;
+                        excess -= cut;
+                    }
+                    if excess > 0.0 && e.width_inferred {
+                        let floor = if e.shared { e.floor_hw } else { e.floor_hw.min(clear_bld) };
+                        if e.shared && clear_bld < e.floor_hw {
+                            conflicts.push(format!("street {} ({}) {side_name}: a building wall {:.1} m from the line of a street of no lanes (at least {:.1} m wide each side)", st.id, st.name, clear_bld, e.floor_hw));
+                            l_shared += 1;
+                        }
+                        let cut = excess.min((hw[s] - floor).max(0.0));
+                        hw[s] -= cut;
+                    }
+                    l_narrowed += 1;
                 }
-            }
-            if clear >= e.outer(s) {
-                continue;
-            }
-            let guessed = |n: &str| st.inferred.iter().any(|x| x == n);
-            let mut excess = e.outer(s) - clear;
-            let side_name = if s == 0 { "left" } else { "right" };
-            if guessed(&format!("verge_{side_name}")) {
-                let cut = excess.min(e.verge[s]);
-                e.verge[s] -= cut;
-                excess -= cut;
-            }
-            if excess > 0.0 && guessed(&format!("sidewalk_{side_name}")) {
-                let cut = excess.min(e.walk[s]);
-                e.walk[s] -= cut;
-                excess -= cut;
-            }
-            if excess > 0.0 && e.width_inferred {
-                // a guessed width keeps a lane's width against fences and walls, not against a
-                // building; a street of no lanes keeps a footway's width (a building closer than that
-                // to its line is a conflict between the sources, logged)
-                let floor = if e.shared { e.floor_hw } else { e.floor_hw.min(clear_bld) };
-                if e.shared && clear_bld < e.floor_hw {
-                    w.ledger.conflicts.push(format!("street {} ({}) {side_name}: a building wall {:.1} m from the line of a street of no lanes (at least {:.1} m wide each side)", st.id, st.name, clear_bld, e.floor_hw));
-                    shared_tight += 1;
-                }
-                let cut = excess.min((e.hw[s] - floor).max(0.0));
-                e.hw[s] -= cut;
-            }
-            narrowed += 1;
-            st.half = e.hw;
-            st.verge = e.verge;
-            st.sidewalk = e.walk;
+                (hw, verge, walk, conflicts, l_narrowed, l_walled, l_kerb, l_stated, l_shared)
+            })
+            .collect();
+        for (e, (hw, verge, walk, conflicts, ln, lw, lk, ls, lsh)) in edges.iter_mut().zip(wall_res) {
+            e.hw = hw;
+            e.verge = verge;
+            e.walk = walk;
+            let st = &mut w.map.streets[e.street];
+            st.half = hw;
+            st.verge = verge;
+            st.sidewalk = walk;
+            w.ledger.conflicts.extend(conflicts);
+            narrowed += ln;
+            walled += lw;
+            kerb_kept += lk;
+            stated_cut += ls;
+            shared_tight += lsh;
         }
     }
     w.ledger.infer("street sides whose guessed cross-section was narrowed to the walls beside them", narrowed);
@@ -308,76 +353,95 @@ pub fn run(w: &mut World) -> Result<()> {
             (i, e.hw[0] + e.hw[1], geo::BoundingRect::bounding_rect(&m), m)
         })
         .collect();
-    let mut trimmed_by_carr = 0usize;
-    for ei in 0..edges.len() {
-        if edges[ei].shared || w.map.streets[edges[ei].street].bridge {
-            continue;
-        }
-        let pts = edges[ei].pts.clone();
-        let total = gx::length(&pts);
-        if total <= 0.0 {
-            continue;
-        }
-        let n = (total / d.wall.sample).ceil().max(1.0) as usize;
-        let step = total / n as f64;
-        for s in 0..2 {
-            let side_name = if s == 0 { "left" } else { "right" };
-            let walk_inf = w.map.streets[edges[ei].street].inferred.iter().any(|x| x == &format!("sidewalk_{side_name}"));
-            let verge_inf = w.map.streets[edges[ei].street].inferred.iter().any(|x| x == &format!("verge_{side_name}"));
-            if !walk_inf && !verge_inf {
-                continue;
-            }
-            let hw_s = edges[ei].hw[s];
-            let mut cur_verge = edges[ei].verge[s];
-            let mut cur_walk = edges[ei].walk[s];
-            let sign = if s == 0 { 1.0 } else { -1.0 };
-            let overlaps_other = |verge: f64, walk: f64| -> bool {
-                if walk <= 0.0 {
-                    return false;
+    let trimmed_by_carr: usize = {
+        use rayon::prelude::*;
+        let streets = &w.map.streets;
+        let trim_res: Vec<([f64; 2], [f64; 2], usize)> = (0..edges.len())
+            .into_par_iter()
+            .map(|ei| {
+                let mut verge = edges[ei].verge;
+                let mut walk = edges[ei].walk;
+                if edges[ei].shared || streets[edges[ei].street].bridge {
+                    return (verge, walk, 0);
                 }
-                let off = hw_s + verge + walk * 0.5;
-                let (mut run, mut width) = (0.0f64, 0.0f64);
-                for k in 0..=n {
-                    let (p, dir) = gx::along(&pts, total * k as f64 / n as f64);
-                    let q = gx::add(p, gx::mul(gx::perp(dir), sign * off));
-                    let pt = geo::Point(q);
-                    let hit = carr_strips.iter().find(|(j, _, bb, m)| {
-                        *j != ei
-                            && bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y)
-                            && m.contains(&pt)
-                    });
-                    match hit {
-                        Some((_, w_other, _, _)) => {
-                            run += step;
-                            width = width.max(*w_other);
-                            if run > width {
-                                return true;
+                let pts = &edges[ei].pts;
+                let total = gx::length(pts);
+                if total <= 0.0 {
+                    return (verge, walk, 0);
+                }
+                let n = (total / d.wall.sample).ceil().max(1.0) as usize;
+                let step = total / n as f64;
+                let mut trimmed = 0usize;
+                for s in 0..2 {
+                    let side_name = if s == 0 { "left" } else { "right" };
+                    let walk_inf = streets[edges[ei].street].inferred.iter().any(|x| x == &format!("sidewalk_{side_name}"));
+                    let verge_inf = streets[edges[ei].street].inferred.iter().any(|x| x == &format!("verge_{side_name}"));
+                    if !walk_inf && !verge_inf {
+                        continue;
+                    }
+                    let hw_s = edges[ei].hw[s];
+                    let mut cur_verge = verge[s];
+                    let mut cur_walk = walk[s];
+                    let sign = if s == 0 { 1.0 } else { -1.0 };
+                    let overlaps_other = |v_off: f64, w_off: f64| -> bool {
+                        if w_off <= 0.0 {
+                            return false;
+                        }
+                        let off = hw_s + v_off + w_off * 0.5;
+                        let (mut run, mut width) = (0.0f64, 0.0f64);
+                        for k in 0..=n {
+                            let (p, dir) = gx::along(pts, total * k as f64 / n as f64);
+                            let q = gx::add(p, gx::mul(gx::perp(dir), sign * off));
+                            let pt = geo::Point(q);
+                            let hit = carr_strips.iter().find(|(j, _, bb, m)| {
+                                *j != ei
+                                    && bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y)
+                                    && m.contains(&pt)
+                            });
+                            match hit {
+                                Some((_, w_other, _, _)) => {
+                                    run += step;
+                                    width = width.max(*w_other);
+                                    if run > width {
+                                        return true;
+                                    }
+                                }
+                                None => {
+                                    run = 0.0;
+                                    width = 0.0;
+                                }
                             }
                         }
-                        None => {
-                            run = 0.0;
-                            width = 0.0;
+                        false
+                    };
+                    if overlaps_other(cur_verge, cur_walk) {
+                        if verge_inf && cur_verge > 0.0 {
+                            cur_verge = 0.0;
                         }
+                        if walk_inf && overlaps_other(cur_verge, cur_walk) {
+                            cur_walk = 0.0;
+                        }
+                        verge[s] = cur_verge;
+                        walk[s] = cur_walk;
+                        trimmed += 1;
                     }
                 }
-                false
-            };
-            if overlaps_other(cur_verge, cur_walk) {
-                if verge_inf && cur_verge > 0.0 {
-                    cur_verge = 0.0;
-                }
-                if walk_inf && overlaps_other(cur_verge, cur_walk) {
-                    cur_walk = 0.0;
-                }
-                edges[ei].verge[s] = cur_verge;
-                edges[ei].walk[s] = cur_walk;
-                let st = &mut w.map.streets[edges[ei].street];
-                st.verge = edges[ei].verge;
-                st.sidewalk = edges[ei].walk;
-                trimmed_by_carr += 1;
+                (verge, walk, trimmed)
+            })
+            .collect();
+        let mut total_trimmed = 0;
+        for (e, (verge, walk, tr)) in edges.iter_mut().zip(trim_res) {
+            if tr > 0 {
+                e.verge = verge;
+                e.walk = walk;
+                let st = &mut w.map.streets[e.street];
+                st.verge = verge;
+                st.sidewalk = walk;
+                total_trimmed += tr;
             }
         }
-    }
+        total_trimmed
+    };
     w.ledger.infer("street sides whose inferred verge or sidewalk was trimmed clear of an adjacent carriageway", trimmed_by_carr);
     // turning circles: the stated diameter's radius, else the guides'
     let tc: Vec<(P, f64)> = w.facts.get("turning_circle").iter().filter_map(|c| Some((c.point()?, c.f("diameter").filter(|x| *x >= d.diameter_valid[0] && *x <= d.diameter_valid[1]).map(|x| x / 2.0).unwrap_or(d.turning_circle_radius)))).collect();

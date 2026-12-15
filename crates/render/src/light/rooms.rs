@@ -60,70 +60,74 @@ fn room_hash(x: f64, y: f64, z: f64, seed: f64) -> f64 {
 }
 
 fn room_fixtures(map: &Map, d: &RoomsDef) -> Vec<RoomFixture> {
+    use rayon::prelude::*;
     let bdefs = render_buildings::Defs::load().ok();
-    let mut out = vec![];
-    for it in &map.interiors {
-        let Some(bl) = map.buildings.get(it.building) else { continue };
-        let ground = bl.ground.unwrap_or(0.0);
-        let under = bdefs.as_ref().and_then(|bd| render_buildings::roof_under(bl, bd));
-        let roof_depth = bdefs.as_ref().map_or(0.25, |bd| bd.interior.trim.roof_depth);
-        for lvl in &it.levels {
-            // skip unlit utility spaces (crawlspaces, basements, bare rafter attics) so unshadowed
-            // fixtures never punch glowing hotspots out through pitched roofs or foundations
-            if matches!(lvl.kind.as_str(), "crawlspace" | "attic" | "basement") {
-                continue;
-            }
-            for room in &lvl.rooms {
-                let Some(ring) = room.rings.first() else { continue };
-                let area = render_kit::plane::signed_area(render_kit::plane::open_ring(ring)).abs();
-                if area <= 0.0 {
+    let roof_depth = bdefs.as_ref().map_or(0.25, |bd| bd.interior.trim.roof_depth);
+    map.interiors
+        .par_iter()
+        .flat_map_iter(|it| {
+            let mut out = vec![];
+            let Some(bl) = map.buildings.get(it.building) else { return out };
+            let ground = bl.ground.unwrap_or(0.0);
+            let under = bdefs.as_ref().and_then(|bd| render_buildings::roof_under(bl, bd));
+            for lvl in &it.levels {
+                // skip unlit utility spaces (crawlspaces, basements, bare rafter attics) so unshadowed
+                // fixtures never punch glowing hotspots out through pitched roofs or foundations
+                if matches!(lvl.kind.as_str(), "crawlspace" | "attic" | "basement") {
                     continue;
                 }
-                let lux = d.lux.get(&room.kind).copied().unwrap_or(d.lux_other);
-                // the room's long axis: its bounding box's longer side
-                let (lo, hi) = ring.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
-                let (dx, dy) = (hi[0] - lo[0], hi[1] - lo[1]);
-                let along_x = dx >= dy;
-                let aspect = dx.max(dy) / dx.min(dy).max(1.0);
-                let n = ((area / d.area_per_fixture).max(aspect).ceil() as usize).clamp(1, d.max);
-                let flux = lux * area / (d.utilisation * d.maintenance) / n as f64;
-                let base_z = bl.base + lvl.z + (lvl.height - d.drop).max(lvl.height * 0.5);
-                let (cx, cy) = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5);
-                let hash_occ = room_hash(cx, cy, ground + bl.base + lvl.z, 1.3);
-                let hash_temp = room_hash(cx, cy, ground + bl.base + lvl.z, 7.9);
-                let always_lit = matches!(room.kind.as_str(), "hall" | "shop" | "office");
-                for k in 0..n {
-                    let f = (k as f64 + 0.5) / n as f64;
-                    let p = if along_x { [lo[0] + (hi[0] - lo[0]) * f, (lo[1] + hi[1]) / 2.0] } else { [(lo[0] + hi[0]) / 2.0, lo[1] + (hi[1] - lo[1]) * f] };
-                    if render_kit::plane::inside(&room.rings, p) {
-                        let mut z = base_z;
-                        if let Some(u) = under.as_ref() {
-                            let Some(ceil) = u.cap(p, roof_depth) else { continue };
-                            if ceil <= bl.base + lvl.z + 0.6 {
-                                continue;
+                for room in &lvl.rooms {
+                    let Some(ring) = room.rings.first() else { continue };
+                    let area = render_kit::plane::signed_area(render_kit::plane::open_ring(ring)).abs();
+                    if area <= 0.0 {
+                        continue;
+                    }
+                    let lux = d.lux.get(&room.kind).copied().unwrap_or(d.lux_other);
+                    // the room's long axis: its bounding box's longer side
+                    let (lo, hi) = ring.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+                    let (dx, dy) = (hi[0] - lo[0], hi[1] - lo[1]);
+                    let along_x = dx >= dy;
+                    let aspect = dx.max(dy) / dx.min(dy).max(1.0);
+                    let n = ((area / d.area_per_fixture).max(aspect).ceil() as usize).clamp(1, d.max);
+                    let flux = lux * area / (d.utilisation * d.maintenance) / n as f64;
+                    let base_z = bl.base + lvl.z + (lvl.height - d.drop).max(lvl.height * 0.5);
+                    let (cx, cy) = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5);
+                    let hash_occ = room_hash(cx, cy, ground + bl.base + lvl.z, 1.3);
+                    let hash_temp = room_hash(cx, cy, ground + bl.base + lvl.z, 7.9);
+                    let always_lit = matches!(room.kind.as_str(), "hall" | "shop" | "office");
+                    for k in 0..n {
+                        let f = (k as f64 + 0.5) / n as f64;
+                        let p = if along_x { [lo[0] + (hi[0] - lo[0]) * f, (lo[1] + hi[1]) / 2.0] } else { [(lo[0] + hi[0]) / 2.0, lo[1] + (hi[1] - lo[1]) * f] };
+                        if render_kit::plane::inside(&room.rings, p) {
+                            let mut z = base_z;
+                            if let Some(u) = under.as_ref() {
+                                let Some(ceil) = u.cap(p, roof_depth) else { continue };
+                                if ceil <= bl.base + lvl.z + 0.6 {
+                                    continue;
+                                }
+                                z = z.min((ceil - 0.30).max(bl.base + lvl.z + 0.4));
+                            } else if bl.ridge > bl.eave {
+                                z = z.min((bl.base + bl.eave - 0.35).max(bl.base + lvl.z + 0.4));
                             }
-                            z = z.min((ceil - 0.30).max(bl.base + lvl.z + 0.4));
-                        } else if bl.ridge > bl.eave {
-                            z = z.min((bl.base + bl.eave - 0.35).max(bl.base + lvl.z + 0.4));
+                            // bound range to the nearest room wall plus wall thickness so unshadowed
+                            // interior fixtures never bleed across exterior walls onto streets or neighbours
+                            let wall_dist = room
+                                .rings
+                                .iter()
+                                .flat_map(|r| {
+                                    let pts = render_kit::plane::open_ring(r);
+                                    (0..pts.len()).map(move |i| render_kit::plane::seg_dist(p, pts[i], pts[(i + 1) % pts.len()]))
+                                })
+                                .fold(f64::INFINITY, f64::min);
+                            let reach = (wall_dist + d.margin).max(0.5);
+                            out.push(RoomFixture { at: [p[0], p[1], ground + z], flux, reach, always_lit, hash_occ, hash_temp });
                         }
-                        // bound range to the nearest room wall plus wall thickness so unshadowed
-                        // interior fixtures never bleed across exterior walls onto streets or neighbours
-                        let wall_dist = room
-                            .rings
-                            .iter()
-                            .flat_map(|r| {
-                                let pts = render_kit::plane::open_ring(r);
-                                (0..pts.len()).map(move |i| render_kit::plane::seg_dist(p, pts[i], pts[(i + 1) % pts.len()]))
-                            })
-                            .fold(f64::INFINITY, f64::min);
-                        let reach = (wall_dist + d.margin).max(0.5);
-                        out.push(RoomFixture { at: [p[0], p[1], ground + z], flux, reach, always_lit, hash_occ, hash_temp });
                     }
                 }
             }
-        }
-    }
-    out
+            out
+        })
+        .collect()
 }
 
 /// the windows of buildings whose interiors are drawn: (inner place, flux per lux of daylight)

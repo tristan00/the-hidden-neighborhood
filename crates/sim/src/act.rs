@@ -224,7 +224,7 @@ pub fn command(sim: &mut Sim, c: &Command) {
             }
         }
         Command::Knock => {
-            if let Some(k) = nearest_thing(sim, i, (0..sim.things.len()).filter(|&k| sim.thing_defs[k].tips)) {
+            if let Some(k) = nearest_thing(sim, i, sim.food_things.iter().copied().filter(|&k| sim.thing_defs[k].tips)) {
                 tip(sim, i, k);
             }
         }
@@ -322,7 +322,7 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     } else if a.cargo > 0 {
         v.push(("use", Command::Eat, "eat what it carries".into()));
     }
-    if let Some(k) = nearest_thing(sim, i, (0..sim.things.len()).filter(|&k| sim.thing_defs[k].tips)).filter(|k| !sim.things[*k].tipped && a.body.t.mass >= def().tip_kg) {
+    if let Some(k) = nearest_thing(sim, i, sim.food_things.iter().copied().filter(|&k| sim.thing_defs[k].tips)).filter(|k| !sim.things[*k].tipped && a.body.t.mass >= def().tip_kg) {
         v.push(("knock", Command::Knock, format!("knock the {} over", sim.things[k].kind)));
     }
     let most = def().cargo.get(&a.body.t.kind).copied().unwrap_or(def().cargo["default"]);
@@ -486,7 +486,7 @@ fn reaches_height(b: &crate::body::Body, stand_z: f64, t: &crate::world::ThingSt
 fn reaches(sim: &Sim, i: usize, k: usize) -> bool {
     let b = &sim.agents[i].body;
     let t = &sim.things[k];
-    if t.indoor != b.indoor {
+    if !t.active || t.indoor != b.indoor {
         return false;
     }
     let d = sim.thing_defs[k];
@@ -641,7 +641,7 @@ fn noise(sim: &mut Sim, i: usize, db: f64, cue: &'static str) {
 
 /// tip thing k over (a loud knock; its lid no longer holds)
 fn tip(sim: &mut Sim, i: usize, k: usize) -> bool {
-    let d = &def().thing[&sim.things[k].kind];
+    let d = sim.thing_defs[k];
     if !d.tips || sim.things[k].tipped || sim.agents[i].body.t.mass < def().tip_kg {
         return false;
     }
@@ -661,7 +661,7 @@ fn get_at(sim: &mut Sim, i: usize, k: usize, check_eat_cd: bool) -> bool {
     }
     let kind = sim.agents[i].body.t.kind.clone();
     let t = &sim.things[k];
-    let d = &def().thing[&t.kind];
+    let d = sim.thing_defs[k];
     let b = &sim.agents[i].body;
     let rel_z = t.z - b.z;
     let needs_tip = t.lid > opens(&kind) || (rel_z + d.height > b.t.reach_top && !is_climber(b) && !(d.dig && b.t.dig));
@@ -707,7 +707,7 @@ pub fn carry_from_thing(sim: &mut Sim, i: usize, k: usize) -> bool {
     }
     sim.things[k].food -= 1;
     sim.agents[i].cargo += 1;
-    sim.agents[i].cargo_kcal = def().thing[&sim.things[k].kind].kcal;
+    sim.agents[i].cargo_kcal = sim.thing_defs[k].kcal;
     true
 }
 
@@ -772,10 +772,10 @@ pub fn eat(sim: &mut Sim, i: usize, k: usize) -> bool {
     if !get_at(sim, i, k, true) {
         return false;
     }
-    let d = &def().thing[&sim.things[k].kind];
+    let kcal = sim.thing_defs[k].kcal;
     sim.things[k].food -= 1;
     let t = sim.agents[i].body.t.clone();
-    sim.agents[i].vitals.eat(&t, d.kcal);
+    sim.agents[i].vitals.eat(&t, kcal);
     sim.agents[i].next_eat = sim.now() + def().eat_cooldown_s;
     let s = format!("{} eats from {} {k}", sim.agents[i].name, sim.things[k].kind);
     sim.note(s);
@@ -873,32 +873,33 @@ pub fn restock(sim: &mut Sim) {
     let first = sim.last_restock_day == i64::MIN;
     sim.last_restock_day = day;
     let share = def().restock_share;
-    let sparse_ground = sim.things.iter().filter(|t| t.active && matches!(t.kind.as_str(), "shrub_forage" | "garden_bed")).count() > 16;
-    let sparse_bins = sim.things.iter().filter(|t| t.active && t.indoor.is_none() && t.kind == "home_bin").count() > 16;
+    let sparse_ground = sim.food_things.iter().filter(|&&idx| sim.things[idx].active && matches!(sim.things[idx].kind.as_str(), "shrub_forage" | "garden_bed")).count() > 16;
+    let sparse_bins = sim.food_things.iter().filter(|&&idx| sim.things[idx].active && sim.things[idx].indoor.is_none() && sim.things[idx].kind == "home_bin").count() > 16;
     let ground_share = def().ground_forage_share;
     let bin_share = def().home_bin_share;
-    for (idx, t) in sim.things.iter_mut().enumerate() {
+    for k in 0..sim.food_things.len() {
+        let idx = sim.food_things[k];
+        let max = sim.thing_defs[idx].portions;
+        let t = &mut sim.things[idx];
         if !t.active || t.last_restock == day {
             continue;
         }
         t.last_restock = day;
-        let max = def().thing[&t.kind].portions;
-        if max == 0 {
-            continue;
-        }
-        if sparse_ground && matches!(t.kind.as_str(), "shrub_forage" | "garden_bed") {
-            let h = ((idx as u64).wrapping_mul(2654435761) ^ (day as u64).wrapping_mul(11400714819323198485) ^ sim.spec.seed) % 100;
-            if (h as f64) < ground_share * 100.0 {
-                t.food = (t.food + 1).min(max);
+        if max > 0 {
+            if sparse_ground && matches!(t.kind.as_str(), "shrub_forage" | "garden_bed") {
+                let h = ((idx as u64).wrapping_mul(2654435761) ^ (day as u64).wrapping_mul(11400714819323198485) ^ sim.spec.seed) % 100;
+                if (h as f64) < ground_share * 100.0 {
+                    t.food = (t.food + 1).min(max);
+                }
+            } else if sparse_bins && t.indoor.is_none() && t.kind == "home_bin" {
+                let h = ((idx as u64).wrapping_mul(2654435761) ^ (day as u64).wrapping_mul(11400714819323198485) ^ sim.spec.seed) % 100;
+                if (h as f64) < bin_share * 100.0 {
+                    t.food = (t.food + 1).min(max);
+                }
+            } else if !first {
+                let add = ((max as f64) * share).ceil() as u32;
+                t.food = (t.food + add).min(max);
             }
-        } else if sparse_bins && t.indoor.is_none() && t.kind == "home_bin" {
-            let h = ((idx as u64).wrapping_mul(2654435761) ^ (day as u64).wrapping_mul(11400714819323198485) ^ sim.spec.seed) % 100;
-            if (h as f64) < bin_share * 100.0 {
-                t.food = (t.food + 1).min(max);
-            }
-        } else if !first {
-            let add = ((max as f64) * share).ceil() as u32;
-            t.food = (t.food + add).min(max);
         }
         t.tipped = false;
     }

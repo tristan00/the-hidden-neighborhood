@@ -897,9 +897,9 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
     let mark_reach = me.body.t.smell.max(d.mark_reach);
     let mark_reach2 = mark_reach * mark_reach;
     let seat_reach2 = d.seat_reach * d.seat_reach;
-    let act_things = &sim::act::def().thing;
     let mut smelled_food: Vec<(f64, [f64; 2], f64)> = vec![];
-    for t in &s.things {
+    for &ti in s.food_things() {
+        let t = &s.things[ti];
         if (t.food == 0 && !t.tipped) || t.indoor != me.body.indoor {
             continue;
         }
@@ -911,13 +911,12 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         } else if d2 <= reach2 {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
         } else if t.food > 0 && smell2 > 0.0 && d2 <= smell2 {
-            if let Some(td) = act_things.get(&t.kind) {
-                if !td.food.is_empty()
-                    && me.body.t.diet.iter().any(|x| x == &td.food)
-                    && sim::senses::Senses::smells(&me.body.t, me.body.p, t.p, t.lid > 0 && !t.tipped)
-                {
-                    smelled_food.push((d2, t.p, t.z.max(ground(t.p))));
-                }
+            let td = s.thing_def(ti);
+            if !td.food.is_empty()
+                && me.body.t.diet.iter().any(|x| x == &td.food)
+                && sim::senses::Senses::smells(&me.body.t, me.body.p, t.p, t.lid > 0 && !t.tipped)
+            {
+                smelled_food.push((d2, t.p, t.z.max(ground(t.p))));
             }
         }
     }

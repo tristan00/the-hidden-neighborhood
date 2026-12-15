@@ -226,6 +226,12 @@ pub fn runs<'a>(body: &Body<'a>, run_turn: f64) -> Vec<Run<'a>> {
 /// every volume on the map another wall can stand against or face
 pub struct Index {
     vols: Vec<Vol>,
+    cell: f64,
+    x0: f64,
+    y0: f64,
+    nx: usize,
+    ny: usize,
+    cells: Vec<Vec<usize>>,
 }
 
 struct Vol {
@@ -240,47 +246,131 @@ struct Vol {
 impl Index {
     pub fn new(bs: &[Building]) -> Index {
         let mut vols = vec![];
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
         for (i, b) in bs.iter().enumerate() {
             for body in bodies(b) {
-                vols.push(Vol { building: i, part: body.part, rings: body.rings.to_vec(), base: body.base, top: body.eave, bbox: bbox(body.rings) });
+                let bb = bbox(body.rings);
+                if bb[0] <= bb[2] && bb[1] <= bb[3] {
+                    min_x = min_x.min(bb[0]);
+                    min_y = min_y.min(bb[1]);
+                    max_x = max_x.max(bb[2]);
+                    max_y = max_y.max(bb[3]);
+                }
+                vols.push(Vol { building: i, part: body.part, rings: body.rings.to_vec(), base: body.base, top: body.eave, bbox: bb });
             }
         }
-        Index { vols }
+        let cell = 20.0;
+        let (x0, y0, nx, ny) = if min_x.is_finite() {
+            let nx = (((max_x - min_x) / cell).floor() as usize) + 1;
+            let ny = (((max_y - min_y) / cell).floor() as usize) + 1;
+            (min_x, min_y, nx.max(1), ny.max(1))
+        } else {
+            (0.0, 0.0, 0, 0)
+        };
+        let mut cells = vec![Vec::new(); nx * ny];
+        for (vi, v) in vols.iter().enumerate() {
+            if nx == 0 || v.bbox[0] > v.bbox[2] {
+                continue;
+            }
+            let ix0 = (((v.bbox[0] - x0) / cell).floor().max(0.0) as usize).min(nx - 1);
+            let ix1 = (((v.bbox[2] - x0) / cell).floor().max(0.0) as usize).min(nx - 1);
+            let iy0 = (((v.bbox[1] - y0) / cell).floor().max(0.0) as usize).min(ny - 1);
+            let iy1 = (((v.bbox[3] - y0) / cell).floor().max(0.0) as usize).min(ny - 1);
+            for iy in iy0..=iy1 {
+                for ix in ix0..=ix1 {
+                    cells[iy * nx + ix].push(vi);
+                }
+            }
+        }
+        Index { vols, cell, x0, y0, nx, ny, cells }
     }
 
-    fn others<'a>(&'a self, building: usize, part: Option<usize>, lo: f64, hi: f64) -> impl Iterator<Item = &'a Vol> {
-        self.vols.iter().filter(move |v| !(v.building == building && (part.is_none() || v.part == part)) && v.base < hi && v.top > lo)
+    #[inline]
+    fn is_other(v: &Vol, building: usize, part: Option<usize>, lo: f64, hi: f64) -> bool {
+        !(v.building == building && (part.is_none() || v.part == part)) && v.base < hi && v.top > lo
+    }
+
+    #[inline]
+    fn cell_range(&self, bb: [f64; 4]) -> Option<(usize, usize, usize, usize)> {
+        if self.nx == 0 || self.ny == 0 {
+            return None;
+        }
+        let ix0 = ((bb[0] - self.x0) / self.cell).floor() as isize;
+        let ix1 = ((bb[2] - self.x0) / self.cell).floor() as isize;
+        let iy0 = ((bb[1] - self.y0) / self.cell).floor() as isize;
+        let iy1 = ((bb[3] - self.y0) / self.cell).floor() as isize;
+        if ix1 < 0 || iy1 < 0 || ix0 >= self.nx as isize || iy0 >= self.ny as isize {
+            return None;
+        }
+        Some((
+            ix0.max(0) as usize,
+            ix1.min(self.nx as isize - 1) as usize,
+            iy0.max(0) as usize,
+            iy1.min(self.ny as isize - 1) as usize,
+        ))
     }
 
     /// another volume stands at p, between heights lo and hi
     pub fn against(&self, building: usize, part: Option<usize>, p: Pt, lo: f64, hi: f64) -> bool {
-        self.others(building, part, lo, hi).any(|v| p[0] >= v.bbox[0] && p[0] <= v.bbox[2] && p[1] >= v.bbox[1] && p[1] <= v.bbox[3] && inside(&v.rings, p))
+        let Some((ix, _, iy, _)) = self.cell_range([p[0], p[1], p[0], p[1]]) else {
+            return false;
+        };
+        for &vi in &self.cells[iy * self.nx + ix] {
+            let v = &self.vols[vi];
+            if Self::is_other(v, building, part, lo, hi)
+                && p[0] >= v.bbox[0]
+                && p[0] <= v.bbox[2]
+                && p[1] >= v.bbox[1]
+                && p[1] <= v.bbox[3]
+                && inside(&v.rings, p)
+            {
+                return true;
+            }
+        }
+        false
     }
 
-    fn hit_vols<'a>(vols: impl Iterator<Item = &'a Vol>, p: Pt, q: Pt) -> Option<f64> {
+    fn hit_in(&self, p: Pt, q: Pt, mut allow: impl FnMut(&Vol) -> bool) -> Option<f64> {
         let b = [p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1])];
+        let (ix0, ix1, iy0, iy1) = self.cell_range(b)?;
         let l = len(sub(q, p));
-        vols.filter(|v| v.bbox[0] <= b[2] && v.bbox[2] >= b[0] && v.bbox[1] <= b[3] && v.bbox[3] >= b[1])
-            .flat_map(|v| {
-                v.rings.iter().flat_map(|r| {
-                    let r = open(r);
-                    (0..r.len()).filter_map(move |i| crossing(p, q, r[i], r[(i + 1) % r.len()]).map(|(t, _)| t * l))
-                })
-            })
-            .reduce(f64::min)
+        let mut best = f64::INFINITY;
+        for iy in iy0..=iy1 {
+            for ix in ix0..=ix1 {
+                for &vi in &self.cells[iy * self.nx + ix] {
+                    let v = &self.vols[vi];
+                    if v.bbox[0] > b[2] || v.bbox[2] < b[0] || v.bbox[1] > b[3] || v.bbox[3] < b[1] || !allow(v) {
+                        continue;
+                    }
+                    for r in &v.rings {
+                        let r = open(r);
+                        let rn = r.len();
+                        for i in 0..rn {
+                            if let Some((t, _)) = crossing(p, q, r[i], r[(i + 1) % rn]) {
+                                let d = t * l;
+                                if d < best {
+                                    best = d;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        best.is_finite().then_some(best)
     }
 
     /// how far along the line from p to q any volume's wall (including concave wings of the same
     /// building) first crosses it, between heights lo and hi
     pub fn hit_any(&self, p: Pt, q: Pt, lo: f64, hi: f64) -> Option<f64> {
-        Self::hit_vols(self.vols.iter().filter(|v| v.base < hi && v.top > lo), p, q)
+        self.hit_in(p, q, |v| v.base < hi && v.top > lo)
     }
 
     /// how far along the line from p to q another volume's wall first crosses it, between heights
     /// lo and hi, among the buildings `keep` accepts
     #[allow(clippy::too_many_arguments)]
     pub fn hit(&self, building: usize, part: Option<usize>, p: Pt, q: Pt, lo: f64, hi: f64, keep: &dyn Fn(usize) -> bool) -> Option<f64> {
-        Self::hit_vols(self.others(building, part, lo, hi).filter(|v| keep(v.building)), p, q)
+        self.hit_in(p, q, |v| Self::is_other(v, building, part, lo, hi) && keep(v.building))
     }
 }
 
@@ -293,8 +383,7 @@ pub fn ray(rings: &[Vec<Pt>], p: Pt, q: Pt, keep: &dyn Fn(Pt, Pt) -> bool) -> Op
             let r = open(r);
             (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()]))
         })
-        .filter(|(a, c)| keep(*a, *c))
-        .filter_map(|(a, c)| crossing(p, q, a, c).map(|(t, _)| t * l))
+        .filter_map(|(a, c)| crossing(p, q, a, c).filter(|_| keep(a, c)).map(|(t, _)| t * l))
         .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.min(d))))
 }
 

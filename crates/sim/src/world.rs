@@ -320,7 +320,7 @@ impl Sim {
             if k.water {
                 water_things.push(idx);
             }
-            if !k.food.is_empty() && k.portions > 0 {
+            if (!k.food.is_empty() && k.portions > 0) || k.tips {
                 food_things.push(idx);
             }
             thing_defs.push(k);
@@ -869,7 +869,7 @@ impl Sim {
             let before = self.agents[i].body.p;
             let b = &self.agents[i].body;
             let still = geom::len(intent.dir) == 0.0 && !intent.jump && b.mode == body::Mode::Ground && b.speed == 0.0 && b.vz == 0.0;
-            let quiet = self.solids.dynamic.is_empty() || {
+            let quiet = b.indoor.is_some() || self.solids.dynamic.is_empty() || {
                 let rest2 = body::def().rest_m * body::def().rest_m;
                 self.solids.dynamic.iter().all(|s| match s.form {
                     body::solids::Form::Line { a, b: e, .. } => {
@@ -1183,6 +1183,18 @@ impl Sim {
     #[inline]
     pub fn kingdom_seat(&self, k: usize) -> Option<Pt> {
         self.kingdom_seats.get(k).copied().flatten()
+    }
+
+    /// precomputed indices of things that can hold food or be tipped (skips doors/static props)
+    #[inline]
+    pub fn food_things(&self) -> &[usize] {
+        &self.food_things
+    }
+
+    /// O(1) resolved ThingDef for thing index `i`
+    #[inline]
+    pub fn thing_def(&self, i: usize) -> &'static act::ThingDef {
+        self.thing_defs[i]
     }
 }
 
