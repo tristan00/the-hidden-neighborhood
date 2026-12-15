@@ -94,7 +94,10 @@ pub fn daylight(elevation: f64, cloud: f64, outside: f64, d: &DaylightDef) -> Da
     let cloud = cloud.clamp(0.0, 1.0);
     let clear_share = 1.0 - d.cloud[0] * cloud.powf(d.cloud[1]);
     if elevation <= 0.0 {
-        return Daylight { global: 0.0, direct: 1.0 - cloud, sky: 0.0 };
+        // civil twilight (-6..0 deg): smooth diffuse sky decay instead of a hard cliff at sunset
+        let twi = ((elevation + 6.0) / 6.0).clamp(0.0, 1.0);
+        let sky = 320.0 * twi.powi(3) * clear_share;
+        return Daylight { global: sky, direct: 1.0 - cloud, sky };
     }
     let [a, b, c] = d.air_mass;
     let am = 1.0 / (elevation.to_radians().sin() + a * (elevation + b).powf(-c));
@@ -111,10 +114,24 @@ pub fn daylight(elevation: f64, cloud: f64, outside: f64, d: &DaylightDef) -> Da
 pub fn surround(elevation: f64, day: &Daylight, albedo: f64) -> f64 {
     let el = elevation.to_radians();
     let direct = (day.global - day.sky).max(0.0);
-    // the beam at normal incidence on the mean vertical surface: max(0, cos) over bearings is 1/pi
-    let vertical_direct = if el > 0.0 { direct / el.sin() * el.cos() / std::f64::consts::PI } else { 0.0 };
+    // urban horizon obstruction attenuates low-angle direct beam on vertical facades (sin(el)^0.5)
+    // so bounce light falls smoothly into golden hour instead of blowing up as 1/sin(el)
+    let vertical_direct = if el > 0.0 { direct * el.cos() / (el.sin().sqrt() * std::f64::consts::PI) } else { 0.0 };
     let vertical = vertical_direct + 0.5 * day.sky + 0.5 * albedo * day.global;
     albedo * vertical / std::f64::consts::PI
+}
+
+/// effective illuminance (lux) for camera exposure: horizontal daylight plus a low-sun vertical
+/// facade / glowing-horizon share so golden hour keeps warm contrast instead of washing out
+pub fn metered_lux(elevation: f64, day: &Daylight) -> f64 {
+    if elevation <= 0.0 {
+        return day.global;
+    }
+    let el = elevation.to_radians();
+    let sin_el = el.sin().max(1e-3);
+    let direct = (day.global - day.sky).max(0.0);
+    let vertical_beam = (direct / sin_el) * el.cos();
+    day.global + 0.35 * vertical_beam * (1.0 - sin_el)
 }
 
 /// the exposure value (EV at the def's ISO) an incident-light meter gives for `lux`, never below
@@ -132,4 +149,29 @@ pub fn blackbody(kelvin: f64, p: &PlanckDef) -> [f32; 3] {
     let lin = bevy::color::LinearRgba::from(bevy::color::Xyza::xyz((x / y) as f32, 1.0, ((1.0 - x - y) / y) as f32));
     let m = lin.red.max(lin.green).max(lin.blue).max(f32::EPSILON);
     [(lin.red / m).max(0.0), (lin.green / m).max(0.0), (lin.blue / m).max(0.0)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn golden_hour_exposure_and_bounce_stay_well_behaved() {
+        let d = DaylightDef { air_mass: [0.50572, 6.07995, 1.6364], beam: [0.7, 0.678], diffuse_share: 0.1, cloud: [0.75, 3.4] };
+        let e = ExposureDef { calibration: 340.0, iso: 100.0, night_lux: 5.0 };
+        let noon = daylight(60.0, 0.0, 128_000.0, &d);
+        let gold = daylight(2.8, 0.0, 128_000.0, &d);
+        let twilight = daylight(-3.0, 0.0, 128_000.0, &d);
+        let night = daylight(-12.0, 0.0, 128_000.0, &d);
+        // midday stays near EV 14.6, golden hour stays well above blown-out EV 9
+        let ev_noon = ev100(metered_lux(60.0, &noon), &e);
+        let ev_gold = ev100(metered_lux(2.8, &gold), &e);
+        assert!(ev_noon > 14.3 && ev_noon < 15.0, "unexpected noon EV {ev_noon}");
+        assert!(ev_gold > 10.3 && ev_gold < 12.5, "unexpected golden hour EV {ev_gold}");
+        // low-sun surround bounce never exceeds midday surround bounce
+        assert!(surround(2.8, &gold, 0.3) < surround(60.0, &noon, 0.3) * 0.25);
+        // civil twilight decays smoothly to zero by nautical twilight
+        assert!(twilight.global > 0.0 && twilight.global < gold.global);
+        assert_eq!(night.global, 0.0);
+    }
 }

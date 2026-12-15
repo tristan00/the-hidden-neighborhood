@@ -67,24 +67,46 @@ pub fn draw(b: &mut Builder, r: &Ring, holes: &[Hole]) {
             band(b, r, p, q, z, low);
             let z = z.max(low);
             if tp > z || tq > z {
-                b.quad([p[0], p[1], z.min(tp)], [q[0], q[1], z.min(tq)], [q[0], q[1], tq], [p[0], p[1], tp], r.wall);
+                wall_quad(b, r.out_sign, [p[0], p[1], z.min(tp)], [q[0], q[1], z.min(tq)], [q[0], q[1], tq], [p[0], p[1], tp], r.wall);
             }
         }
-        // the reveals: jambs where an opening ends on this edge, head and sill along its span here
+        // the reveals: jambs where an opening ends on this edge, head and sill along its span here,
+        // each wound so its normal points into the opening for accurate sky occlusion and shadow bias
         for h in here.iter().filter(|h| h.reveal > 0.0) {
             let back = |p: Pt| [p[0] + inward[0] * h.reveal, p[1] + inward[1] * h.reveal];
-            for s in [h.s0, h.s1].into_iter().filter(|s| *s >= s_a && *s <= s_c) {
-                let p = at(a, ax, s - s_a);
-                let k = back(p);
-                b.quad([p[0], p[1], h.z0], [k[0], k[1], h.z0], [k[0], k[1], h.z1], [p[0], p[1], h.z1], r.wall);
+            for (s, is_start) in [(h.s0, true), (h.s1, false)] {
+                if s >= s_a && s <= s_c {
+                    let p = at(a, ax, s - s_a);
+                    let k = back(p);
+                    let flip = (r.out_sign < 0.0) ^ !is_start;
+                    if flip {
+                        b.quad([k[0], k[1], h.z0], [p[0], p[1], h.z0], [p[0], p[1], h.z1], [k[0], k[1], h.z1], r.wall);
+                    } else {
+                        b.quad([p[0], p[1], h.z0], [k[0], k[1], h.z0], [k[0], k[1], h.z1], [p[0], p[1], h.z1], r.wall);
+                    }
+                }
             }
             let (p, q) = (at(a, ax, h.s0.max(s_a) - s_a), at(a, ax, h.s1.min(s_c) - s_a));
             let (pk, qk) = (back(p), back(q));
-            for z in [h.z0, h.z1] {
-                b.quad([p[0], p[1], z], [q[0], q[1], z], [qk[0], qk[1], z], [pk[0], pk[1], z], r.wall);
+            for (z, is_sill) in [(h.z0, true), (h.z1, false)] {
+                let flip = (r.out_sign < 0.0) ^ !is_sill;
+                if flip {
+                    b.quad([q[0], q[1], z], [p[0], p[1], z], [pk[0], pk[1], z], [qk[0], qk[1], z], r.wall);
+                } else {
+                    b.quad([p[0], p[1], z], [q[0], q[1], z], [qk[0], qk[1], z], [pk[0], pk[1], z], r.wall);
+                }
             }
         }
         s_a = s_c;
+    }
+}
+
+/// a vertical wall face wound so its normal faces outward (`out_sign` > 0: right of p->q)
+fn wall_quad(b: &mut Builder, out_sign: f64, p0: [f64; 3], q0: [f64; 3], q1: [f64; 3], p1: [f64; 3], paint: &Paint) {
+    if out_sign < 0.0 {
+        b.quad(q0, p0, p1, q1, paint);
+    } else {
+        b.quad(p0, q0, q1, p1, paint);
     }
 }
 
@@ -96,7 +118,36 @@ fn band(b: &mut Builder, r: &Ring, p: Pt, q: Pt, z0: f64, z1: f64) {
     let mid = r.floor.clamp(z0, z1);
     for (lo, hi, paint) in [(z0, mid, r.plinth), (mid, z1, r.wall)] {
         if hi > lo {
-            b.quad([p[0], p[1], lo], [q[0], q[1], lo], [q[0], q[1], hi], [p[0], p[1], hi], paint);
+            wall_quad(b, r.out_sign, [p[0], p[1], lo], [q[0], q[1], lo], [q[0], q[1], hi], [p[0], p[1], hi], paint);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_reveals_face_into_opening() {
+        let mut b = Builder::new(None);
+        let wall = Paint::new("wall", [200, 200, 200]);
+        let plinth = Paint::new("plinth", [150, 150, 150]);
+        let pts = [[0.0, 0.0], [6.0, 0.0], [6.0, 6.0], [0.0, 6.0]];
+        let ring = Ring { pts: &pts, out_sign: 1.0, foot: 0.0, floor: 0.0, top: &|_| 3.0, wall: &wall, plinth: &plinth };
+        let holes = [Hole { s0: 2.0, s1: 4.0, z0: 1.0, z1: 2.0, reveal: 0.2 }];
+        draw(&mut b, &ring, &holes);
+        let m = &b.finish()[0].mesh;
+        let center = [3.0f32, 0.1, 1.5];
+        let mut reveals = 0;
+        for (ps, ns) in m.positions.chunks_exact(3).zip(m.normals.chunks_exact(3)) {
+            let mid = [(ps[0][0] + ps[1][0] + ps[2][0]) / 3.0, (ps[0][1] + ps[1][1] + ps[2][1]) / 3.0, (ps[0][2] + ps[1][2] + ps[2][2]) / 3.0];
+            if mid[1] > 0.01 && mid[1] < 0.25 && mid[0] >= 1.9 && mid[0] <= 4.1 {
+                let to_center = [center[0] - mid[0], center[1] - mid[1], center[2] - mid[2]];
+                let dot = to_center[0] * ns[0][0] + to_center[1] * ns[0][1] + to_center[2] * ns[0][2];
+                assert!(dot > 0.0, "reveal normal {:?} at {:?} should point into opening", ns[0], mid);
+                reveals += 1;
+            }
+        }
+        assert_eq!(reveals, 8, "expected 4 reveal quads (8 triangles)");
     }
 }

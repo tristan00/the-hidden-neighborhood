@@ -42,15 +42,16 @@ impl Mesh {
             return;
         }
         let n = [n[0] / l, n[1] / l, n[2] / l];
-        // the axis the normal leans along most is dropped; the other two are the uv
+        // level faces project on (x, y); vertical/steep faces project along their true horizontal
+        // tangent (-ny, nx) and z so diagonal walls keep 1:1 masonry/siding scale without stretching
         let (ax, ay, az) = (n[0].abs(), n[1].abs(), n[2].abs());
+        let hl = n[0].hypot(n[1]);
+        let (tx, ty) = if hl > f64::EPSILON { (-n[1] / hl, n[0] / hl) } else { (1.0, 0.0) };
         let uv = |p: P3| -> [f32; 2] {
             if az >= ax && az >= ay {
                 [p[0] as f32, p[1] as f32]
-            } else if ax >= ay {
-                [p[1] as f32, p[2] as f32]
             } else {
-                [p[0] as f32, p[2] as f32]
+                [(p[0] * tx + p[1] * ty) as f32, p[2] as f32]
             }
         };
         let f = |n: P3| [n[0] as f32, n[1] as f32, n[2] as f32];

@@ -92,10 +92,10 @@ impl Faces {
                 let probe = if inside(&[r.clone()], [mid[0] + n[0], mid[1] + n[1]]) { [mid[0] - n[0], mid[1] - n[1]] } else { [mid[0] + n[0], mid[1] + n[1]] };
                 let Some(o) = self.faces.iter().enumerate().find(|(j, g)| *j != i && inside(&[g.ring.clone()], probe)).map(|x| x.1) else { continue };
                 let (ha, hc, la, lc) = (ev(f.c, a), ev(f.c, c), ev(o.c, a), ev(o.c, c));
-                if ha - la > step && hc - lc > step {
+                if ha - la > step || hc - lc > step {
+                    let (la, lc) = (la.min(ha), lc.min(hc));
                     let z = |h: f64| self.base + h;
                     b.quad([a[0], a[1], z(la)], [c[0], c[1], z(lc)], [c[0], c[1], z(hc)], [a[0], a[1], z(ha)], paint);
-                    b.quad([a[0], a[1], z(ha)], [c[0], c[1], z(hc)], [c[0], c[1], z(lc)], [a[0], a[1], z(la)], paint);
                 }
             }
         }
@@ -124,7 +124,6 @@ impl Faces {
                 let ((s0, z0), (s1, z1)) = (w[0], w[1]);
                 if z0 - line(s0) > tol || z1 - line(s1) > tol {
                     b.quad(p(s0, line(s0)), p(s1, line(s1)), p(s1, z1.max(line(s1))), p(s0, z0.max(line(s0))), paint);
-                    b.quad(p(s0, z0.max(line(s0))), p(s1, z1.max(line(s1))), p(s1, line(s1)), p(s0, line(s0)), paint);
                 }
             }
         }

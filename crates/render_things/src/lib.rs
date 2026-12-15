@@ -62,7 +62,6 @@ pub fn pieces_except(map: &Map, ground: Option<&Grid>, skip: &BTreeSet<usize>) -
     barrier::draw(&mut b, map)?;
     let cars = vehicle::Def::load()?;
     kit::draw(&mut b, map, &kit, &cars.props, skip)?;
-    kit::furniture(&mut b, map, &kit)?;
     vehicle::draw(&mut b, &vehicle::from_props(map, &cars), &cars);
     wire::draw(&mut b, map)?;
     Ok(b.finish())

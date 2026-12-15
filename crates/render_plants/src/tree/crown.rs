@@ -123,7 +123,8 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             let colour = f.colour(frac(i as f64 * d.r2[1] + d.r2[0]));
             let inner_shade = h.shade.max(0.65);
             let tone = (inner_shade + (1.0 - inner_shade) * depth) * (0.86 + 0.24 * s) * (0.92 + 0.16 * q1);
-            cards(b, c, crown_mid, ch, h, grow, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, tone)));
+            let card_scale = grow * (h.card.min((cr * 1.45).max(0.55)) / h.card.max(f64::EPSILON));
+            cards(b, c, crown_mid, ch, h, card_scale, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, tone)));
         }
     }
 }

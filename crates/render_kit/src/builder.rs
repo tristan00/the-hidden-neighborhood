@@ -7,8 +7,8 @@ use crate::plane::{dir, open_ring, triangulate};
 use crate::{Grid, Mesh, Paint, Piece, Pt, P3};
 use std::collections::BTreeMap;
 
-/// a face whose normal is at least this upright is level (the uv projection drops z: mesh.rs)
-const LEVEL_NZ: f32 = std::f32::consts::FRAC_1_SQRT_2;
+/// a face whose normal is at least this upright receives sloped-grain UV projection (up to ~81 deg)
+const ROOF_NZ: f32 = 0.15;
 
 #[derive(Default)]
 pub struct Builder {
@@ -68,12 +68,23 @@ impl Builder {
             (Some(g), None) => g.drape(a, b, c, &mut |p, q, r| mesh.push_n(p, q, r, normals, col)),
         }
         if let Some(g) = paint.grain {
-            // level faces' surface coordinates turned to run along the grain
+            // flat faces align to the stated grain (floorboards along the room's longest wall);
+            // pitched roof faces align horizontal courses along the true eave tangent (-ny, nx, 0)
+            // and measure true distance up the slope (n x u), preventing stretching at steep pitches
             for k in from..mesh.positions.len() {
-                if mesh.normals[k][2].abs() >= LEVEL_NZ {
+                let n = mesh.normals[k];
+                if n[2].abs() >= ROOF_NZ {
                     let p = mesh.positions[k];
-                    let (x, y) = (p[0] as f64, p[1] as f64);
-                    mesh.uvs[k] = [(x * g[0] + y * g[1]) as f32, (-x * g[1] + y * g[0]) as f32];
+                    let (nx, ny, nz) = (n[0] as f64, n[1] as f64, n[2] as f64);
+                    let hl = nx.hypot(ny);
+                    let (px, py, pz) = (p[0] as f64, p[1] as f64, p[2] as f64);
+                    if hl > 1e-3 {
+                        let (ux, uy) = (-ny / hl, nx / hl);
+                        let (vx, vy, vz) = (-nx * nz / hl, -ny * nz / hl, hl);
+                        mesh.uvs[k] = [(px * ux + py * uy) as f32, (px * vx + py * vy + pz * vz) as f32];
+                    } else {
+                        mesh.uvs[k] = [(px * g[0] + py * g[1]) as f32, (-px * g[1] + py * g[0]) as f32];
+                    }
                 }
             }
         }

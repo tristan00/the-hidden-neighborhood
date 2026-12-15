@@ -180,23 +180,35 @@ fn sky_image(w: usize, h: usize, data: Vec<u8>) -> Image {
 }
 
 /// CIE Standard Overcast Sky luminance distribution (L(el) = 3/7 * (1 + 2 sin(el)) of mean
-/// luminance, normalized by `cloud_zenith_gain`) with soft horizontal cloud billows, mapped onto
-/// the sky dome's equirectangular UVs (v = 0 zenith, v = 0.5 horizon)
+/// luminance, normalized by `cloud_zenith_gain`) with perspective-projected domain-warped cloud
+/// billows (sampled on the horizontal cloud plane so there is no polar pinching or vertical seam),
+/// mapped onto the UV sky dome (v = 0 zenith, v = 0.5 horizon)
 fn cloud_image(d: &SkyDef) -> Image {
     let [w, h] = [d.cloud_pixels[0].max(1), d.cloud_pixels[1].max(1)];
     let gain = d.cloud_zenith_gain.max(f64::EPSILON) as f32;
     let mut data = Vec::with_capacity(w * h * 4);
     for j in 0..h {
         let v = (j as f32 + 0.5) / h as f32;
-        let sin_el = (std::f32::consts::PI * (0.5 - v)).sin().max(0.0);
+        let theta = std::f32::consts::PI * v;
+        let sin_el = theta.cos().max(0.0);
+        let cos_el = theta.sin();
         // CIE Standard Overcast Sky: 3:1 zenith-to-horizon luminance ratio
         let cie = (3.0 / 7.0) * (1.0 + 2.0 * sin_el);
-        // fade cloud billow noise near the zenith pole and horizon so it wraps cleanly without pinching
-        let band = (sin_el * 2.0).min(1.0) * ((1.0 - sin_el) * 3.0).min(1.0);
+        // perspective projection onto an overhead cloud deck, fading smoothly into horizon mist
+        let inv_h = 1.0 / (sin_el + 0.22);
+        let horizon_fade = ((sin_el - 0.02) / 0.20).clamp(0.0, 1.0);
         for i in 0..w {
             let u = (i as f32 + 0.5) / w as f32;
-            let n = (material::noise::fbm(u, v, 6, 3, 4, 17) - 0.5) * 2.0;
-            let l = (cie * (1.0 + n * d.cloud_contrast as f32 * band) / gain).clamp(0.0, 1.0);
+            let phi = std::f32::consts::TAU * u;
+            let px = cos_el * phi.cos() * inv_h * 0.14;
+            let pz = cos_el * phi.sin() * inv_h * 0.14;
+            let wrap = |x: f32| x.rem_euclid(1.0);
+            let wx = (material::noise::fbm(wrap(px), wrap(pz), 4, 4, 3, 29) - 0.5) * 0.14;
+            let wz = (material::noise::fbm(wrap(px + 0.37), wrap(pz + 0.61), 4, 4, 3, 53) - 0.5) * 0.14;
+            let macro_c = material::noise::fbm(wrap(px + wx), wrap(pz + wz), 6, 6, 4, 17);
+            let detail_c = material::noise::fbm(wrap(px * 2.3 + wz), wrap(pz * 2.3 - wx), 8, 8, 3, 71);
+            let n = ((macro_c * 0.72 + detail_c * 0.28) - 0.5) * 2.0;
+            let l = (cie * (1.0 + n * d.cloud_contrast as f32 * horizon_fade) / gain).clamp(0.0, 1.0);
             let b = (l * u8::MAX as f32).round() as u8;
             data.extend_from_slice(&[b, b, b, u8::MAX]);
         }
@@ -212,23 +224,33 @@ fn night_image(d: &SkyDef) -> Image {
     let to_u8 = |x: f32| (x.clamp(0.0, 1.0) * u8::MAX as f32).round() as u8;
     for j in 0..h {
         let v = (j as f32 + 0.5) / h as f32;
-        let sin_el = (std::f32::consts::PI * (0.5 - v)).sin().max(0.0);
+        let theta = std::f32::consts::PI * v;
+        let sin_el = theta.cos().max(0.0);
+        let cos_el = theta.sin();
         // horizon urban skyglow band fading smoothly toward dark zenith
-        let horizon = (1.0 - sin_el).powf(2.6);
-        let base_r = 0.08 + 0.34 * horizon;
-        let base_g = 0.13 + 0.44 * horizon;
-        let base_b = 0.28 + 0.60 * horizon;
+        let horizon = (1.0 - sin_el).powf(2.8);
+        let base_r = 0.06 + 0.30 * horizon;
+        let base_g = 0.11 + 0.40 * horizon;
+        let base_b = 0.24 + 0.58 * horizon;
         // stars fade out toward the urban horizon glow and away from the pinched zenith pole
-        let star_vis = ((sin_el - 0.14) / 0.34).clamp(0.0, 1.0) * ((1.0 - sin_el) * 8.0).clamp(0.0, 1.0);
+        let star_vis = ((sin_el - 0.12) / 0.32).clamp(0.0, 1.0) * ((1.0 - sin_el) * 10.0).clamp(0.0, 1.0);
+        // scale horizontal star density by cos(el) so stars stay evenly spaced near zenith
+        let cols = ((w as f32 * cos_el).round() as i32).max(16);
         for i in 0..w {
             let mut r = base_r;
             let mut g = base_g;
             let mut b = base_b;
             if star_vis > 0.0 && v < 0.48 {
-                let h0 = material::noise::hash(i as i32, j as i32, 911);
-                if h0 > 0.9992 {
-                    let h1 = material::noise::hash(i as i32, j as i32, 1307);
-                    let mag = ((h0 - 0.9992) / 0.0008).powf(1.5) * (0.45 + 0.55 * h1) * star_vis;
+                let u = (i as f32 + 0.5) / w as f32;
+                let si = (u * cols as f32).floor() as i32;
+                let sj = j as i32 / 2;
+                let h0 = material::noise::hash(si, sj, 911);
+                if h0 > 0.9988 {
+                    let fx = (u * cols as f32).fract() - 0.5;
+                    let fy = ((j as i32 % 2) as f32 - 0.5) * 0.6;
+                    let core = (1.0 - fx.hypot(fy) * 1.8).clamp(0.0, 1.0);
+                    let h1 = material::noise::hash(si, sj, 1307);
+                    let mag = ((h0 - 0.9988) / 0.0012).powf(1.3) * (0.5 + 0.5 * h1) * star_vis * core * 2.2;
                     // subtle natural stellar colour temperature (warm gold to cool blue-white)
                     let tint_r = 0.85 + 0.30 * h1;
                     let tint_b = 1.15 - 0.25 * h1;
@@ -264,16 +286,17 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
     lamps::spawn(&mut commands, &map.0, &d.lamps, &d.planck);
     rooms::spawn(&mut commands, &map.0, &d.rooms, &d.planck);
     // the sky's own surface: exposed like the rest of the scene (emissive_exposure_weight = 1),
-    // with CIE overcast luminance gradient and soft cloud texture; not fogged
+    // with CIE overcast luminance gradient and soft cloud texture; black diffuse + zero reflectance
+    // so only emissive_texture renders, not fogged
     let cloud_tex = images.add(cloud_image(&d.sky));
     let deck = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: Some(cloud_tex), emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
-    // beyond everything the map draws
-    let radius = (2.0 * lens.far) as f32;
-    let sphere = meshes.add(Sphere::default().mesh().build());
-    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(deck.clone()), Transform::from_scale(Vec3::splat(radius)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
+    // beyond everything the map draws (Sphere radius 0.5 -> world radius 0.92 * lens.far, well inside camera far 1.25 * lens.far)
+    let scale = (1.84 * lens.far) as f32;
+    let sphere = meshes.add(Sphere::default().mesh().uv(64, 32));
+    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(deck.clone()), Transform::from_scale(Vec3::splat(scale)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
     let night_tex = images.add(night_image(&d.sky));
     let night = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: Some(night_tex), emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
-    commands.spawn((Mesh3d(sphere), MeshMaterial3d(night.clone()), Transform::from_scale(Vec3::splat(radius * 1.04)), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, NightSky(night)));
+    commands.spawn((Mesh3d(sphere), MeshMaterial3d(night.clone()), Transform::from_scale(Vec3::splat(scale * 1.02)), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, NightSky(night)));
 }
 
 /// where the sun is, how bright the day is and what the exposure is, at the conditions over a map
@@ -281,7 +304,8 @@ pub fn lighting(c: &Conditions, meta: &map::schema::Meta, d: &LightDef) -> Light
     let s = c.time.sun(meta.lat, meta.lon);
     let day = sky::daylight(s.elevation, c.weather.cloud, d.sun.outside_lux, &d.daylight);
     let moon = moon::at(&c.time, meta.lat, meta.lon, (s.azimuth, s.elevation), &d.moon);
-    Lighting { elevation: s.elevation, azimuth: s.azimuth, daylight_lux: day.global, ev100: sky::ev100(day.global, &d.exposure), lamps_on: day.global < d.lamps.switch_lux, moon }
+    let metered = sky::metered_lux(s.elevation, &day);
+    Lighting { elevation: s.elevation, azimuth: s.azimuth, daylight_lux: day.global, ev100: sky::ev100(metered, &d.exposure), lamps_on: day.global < d.lamps.switch_lux, moon }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -295,7 +319,7 @@ fn follow(
     mut sun: Query<(&mut Transform, &mut DirectionalLight), (With<Sun>, Without<Moon>)>,
     mut moon_light: Query<(&mut Transform, &mut DirectionalLight), (With<Moon>, Without<Sun>)>,
     mut lamps: Query<&mut Visibility, With<Lamp>>,
-    mut cams: Query<(&mut Exposure, &mut DistanceFog)>,
+    mut cams: Query<(&mut Exposure, &mut DistanceFog, &mut AtmosphereEnvironmentMapLight)>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     deck: Query<&Cloud>,
@@ -308,9 +332,12 @@ fn follow(
     let day = sky::daylight(s.elevation, conditions.weather.cloud, d.sun.outside_lux, &d.daylight);
     let (el, az) = (s.elevation.to_radians(), s.azimuth.to_radians());
     let to_sun = to_bevy([az.sin() * el.cos(), az.cos() * el.cos(), el.sin()]).normalize();
+    // fade sun smoothly out through civil twilight (-6..0 deg) so the atmosphere does not cast
+    // pink residual scatter from an underground sun at midnight
+    let sun_fade = ((s.elevation + 6.0) / 6.0).clamp(0.0, 1.0).powi(2);
     for (mut t, mut light) in &mut sun {
         *t = Transform::default().looking_to(-to_sun, Vec3::Y);
-        light.illuminance = (d.sun.outside_lux * day.direct) as f32;
+        light.illuminance = (d.sun.outside_lux * day.direct * sun_fade) as f32;
         light.shadow_maps_enabled = s.elevation > 0.0;
     }
     let m = l.moon;
@@ -323,10 +350,12 @@ fn follow(
     for mut v in &mut lamps {
         *v = if l.lamps_on { Visibility::Inherited } else { Visibility::Hidden };
     }
+    let night_share = 1.0 - (day.global / d.lamps.switch_lux).clamp(0.0, 1.0);
     let exposed = day.global.max(d.exposure.night_lux);
-    for (mut e, mut fog) in &mut cams {
+    for (mut e, mut fog, mut env) in &mut cams {
         *e = Exposure { ev100: l.ev100 as f32 };
         *fog = weather_fog(&conditions.weather, &d.fog, (day.global / exposed).min(1.0));
+        env.intensity = (d.sky.env_intensity * (0.08 + 0.92 * (1.0 - night_share))) as f32;
     }
     // the atmosphere's sky light dims with the sun it is lit by; the cloud's light makes up the
     // rest of the day's diffuse light, and after dark a gentle cool urban skyglow keeps silhouettes
@@ -334,7 +363,6 @@ fn follow(
     let cloud = conditions.weather.cloud.clamp(0.0, 1.0);
     let clear = sky::daylight(s.elevation, 0.0, d.sun.outside_lux, &d.daylight);
     let cloud_lux = (day.sky - clear.sky * (1.0 - cloud)).max(0.0);
-    let night_share = 1.0 - (day.global / d.lamps.switch_lux).clamp(0.0, 1.0);
     let night_lux = d.sky.night_lux * night_share;
     let amb_lux = cloud_lux + night_lux;
     ambient.brightness = (amb_lux / std::f64::consts::PI) as f32;
@@ -342,11 +370,13 @@ fn follow(
     let night_mix = if amb_lux > 0.0 { (night_lux / amb_lux) as f32 } else { 0.0 };
     ambient.color = Color::LinearRgba(LinearRgba::WHITE.mix(&nc, night_mix));
     let grey = LinearRgba::from(Color::srgb_u8(d.fog.colour[0], d.fog.colour[1], d.fog.colour[2]));
+    let storm = LinearRgba::rgb(0.68, 0.72, 0.78);
+    let cloud_tint = grey.mix(&storm, (conditions.weather.wet * 0.45) as f32);
     for c in &deck {
         if let Some(mut m) = standard.get_mut(&c.0) {
             m.base_color = Color::LinearRgba(LinearRgba::BLACK.with_alpha(cloud as f32));
             let cloud_glow = (day.sky * d.sky.cloud_zenith_gain + night_lux * 0.45) / std::f64::consts::PI;
-            m.emissive = grey.mix(&nc, night_mix) * cloud_glow as f32;
+            m.emissive = cloud_tint.mix(&nc, night_mix) * cloud_glow as f32;
         }
     }
     // clear night skyglow dome: smooth navy-to-horizon glow and subtle stars once daylight fades

@@ -47,9 +47,13 @@ pub struct WindowDay(pub f64);
 
 /// the fixtures of every room: (place, flux, reach)
 pub fn fixtures(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64, f64)> {
+    let bdefs = render_buildings::Defs::load().ok();
     let mut out = vec![];
     for it in &map.interiors {
         let Some(bl) = map.buildings.get(it.building) else { continue };
+        let ground = bl.ground.unwrap_or(0.0);
+        let under = bdefs.as_ref().and_then(|bd| render_buildings::roof_under(bl, bd));
+        let roof_depth = bdefs.as_ref().map_or(0.25, |bd| bd.interior.trim.roof_depth);
         for lvl in &it.levels {
             // skip unlit utility spaces (crawlspaces, basements, bare rafter attics) so unshadowed
             // fixtures never punch glowing hotspots out through pitched roofs or foundations
@@ -70,14 +74,21 @@ pub fn fixtures(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64, f64)> {
                 let aspect = dx.max(dy) / dx.min(dy).max(1.0);
                 let n = ((area / d.area_per_fixture).max(aspect).ceil() as usize).clamp(1, d.max);
                 let flux = lux * area / (d.utilisation * d.maintenance) / n as f64;
-                let mut z = bl.base + lvl.z + (lvl.height - d.drop).max(lvl.height * 0.5);
-                if bl.ridge > bl.eave {
-                    z = z.min((bl.base + bl.eave - 0.35).max(bl.base + lvl.z + 0.4));
-                }
+                let base_z = bl.base + lvl.z + (lvl.height - d.drop).max(lvl.height * 0.5);
                 for k in 0..n {
                     let f = (k as f64 + 0.5) / n as f64;
                     let p = if along_x { [lo[0] + (hi[0] - lo[0]) * f, (lo[1] + hi[1]) / 2.0] } else { [(lo[0] + hi[0]) / 2.0, lo[1] + (hi[1] - lo[1]) * f] };
                     if render_kit::plane::inside(&room.rings, p) {
+                        let mut z = base_z;
+                        if let Some(u) = under.as_ref() {
+                            let Some(ceil) = u.cap(p, roof_depth) else { continue };
+                            if ceil <= bl.base + lvl.z + 0.6 {
+                                continue;
+                            }
+                            z = z.min((ceil - 0.30).max(bl.base + lvl.z + 0.4));
+                        } else if bl.ridge > bl.eave {
+                            z = z.min((bl.base + bl.eave - 0.35).max(bl.base + lvl.z + 0.4));
+                        }
                         // bound range to the nearest room wall plus wall thickness so unshadowed
                         // interior fixtures never bleed across exterior walls onto streets or neighbours
                         let wall_dist = room
@@ -89,7 +100,7 @@ pub fn fixtures(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64, f64)> {
                             })
                             .fold(f64::INFINITY, f64::min);
                         let reach = (wall_dist + d.margin).max(0.5);
-                        out.push(([p[0], p[1], z], flux, reach));
+                        out.push(([p[0], p[1], ground + z], flux, reach));
                     }
                 }
             }
@@ -103,6 +114,7 @@ pub fn windows(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64)> {
     let mut out = vec![];
     for it in &map.interiors {
         let Some(bl) = map.buildings.get(it.building) else { continue };
+        let ground = bl.ground.unwrap_or(0.0);
         for o in bl.openings.iter().filter(|o| o.kind == "window" && o.part.is_none()) {
             let Some(r) = bl.rings.get(o.ring) else { continue };
             let r = render_kit::plane::open_ring(r);
@@ -111,7 +123,7 @@ pub fn windows(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64)> {
             let n = [-u[1], u[0]];
             let s = |k: f64| [a[0] + u[0] * o.along + n[0] * k, a[1] + u[1] * o.along + n[1] * k];
             let p = if render_kit::plane::inside(&bl.rings, s(d.inset)) { s(d.inset) } else { s(-d.inset) };
-            out.push(([p[0], p[1], bl.base + o.sill + o.height / 2.0], d.vertical_share * o.width * o.height * d.transmittance));
+            out.push(([p[0], p[1], ground + bl.base + o.sill + o.height / 2.0], d.vertical_share * o.width * o.height * d.transmittance));
         }
     }
     out
@@ -279,6 +291,42 @@ mod tests {
             assert!(p[0] >= 0.0 && p[0] <= 4.0 && p[1] >= 0.0 && p[1] <= 6.0);
             // nearest wall is 1.5 m away, so reach <= 1.68 m (clears inner wall without bleeding through exterior facade)
             assert!(reach <= 1.68 + 1e-6, "reach {reach} exceeds room wall bound");
+        }
+    }
+
+    #[test]
+    fn room_fixtures_include_building_ground_elevation() {
+        let mut map = Map::default();
+        map.buildings.push(map::schema::Building { base: 0.0, eave: 3.0, ridge: 3.0, ground: Some(12.5), ..Default::default() });
+        let room = map::layers::Room {
+            kind: "living".into(),
+            rings: vec![vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]]],
+            ..Default::default()
+        };
+        map.interiors.push(map::layers::Interior {
+            building: 0,
+            levels: vec![map::layers::Level { z: 0.5, height: 2.5, rooms: vec![room], ..Default::default() }],
+            ..Default::default()
+        });
+        let d = RoomsDef {
+            lux: BTreeMap::from([("living".into(), 150.0)]),
+            lux_other: 150.0,
+            utilisation: 1.0,
+            maintenance: 1.0,
+            area_per_fixture: 12.0,
+            max: 4,
+            drop: 0.75,
+            kelvin: 2700.0,
+            margin: 0.08,
+            vertical_share: 0.08,
+            transmittance: 0.8,
+            inset: 0.75,
+            window_reach: 2.0,
+        };
+        let list = fixtures(&map, &d);
+        assert!(!list.is_empty());
+        for (p, _, _) in list {
+            assert!(p[2] > 14.0 && p[2] < 16.0, "fixture z {} should include ground 12.5", p[2]);
         }
     }
 }

@@ -24,6 +24,14 @@ use render_kit::{Builder, Grid, Piece, Rgb};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+pub use inside::Under;
+
+/// roof underside envelope of `bl` (single-volume parametric roofs, multi-part buildings, and
+/// planar LoD2.2 / lidar roof faces), shared by interior geometry and indoor room lighting
+pub fn roof_under(bl: &Building, d: &Defs) -> Option<Under> {
+    inside::Under::of(bl, d)
+}
+
 /// material keys (defs/render/materials.toml); walls and roofs add the map's material name
 /// ("wall/brick", "roof/unknown": body::key)
 pub const MATERIALS: &[&str] = &["wall", "plinth", "roof", "door", "glass", "glass/clear", "frame", "trim", "sign", "prop", "fabric", "foliage", "floor", "inner_wall", "stair"];
@@ -98,6 +106,7 @@ pub fn pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<
     unknown(map, &d);
     let kit = element::load()?;
     let mut unknown_elements = BTreeMap::new();
+    let mut unknown_furniture = BTreeMap::new();
     let inside: BTreeMap<usize, &map::layers::Interior> = map.interiors.iter().map(|it| (it.building, it)).collect();
     for (bi, bl) in map.buildings.iter().enumerate() {
         // the map says what ground the building's heights stand on; its walls reach down to the
@@ -115,11 +124,14 @@ pub fn pieces_in(map: &Map, ground: Option<&Grid>, year: Option<i64>) -> Result<
         element::draw(&mut b, bl, &kit, &mut unknown_elements)?;
         drive::draw(&mut b, bl, &d.openings.drive);
         if let Some(it) = inside.get(&bi) {
-            interior::draw(&mut b, bl, it, &d);
+            interior::draw(&mut b, bl, it, &d, &kit, &mut unknown_furniture)?;
         }
     }
     if !unknown_elements.is_empty() {
         eprintln!("building elements with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown_elements:?}");
+    }
+    if !unknown_furniture.is_empty() {
+        eprintln!("furniture with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown_furniture:?}");
     }
     b.stand(None);
     Ok(b.finish())
