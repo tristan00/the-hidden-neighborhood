@@ -149,14 +149,14 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 .min_by(|a, b| kingdom::spot_risk(sim, i, *a).total_cmp(&kingdom::spot_risk(sim, i, *b)))?;
             Some(Target::Point(best))
         }
-        "meet" => sim.kingdom_seats.get(ag.kingdom?).copied().flatten().map(Target::Point),
+        "meet" => sim.kingdom_seat(ag.kingdom?).map(Target::Point),
         "stash" => {
             let full = ag.kingdom.and_then(|k| sim.kingdoms.get(k)).is_some_and(|s| s.stash >= kingdom::def().max_stash);
             if full && kingdom::can_bury(sim, i) {
                 Some(Target::Point(ag.body.p))
             } else {
                 ag.kingdom
-                    .and_then(|k| sim.kingdom_seats.get(k).copied().flatten())
+                    .and_then(|k| sim.kingdom_seat(k))
                     .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
                     .map(Target::Point)
             }
@@ -184,6 +184,7 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             let mut near_fresh: Vec<Pt> = vec![];
             let mut near_any: Vec<Pt> = vec![];
             let mut all_snapped: Vec<(f64, Pt)> = vec![];
+            let life = kd.mark_hours * crate::clock::Clock::hour_secs();
             for &v in ring {
                 if v[0].abs() >= lim || v[1].abs() >= lim {
                     continue;
@@ -198,7 +199,7 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                     }
                     let mx = m.p[0] - sp[0];
                     let my = m.p[1] - sp[1];
-                    mx * mx + my * my <= rad2 && m.strength(now) > 0.0
+                    mx * mx + my * my <= rad2 && m.strength_with(now, life) > 0.0
                 });
                 if d2 <= patrol2 {
                     if !marked && kingdom::spot_risk(sim, i, sp) < 0.75 {
@@ -230,7 +231,7 @@ fn point_of(sim: &Sim, i: usize, t: &Target) -> Option<Pt> {
         Target::Point(p) => Some(*p),
         Target::Thing(k) => sim.things.get(*k).map(|x| x.p),
         Target::Drop(d) => sim.drops.get(*d).map(|x| x.p),
-        Target::Stash => sim.agents[i].kingdom.and_then(|k| sim.kingdom_seats.get(k).copied().flatten()),
+        Target::Stash => sim.agents[i].kingdom.and_then(|k| sim.kingdom_seat(k)),
         Target::Inside(b) => door_of(sim, *b).map(|d| d.0),
     }
 }

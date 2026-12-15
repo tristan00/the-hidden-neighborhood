@@ -403,7 +403,7 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
         }
     }
     let home = me.home.map(|h| sim.layer.homes[h].door);
-    let my_seat = me.kingdom.and_then(|k| sim.kingdom_seats.get(k).copied().flatten());
+    let my_seat = me.kingdom.and_then(|k| sim.kingdom_seat(k));
     let mut rally_threat: Option<u32> = None;
     let pick = me.mind.aware.iter().filter(|(_, a)| **a >= 1.0).find_map(|(id, _)| {
         let j = *id as usize;

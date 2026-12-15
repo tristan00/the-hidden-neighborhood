@@ -651,7 +651,7 @@ pub(crate) fn effective_mass_indexed(sim: &Sim, i: usize, idx: &crate::mind::per
 
 /// kingdom currently controlling kingdom `k`'s seat point (may be a rival if claimed by scent)
 pub fn seat_controller(sim: &Sim, k: usize) -> Option<usize> {
-    sim.kingdom_seats.get(k).copied().flatten().and_then(|s| controller_at(sim, s))
+    sim.kingdom_seat(k).and_then(|s| controller_at(sim, s))
 }
 
 /// if kingdom `k`'s seat is currently claimed by a rival scent mark, returns that rival kingdom
@@ -942,8 +942,8 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
     // check whether this mark contests a rival kingdom's seat or reclaims our own contested seat
     let rival_seat_claimed: Option<usize> = (0..sim.kingdoms.len())
         .filter(|&rk| rk != k)
-        .find(|&rk| sim.kingdom_seats.get(rk).copied().flatten().is_some_and(|s| geom::dist(s, p) <= d.contest_m));
-    let reclaimed_own_seat = !overmarked.is_empty() && sim.kingdom_seats.get(k).copied().flatten().is_some_and(|s| geom::dist(s, p) <= d.contest_m);
+        .find(|&rk| sim.kingdom_seat(rk).is_some_and(|s| geom::dist(s, p) <= d.contest_m));
+    let reclaimed_own_seat = !overmarked.is_empty() && sim.kingdom_seat(k).is_some_and(|s| geom::dist(s, p) <= d.contest_m);
 
     if let Some(rk) = rival_seat_claimed {
         sim.kingdoms[k].seats_claimed += 1;
@@ -975,7 +975,7 @@ pub fn rival_mark_near(sim: &Sim, i: usize) -> Option<Pt> {
     let k = a.kingdom?;
     let reach = a.body.t.smell * d.mark_smell_scale;
     if seat_contested(sim, k).is_some() {
-        if let Some(seat) = sim.kingdom_seats.get(k).copied().flatten() {
+        if let Some(seat) = sim.kingdom_seat(k) {
             let cr2 = d.claim_radius_m * d.claim_radius_m;
             if let Some(m) = sim.marks.iter().find(|m| {
                 m.kingdom != k && {
@@ -1010,7 +1010,7 @@ pub fn at_friendly_den(sim: &Sim, i: usize) -> bool {
     let reach = def().stash_reach_m;
     let r2 = reach * reach;
     let p = a.body.p;
-    if let Some(s) = a.kingdom.and_then(|k| sim.kingdom_seats.get(k).copied().flatten()) {
+    if let Some(s) = a.kingdom.and_then(|k| sim.kingdom_seat(k)) {
         let dx = p[0] - s[0];
         let dy = p[1] - s[1];
         if dx * dx + dy * dy <= r2 {
@@ -1117,7 +1117,7 @@ pub fn rival_stash_near(sim: &Sim, i: usize) -> Option<usize> {
     (0..sim.kingdoms.len())
         .filter(|&k| Some(k) != a.kingdom && sim.kingdoms[k].stash > 0)
         .filter_map(|k| {
-            let s = sim.kingdom_seats.get(k).copied().flatten()?;
+            let s = sim.kingdom_seat(k)?;
             let dx = p[0] - s[0];
             let dy = p[1] - s[1];
             let d2 = dx * dx + dy * dy;
@@ -1137,7 +1137,7 @@ pub fn find_rival_stash(sim: &Sim, i: usize) -> Option<Pt> {
     (0..sim.kingdoms.len())
         .filter(|&k| k != my_k && sim.kingdoms[k].stash > 0)
         .filter_map(|k| {
-            let s = sim.kingdom_seats.get(k).copied().flatten()?;
+            let s = sim.kingdom_seat(k)?;
             let dist = geom::dist(p, s);
             if dist > max_m {
                 return None;
@@ -1157,7 +1157,7 @@ pub fn raid_stash(sim: &mut Sim, i: usize, rival: usize, carry: bool) -> bool {
     if rival >= sim.kingdoms.len() || sim.kingdoms[rival].stash == 0 || sim.agents[i].kingdom == Some(rival) {
         return false;
     }
-    let Some(seat) = sim.kingdom_seats.get(rival).copied().flatten() else { return false };
+    let Some(seat) = sim.kingdom_seat(rival) else { return false };
     if geom::dist(sim.agents[i].body.p, seat) > d.stash_reach_m {
         return false;
     }
@@ -1536,7 +1536,7 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
     let smell = a.body.t.smell;
     if let Some(k) = a.kingdom {
         if let Some(rk) = seat_contested(sim, k) {
-            if let Some(seat) = seat_of(&sim.layer, k) {
+            if let Some(seat) = sim.kingdom_seat(k) {
                 let d = geom::dist(p, seat);
                 if d <= smell * 3.0 {
                     return Some(format!("{} scent hangs heavy over your seat to the {} ({d:.0} m)", name_of(&sim.layer, rk), compass_to(p, seat)));
@@ -1567,10 +1567,11 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
         }
     }
     if let Some(k) = a.kingdom {
+        let life = def().mark_hours * Clock::hour_secs();
         if let Some((d, m)) = sim
             .marks
             .iter()
-            .filter(|m| m.kingdom != k && m.strength(now) > 0.2)
+            .filter(|m| m.kingdom != k && m.strength_with(now, life) > 0.2)
             .map(|m| (geom::dist(p, m.p), m))
             .filter(|(d, _)| *d <= smell * 0.9)
             .min_by(|x, y| x.0.total_cmp(&y.0))
@@ -1594,7 +1595,7 @@ pub fn scent_impression(sim: &Sim, i: usize) -> Option<String> {
 /// describe the territory a point lies in relative to `my_kingdom` (reflecting active scent claims)
 pub fn turf_label(sim: &Sim, p: Pt, my_kingdom: Option<usize>) -> String {
     let base = kingdom_at(&sim.layer, p);
-    let at_contested = base.filter(|&k| seat_contested(sim, k).is_some() && seat_of(&sim.layer, k).is_some_and(|s| geom::dist(s, p) <= def().claim_radius_m));
+    let at_contested = base.filter(|&k| seat_contested(sim, k).is_some() && sim.kingdom_seat(k).is_some_and(|s| geom::dist(s, p) <= def().claim_radius_m));
     match (controller_at(sim, p), my_kingdom) {
         (Some(k), Some(me)) if at_contested == Some(me) => format!("{} (seat contested by {}!)", name_of(&sim.layer, me), name_of(&sim.layer, k)),
         (Some(k), Some(me)) if k == me && base != Some(me) => format!("{} (claimed turf)", name_of(&sim.layer, k)),

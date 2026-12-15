@@ -338,9 +338,9 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
             let kd = kingdom::def();
             let rival_seat = (0..sim.kingdoms.len())
                 .filter(|&rk| rk != k)
-                .find(|&rk| sim.kingdom_seats.get(rk).copied().flatten().is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m));
+                .find(|&rk| sim.kingdom_seat(rk).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m));
             let own_contested = kingdom::seat_contested(sim, k).is_some()
-                && sim.kingdom_seats.get(k).copied().flatten().is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m);
+                && sim.kingdom_seat(k).is_some_and(|s| geom::dist(s, a.body.p) <= kd.contest_m);
             let rival_here = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, a.body.p) <= kd.contest_m);
             let hint = if let Some(rk) = rival_seat {
                 format!("claim {}'s seat", kingdom::name_of(&sim.layer, rk))

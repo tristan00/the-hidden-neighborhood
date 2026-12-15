@@ -274,7 +274,7 @@ pub struct Sim {
     /// O(1) resolved ThingDef reference per thing index (eliminates repeated BTreeMap string lookups)
     pub(crate) thing_defs: Vec<&'static act::ThingDef>,
     /// precomputed seat point per kingdom
-    pub(crate) kingdom_seats: Vec<Option<Pt>>,
+    kingdom_seats: Vec<Option<Pt>>,
     /// precomputed outer-ring bounding box `[min_x, min_y, max_x, max_y]` per kingdom
     pub(crate) kingdom_bb: Vec<[f64; 4]>,
 }
