@@ -93,16 +93,23 @@ fn facing(s: &Scene, d: &Def) -> Check {
     let lim = (map::units::DEG_RIGHT * 0.5).to_radians().cos();
     for p in s.map.props.iter().filter(|p| matches(Some(&p.kind), &g.facing_signs) && s.inside(pt(p.p))) {
         let q = pt(p.p);
-        let near = s.map.streets.iter().enumerate().filter(|(_, t)| !t.bridge && t.lanes > 0).map(|(i, t)| (to_street(s, i, q), t)).min_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((_, t)) = near else { continue };
+        let dists: Vec<(f64, &map::schema::Street)> = s.map.streets.iter().enumerate().filter(|(_, t)| !t.bridge && !t.context && t.lanes > 0).map(|(i, t)| (to_street(s, i, q), t)).collect();
+        let Some(&(min_d, near_t)) = dists.iter().min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
         k.tested += 1;
-        let l = pts(&t.line);
-        let (_, _, seg) = gx::line_closest(q, &l);
-        let u = gx::norm(gx::sub(l[(seg + 1).min(l.len() - 1)], l[seg]));
         let f = map::gx::P { x: p.yaw.sin(), y: p.yaw.cos() };
-        let c = gx::dot(f, u).abs();
-        if c < lim {
-            k.failed.push(format!("{} ({}) at {} faces {:.0} deg off street {} {}", p.kind, p.source, at(q), c.acos().to_degrees(), t.id, t.name));
+        // at a junction corner equidistant from two crossing arms, check alignment with any arm at the corner
+        let best_cos = dists
+            .iter()
+            .filter(|(dd, _)| *dd <= min_d + d.common.touch)
+            .map(|(_, t)| {
+                let l = pts(&t.line);
+                let (_, _, seg) = gx::line_closest(q, &l);
+                let u = gx::norm(gx::sub(l[(seg + 1).min(l.len() - 1)], l[seg]));
+                gx::dot(f, u).abs()
+            })
+            .fold(0.0f64, f64::max);
+        if best_cos < lim {
+            k.failed.push(format!("{} ({}) at {} faces {:.0} deg off street {} {}", p.kind, p.source, at(q), best_cos.acos().to_degrees(), near_t.id, near_t.name));
         }
     }
     k

@@ -238,19 +238,30 @@ impl Index {
         self.others(building, part, lo, hi).any(|v| p[0] >= v.bbox[0] && p[0] <= v.bbox[2] && p[1] >= v.bbox[1] && p[1] <= v.bbox[3] && inside(&v.rings, p))
     }
 
+    fn hit_vols<'a>(vols: impl Iterator<Item = &'a Vol>, p: Pt, q: Pt) -> Option<f64> {
+        let b = [p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1])];
+        let l = len(sub(q, p));
+        vols.filter(|v| v.bbox[0] <= b[2] && v.bbox[2] >= b[0] && v.bbox[1] <= b[3] && v.bbox[3] >= b[1])
+            .flat_map(|v| {
+                v.rings.iter().flat_map(|r| {
+                    let r = open(r);
+                    (0..r.len()).filter_map(move |i| crossing(p, q, r[i], r[(i + 1) % r.len()]).map(|(t, _)| t * l))
+                })
+            })
+            .reduce(f64::min)
+    }
+
+    /// how far along the line from p to q any volume's wall (including concave wings of the same
+    /// building) first crosses it, between heights lo and hi
+    pub fn hit_any(&self, p: Pt, q: Pt, lo: f64, hi: f64) -> Option<f64> {
+        Self::hit_vols(self.vols.iter().filter(|v| v.base < hi && v.top > lo), p, q)
+    }
+
     /// how far along the line from p to q another volume's wall first crosses it, between heights
     /// lo and hi, among the buildings `keep` accepts
     #[allow(clippy::too_many_arguments)]
     pub fn hit(&self, building: usize, part: Option<usize>, p: Pt, q: Pt, lo: f64, hi: f64, keep: &dyn Fn(usize) -> bool) -> Option<f64> {
-        let b = [p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1])];
-        let l = len(sub(q, p));
-        self.others(building, part, lo, hi)
-            .filter(|v| keep(v.building) && v.bbox[0] <= b[2] && v.bbox[2] >= b[0] && v.bbox[1] <= b[3] && v.bbox[3] >= b[1])
-            .flat_map(|v| v.rings.iter().flat_map(|r| {
-                let r = open(r);
-                (0..r.len()).filter_map(move |i| crossing(p, q, r[i], r[(i + 1) % r.len()]).map(|(t, _)| t * l))
-            }))
-            .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.min(d))))
+        Self::hit_vols(self.others(building, part, lo, hi).filter(|v| keep(v.building)), p, q)
     }
 }
 

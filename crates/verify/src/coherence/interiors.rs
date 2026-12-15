@@ -80,7 +80,9 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
         }
         let mut order: Vec<(usize, &Level)> = it.levels.iter().enumerate().collect();
         order.sort_by(|a, b| a.1.z.total_cmp(&b.1.z));
-        for (li, l) in order.iter().skip(1).filter(|(_, l)| !l.rooms.is_empty()) {
+        // a crawlspace is an unentered void below the ground storey; stairs start from the lowest
+        // entered level (basement if present, else ground storey)
+        for (li, l) in order.iter().filter(|(_, l)| l.kind != "crawlspace" && !l.rooms.is_empty()).skip(1) {
             stairs.tested += 1;
             if !it.levels.iter().flat_map(|x| &x.stairs).any(|st| st.to_level == *li) {
                 stairs.failed.push(format!("{name}: level {li} ({}) has no stair to it", l.kind));

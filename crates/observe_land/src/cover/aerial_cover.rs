@@ -217,6 +217,10 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut layers: BTreeMap<String, Vec<f32>> = BTreeMap::new();
     let mut cats: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for l in &present {
+        // first present source for a layer name wins (e.g. lidar before dem)
+        if layers.contains_key(&l.name) {
+            continue;
+        }
         if !l.facts.is_empty() {
             let mut v = vec![0.0f32; n * n];
             for c in w.facts.get(&l.facts) {

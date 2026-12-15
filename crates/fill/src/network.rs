@@ -238,6 +238,17 @@ fn drains(c: &mut Ctx, d: &Def) -> Result<()> {
             adj[b].push((a, l));
         }
     }
+    // an isolated inlet on a street with no other drain node connects to the nearest drain node
+    if nodes.len() >= 2 {
+        for i in 0..nodes.len() {
+            if nodes[i].1 == "inlet" && adj[i].is_empty() {
+                if let Some((j, l)) = (0..nodes.len()).filter(|&j| j != i).map(|j| (j, gx::dist(nodes[i].0, nodes[j].0))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))) {
+                    adj[i].push((j, l));
+                    adj[j].push((i, l));
+                }
+            }
+        }
+    }
     // each connected part drains to its own lowest node, its outfall
     let z = |q: P| c.map.terrain.as_ref().map(|t| t.at([q.x, q.y])).unwrap_or(0.0);
     let mut part = vec![usize::MAX; nodes.len()];

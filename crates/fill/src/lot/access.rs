@@ -100,6 +100,32 @@ pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {
     };
     let walk_share = share(c, "walks", &door_served, false);
     let patio_share = share(c, "patios", &|m, li| lot_has(m, li, &a.patio_kinds), true);
+    let carriage = gx::union_all(
+        &c.map
+            .streets
+            .iter()
+            .filter(|s| !s.bridge && !s.context && s.lanes > 0)
+            .map(|s| gx::strip(&line(&s.line), s.half[0], s.half[1]))
+            .collect::<Vec<_>>(),
+    );
+    let mut carriage_edge = gx::SegIndex::new();
+    carriage_edge.add_mp(&carriage, 0);
+    let sidewalks = gx::union_all(
+        &c.map
+            .streets
+            .iter()
+            .filter(|s| !s.bridge && !s.context)
+            .flat_map(|s| {
+                let l = line(&s.line);
+                (0..2).filter(|&side| s.sidewalk[side] > 0.0).map(move |side| {
+                    let from = s.half[side] + s.verge[side];
+                    let to = from + s.sidewalk[side];
+                    if side == 0 { gx::strip(&l, to, -from) } else { gx::strip(&l, -from, to) }
+                })
+            })
+            .collect::<Vec<_>>(),
+    );
+    let max_apron = c.map.streets.iter().filter(|s| !s.context).flat_map(|s| [s.verge[0] + s.sidewalk[0], s.verge[1] + s.sidewalk[1]]).fold(0.0f64, f64::max) + c.map.streets.iter().filter(|s| !s.context).flat_map(|s| s.half).fold(0.0f64, f64::max) + a.door_reach;
     let (mut q_drive, mut q_walk, mut q_patio) = (Quota::default(), Quota::default(), Quota::default());
     let (mut drives, mut walks, mut patios, mut refused) = (0, 0, 0, 0);
     for &li in &lots {
@@ -109,7 +135,8 @@ pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {
         let (mid, dir) = front(l).expect("front");
         let h = outer(&c.map.buildings[hi]);
         let lot_ring = line(&l.rings[0]);
-        // drive: from the frontage straight in to the house's front, beside the house
+        // drive: from the frontage straight in to the house's front, beside the house, with an
+        // apron crossing any verge to the carriageway (leaving sidewalks whole)
         if let (Some(s), Some(w)) = (drive_share, drive_w) {
             if hidden(c.map, li, false) && !(l.driveway || lot_has(c.map, li, &a.drive_kinds)) && q_drive.yes(s) {
                 let fl = l.frontage.iter().max_by(|a, b| gx::length(&line(a)).total_cmp(&gx::length(&line(b)))).map(|f| line(f)).unwrap_or_default();
@@ -120,9 +147,24 @@ pub fn run(c: &mut Ctx, d: &super::Def, check: &mut Check) -> Result<()> {
                     let (at, _) = gx::along(&fl, w * (k as f64 + 0.5));
                     let end = gx::sub(at, gx::mul(dir, depth));
                     let strip = [at, end];
-                    if check.line_fault(&strip, w * 0.5, d.sample).is_none() && samples(&strip, d.sample).iter().all(|q| common::inside(*q, &lot_ring) || gx::line_dist(*q, &lot_ring) < w) {
-                        let ring = common::rect(gx::lerp(at, end, 0.5), dir, w, depth);
-                        c.map.surfaces.push(surface(&a.drive_kinds[0], ring, li));
+                    let Some((reach, _)) = carriage_edge.ray(at, dir, max_apron) else { continue };
+                    let kerb_pt = gx::add(at, gx::mul(dir, reach));
+                    if check.line_fault(&strip, w * 0.5, d.sample).is_none()
+                        && check.line_fault(&[at, kerb_pt], w * 0.5, d.sample).is_none()
+                        && samples(&strip, d.sample).iter().all(|q| common::inside(*q, &lot_ring) || gx::line_dist(*q, &lot_ring) < w)
+                    {
+                        let drive_ring = common::rect(gx::lerp(at, end, 0.5), dir, w, depth);
+                        let drive_poly = gx::minus(&gx::poly_of(&vec![drive_ring]), &sidewalks);
+                        for r in gx::rings_of(&drive_poly) {
+                            c.map.surfaces.push(surface(&a.drive_kinds[0], r, li));
+                        }
+                        if reach > gx::gd().eps_len {
+                            let apron_ring = common::rect(gx::lerp(at, kerb_pt, 0.5), dir, w, reach);
+                            let apron_poly = gx::minus(&gx::minus(&gx::poly_of(&vec![apron_ring]), &sidewalks), &carriage);
+                            for r in gx::rings_of(&apron_poly) {
+                                c.map.surfaces.push(Surface { kind: a.drive_kinds[0].clone(), rings: vec![r], lot: None, inferred: false, source: "fill".into(), lift: 0.0, filled_by: "lot".into(), ..Default::default() });
+                            }
+                        }
                         c.map.lots[li].filled.push("driveway".into());
                         drives += 1;
                         done = true;

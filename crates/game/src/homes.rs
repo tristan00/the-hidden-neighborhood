@@ -120,7 +120,7 @@ fn dwellings(map: &Map, d: &HomesDef, bi: usize, b: &Building, lot: Option<usize
 fn kerb(map: &Map, d: &HomesDef, q: Pt) -> Option<(Pt, usize)> {
     let mut best: Option<(f64, Pt, usize)> = None;
     for (si, s) in map.streets.iter().enumerate() {
-        if !d.kerb_classes.contains(&s.class) || s.line.len() < 2 {
+        if s.context || !d.kerb_classes.contains(&s.class) || s.line.len() < 2 {
             continue;
         }
         let line: Vec<P> = s.line.iter().map(|x| p(*x)).collect();
@@ -131,8 +131,15 @@ fn kerb(map: &Map, d: &HomesDef, q: Pt) -> Option<(Pt, usize)> {
         }
         let dir = gx::norm(gx::sub(line[seg + 1], line[seg]));
         let left = gx::cross(dir, gx::sub(p(q), c)) > 0.0;
-        let (half, n) = if left { (s.half[0], gx::perp(dir)) } else { (s.half[1], gx::mul(gx::perp(dir), -1.0)) };
-        let k = gx::add(c, gx::mul(n, half + d.kerb_out));
+        let side = if left { 0 } else { 1 };
+        let n = if left { gx::perp(dir) } else { gx::mul(gx::perp(dir), -1.0) };
+        // land on the sidewalk when the side has one, else just inside the carriageway edge
+        let off = if s.sidewalk[side] > 0.0 {
+            s.half[side] + s.verge[side] + (s.sidewalk[side] * 0.5).min(d.kerb_out)
+        } else {
+            (s.half[side] - d.kerb_out.min(s.half[side] * 0.5)).max(0.0)
+        };
+        let k = gx::add(c, gx::mul(n, off));
         if k.x.abs().max(k.y.abs()) > map.meta.half_size {
             continue;
         }
@@ -196,15 +203,23 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let (mut no_lot, mut no_path, mut filled_doors, mut back_doors) = (0, 0, 0, 0);
     let w0 = Walker::new(g, &person, map, &private);
     let parts = path::parts(&w0);
-    // standing room within kerb_out of a carriageway
+    // kerbside targets: paved walking surface beside a carriageway (sidewalk/walk), or the
+    // carriageway edge itself where no sidewalk runs beside it (never stranded on grass verge)
+    let paved_cls = g.classes.iter().position(|c| c == "paved").map(|i| i as u8);
     let mut kerbside = vec![false; g.f.len()];
     let r = (d.kerb_out / g.f.cell).ceil() as i64;
     for k in (0..g.f.len()).filter(|k| g.road[*k]) {
         let (i, j) = g.f.ij(k);
+        if w0.stand(k) {
+            let edge = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|(di, dj)| g.f.k(i + di, j + dj).is_some_and(|m| !g.road[m]));
+            if edge {
+                kerbside[k] = true;
+            }
+        }
         for dj in -r..=r {
             for di in -r..=r {
                 if let Some(m) = g.f.k(i + di, j + dj) {
-                    if !g.road[m] && w0.stand(m) {
+                    if !g.road[m] && !g.drive[m] && w0.stand(m) && Some(g.class[m]) == paved_cls {
                         kerbside[m] = true;
                     }
                 }

@@ -101,7 +101,23 @@ pub fn run(w: &mut World) -> Result<()> {
     let paved_classes: Vec<&str> = d.paved.iter().map(String::as_str).collect();
     let lines: Vec<(Vec<P>, Option<String>)> = w.facts.get("road").iter().filter(|c| d.line_when.iter().all(|(k, p)| matches(c.s(k), p))).filter_map(|c| Some((c.line()?.clone(), c.s("surface").and_then(|t| d.tag_material.get(&t.to_lowercase()).cloned())))).collect();
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    let walk_zone = gx::minus(&w.net.outer, &w.net.kerbside);
+    let walk_zone = gx::minus(
+        &gx::union_all(
+            &w.net
+                .edges
+                .iter()
+                .filter(|e| !e.bridge)
+                .flat_map(|e| {
+                    (0..2).filter(|&s| e.walk[s] > 0.0).map(move |s| {
+                        let from = e.hw[s] + e.verge[s];
+                        let to = from + e.walk[s];
+                        if s == 0 { gx::strip(&e.pts, to, -from) } else { gx::strip(&e.pts, -from, to) }
+                    })
+                })
+                .collect::<Vec<_>>(),
+        ),
+        &w.net.carriage,
+    );
     let lots_all = gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>());
     // land a drive may cross on its way to the carriageway: not lots, carriageway, sidewalk or buildings
     let crossable = gx::minus(&w.bounds, &gx::union_all(&[lots_all.clone(), w.net.carriage.clone(), walk_zone.clone(), blds.clone()]));
@@ -145,7 +161,7 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
         let mut poly = drive.polys(d.smooth);
-        let within = gx::minus(&lot_poly, &blds);
+        let within = gx::minus(&gx::minus(&lot_poly, &blds), &walk_zone);
         if !poly.0.is_empty() {
             let (p, rect) = fitted(&d, &poly, &within);
             rects += usize::from(rect);

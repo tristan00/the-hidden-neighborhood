@@ -60,25 +60,33 @@ pub(crate) fn on_wall(poly: &geo::MultiPolygon, p: P) -> Option<(P, P, f64)> {
     best
 }
 
-/// whether the clearance ray from `q` outward along `n` for `clearance` stays clear of other
-/// buildings and mapped barriers
-fn front_clear(w: &World, bi: usize, q: P, n: P, clearance: f64, barriers: &gx::SegIndex) -> bool {
-    if barriers.ray(q, n, clearance).is_some() {
-        return false;
-    }
-    let far = gx::add(q, gx::mul(n, clearance));
-    let ray_bb = geo::Rect::new(P { x: q.x.min(far.x), y: q.y.min(far.y) }, P { x: q.x.max(far.x), y: q.y.max(far.y) });
+/// whether the clearance box from `q` outward along `n` across `width` for `clearance` stays clear
+/// of all buildings (including concave wings of `bi`), mapped barriers, and water
+fn front_clear(w: &World, q: P, n: P, width: f64, clearance: f64, barriers: &gx::SegIndex) -> bool {
     let eps = 1.0 / map::units::decimal_scale(gx::gd().decimals);
-    let seg = geo::LineString::new(vec![gx::add(q, gx::mul(n, eps)), far]);
-    for (j, o) in w.bld.iter().enumerate() {
-        if j == bi {
-            continue;
+    let side = gx::perp(n);
+    let half_w = width * 0.5;
+    for s in [-half_w, 0.0, half_w] {
+        let base = gx::add(q, gx::mul(side, s));
+        if barriers.ray(gx::add(base, gx::mul(n, eps)), n, clearance - eps).is_some() {
+            return false;
         }
+    }
+    let start = gx::add(q, gx::mul(n, eps));
+    let far = gx::add(q, gx::mul(n, clearance));
+    let box_poly = gx::strip(&[start, far], half_w, half_w);
+    let Some(box_bb) = geo::BoundingRect::bounding_rect(&box_poly) else { return true };
+    let overlaps = |a: &geo::Rect, b: &geo::Rect| !(a.max().x < b.min().x || b.max().x < a.min().x || a.max().y < b.min().y || b.max().y < a.min().y);
+    for o in &w.bld {
         let Some(bb) = geo::BoundingRect::bounding_rect(&o.poly) else { continue };
-        if bb.max().x < ray_bb.min().x || ray_bb.max().x < bb.min().x || bb.max().y < ray_bb.min().y || ray_bb.max().y < bb.min().y {
-            continue;
+        if overlaps(&bb, &box_bb) && geo::Intersects::intersects(&o.poly, &box_poly) {
+            return false;
         }
-        if geo::Intersects::intersects(&o.poly, &seg) {
+    }
+    for wt in &w.map.water {
+        let wp = gx::poly_of(&wt.rings);
+        let Some(bb) = geo::BoundingRect::bounding_rect(&wp) else { continue };
+        if overlaps(&bb, &box_bb) && geo::Intersects::intersects(&wp, &box_poly) {
             return false;
         }
     }
@@ -87,7 +95,7 @@ fn front_clear(w: &World, bi: usize, q: P, n: P, clearance: f64, barriers: &gx::
 
 /// nearest point on building `bi`'s outline to `target` whose front clearance is unblocked; falls
 /// back to `on_wall` when every wall is blocked
-fn clear_wall(w: &World, bi: usize, target: P, clearance: f64, barriers: &gx::SegIndex) -> Option<(P, P, f64)> {
+fn clear_wall(w: &World, bi: usize, target: P, width: f64, clearance: f64, barriers: &gx::SegIndex) -> Option<(P, P, f64)> {
     let poly = &w.bld[bi].poly;
     let mut best: Option<(P, P, f64)> = None;
     for pg in &poly.0 {
@@ -101,7 +109,7 @@ fn clear_wall(w: &World, bi: usize, target: P, clearance: f64, barriers: &gx::Se
                 if best.is_some_and(|b| dd >= b.2) {
                     continue;
                 }
-                if front_clear(w, bi, cand, n, clearance, barriers) {
+                if front_clear(w, cand, n, width, clearance, barriers) {
                     best = Some((cand, n, dd));
                 }
             }
@@ -146,8 +154,8 @@ pub fn run(w: &mut World) -> Result<()> {
                 _ => (None, ""),
             };
             if let Some(t) = target {
-                if let Some((q, n, _)) = clear_wall(w, h, t, d.clearance, &barriers) {
-                    let (wd, ht) = size("door");
+                let (wd, ht) = size("door");
+                if let Some((q, n, _)) = clear_wall(w, h, t, wd, d.clearance, &barriers) {
                     w.bld[h].b.doors.push(Door { p: gx::round_pt(q), dir: [n.x, n.y], width: wd, height: ht, kind: "front".into(), inferred: true, filled_by: String::new() });
                     if how == "walk" {
                         walk_doors += 1;

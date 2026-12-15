@@ -244,8 +244,9 @@ fn roots(it: &Interior, li: usize, first: Option<usize>, b: &Building) -> Vec<us
     out
 }
 
-/// the stretches of wall where two rooms face each other and a door fits, the longest per pair
-fn spans(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, width: f64) -> Vec<Span> {
+/// the stretches of wall where two rooms face each other and a door fits, the longest per pair.
+/// `min_len`: minimum stretch length; `ignore_stairs`: fallback when a stair otherwise isolates a room
+fn spans_with(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, min_len: f64, ignore_stairs: bool) -> Vec<Span> {
     use geo::BoundingRect;
     let polys: Vec<(Option<geo::Rect>, MultiPolygon)> = lvl
         .rooms
@@ -255,7 +256,7 @@ fn spans(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, width: f64) -> Vec<Span
             (m.bounding_rect(), m)
         })
         .collect();
-    let stair_bb = li_stairs.bounding_rect();
+    let stair_bb = (!ignore_stairs).then(|| li_stairs.bounding_rect()).flatten();
     let room_at = |q: P| {
         polys.iter().position(|(bb, m)| {
             bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y) && m.contains(&Point::from(q))
@@ -276,7 +277,7 @@ fn spans(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, width: f64) -> Vec<Span
         let mut flush = |run: &mut Option<Span>| {
             if let Some(s) = run.take() {
                 let key = (s.a.min(s.b), s.a.max(s.b));
-                if s.len() >= width + 2.0 * d.door.side && best.get(&key).is_none_or(|o| o.len() < s.len()) {
+                if s.len() >= min_len && best.get(&key).is_none_or(|o| o.len() < s.len()) {
                     best.insert(key, s);
                 }
             }
@@ -307,6 +308,10 @@ fn spans(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, width: f64) -> Vec<Span
     best.into_values().collect()
 }
 
+fn spans(lvl: &Level, li_stairs: &MultiPolygon, d: &Def, width: f64) -> Vec<Span> {
+    spans_with(lvl, li_stairs, d, width + 2.0 * d.door.side, false)
+}
+
 /// the plan the stairs on and onto this level take up
 fn stair_ground(all: &[(usize, Stair)], li: usize) -> MultiPolygon {
     gx::union_all(&all.iter().filter(|(k, s)| *k == li || s.to_level == li).filter(|(_, s)| s.kind == "stair").map(|(_, s)| stairs::footprint(s)).collect::<Vec<_>>())
@@ -319,10 +324,20 @@ fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, pre_span
         return (vec![], 0, 0);
     }
     let width = fp.door.inner_p50;
-    let spans = pre_spans.unwrap_or_else(|| spans(lvl, stair, d, width));
+    let mut spans = pre_spans.unwrap_or_else(|| spans(lvl, stair, d, width));
+    // if any room would be sealed off by strict jamb margin or stair overlap, add narrow/fallback
+    // spans for pairs that have none so every room can be reached
+    let mut have_pair: BTreeSet<(usize, usize)> = spans.iter().map(|s| (s.a.min(s.b), s.a.max(s.b))).collect();
+    for s in spans_with(lvl, stair, d, d.door.sample, true) {
+        let key = (s.a.min(s.b), s.a.max(s.b));
+        if have_pair.insert(key) {
+            spans.push(s);
+        }
+    }
     let like = |k: &str| d.link_like.get(k).cloned().unwrap_or_else(|| k.to_string());
     let kinds: Vec<String> = lvl.rooms.iter().map(|r| like(&r.kind)).collect();
     let total: f64 = fp.links.values().sum();
+    let full_min = width + 2.0 * d.door.side;
     let cost = |s: &Span| -((fp.links(&kinds[s.a], &kinds[s.b]) + 1.0) / (total + 1.0)).ln();
     let entries: f64 = fp.entry.values().sum();
     let entry_cost = |k: &str| -((fp.entry.get(k).copied().unwrap_or_default() + 1.0) / (entries + 1.0)).ln();
@@ -331,13 +346,16 @@ fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, pre_span
     let mut reached: BTreeSet<usize> = roots.iter().copied().filter(|r| *r < n).collect();
     let mut entered: BTreeSet<usize> = BTreeSet::new();
     let mut chosen: Vec<&Span> = vec![];
-    // grow the tree: first passing no way on through dead ends, then letting them, last letting a
-    // way pass through a dwelling (counted: a building whose shared halls do not join up)
+    // grow the tree: full-width spans first (avoiding dead ends, then allowing them), then narrow
+    // fallback spans only if rooms remain unreached, last letting a way pass through a dwelling
     let mut through_dwelling = 0;
-    for (through_dead, through_unit) in [(false, false), (true, false), (true, true)] {
+    for (allow_narrow, through_dead, through_unit) in [(false, false, false), (true, false, false), (false, true, false), (true, true, false), (true, true, true)] {
         loop {
             let mut best: Option<(f64, &Span, usize)> = None;
             for s in &spans {
+                if !allow_narrow && s.len() < full_min {
+                    continue;
+                }
                 for (from, to) in [(s.a, s.b), (s.b, s.a)] {
                     if !reached.contains(&from) || reached.contains(&to) {
                         continue;
@@ -376,14 +394,14 @@ fn doors(lvl: &Level, li: usize, roots: &[usize], stair: &MultiPolygon, pre_span
     };
     let mut out: Vec<InnerDoor> = vec![];
     let mut put = |s: &Span, opening: bool| {
-        let w = if opening { s.len() - 2.0 * d.door.side } else { width };
+        let w = if opening { (s.len() - 2.0 * d.door.side).max(s.len().min(width)) } else { width.min(s.len()) };
         let mid = gx::add(s.p, gx::mul(s.t, (s.from + s.to) / 2.0));
         out.push(InnerDoor { p: gx::round_pt(mid), dir: [s.n.x, s.n.y], width: w, kind: if opening { "opening" } else { "door" }.into(), rooms: vec![s.a, s.b], height: d.door.height, gap: if opening { 0.0 } else { d.door.gap }, filled_by: NAME.into() });
     };
     for s in &chosen {
         put(s, open(s));
     }
-    for s in spans.iter().filter(|s| !chosen.iter().any(|c| std::ptr::eq(*c, *s)) && open(s)) {
+    for s in spans.iter().filter(|s| s.len() >= full_min && !chosen.iter().any(|c| std::ptr::eq(*c, *s)) && open(s)) {
         put(s, true);
     }
     (out, n - reached.len(), through_dwelling)
