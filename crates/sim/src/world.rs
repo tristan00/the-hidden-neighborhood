@@ -231,7 +231,7 @@ pub struct Sim {
     pub things: Vec<ThingState>,
     pub cameras: Vec<Camera>,
     pub homes: Vec<HomeState>,
-    /// per kingdom: shunned things, seat food stash, territorial influence and activity counts
+    /// per kingdom: remembered danger spots, respected ruler, seat food cache, and activity counts
     pub kingdoms: Vec<KingdomState>,
     /// active territory scent marks in the world
     pub marks: Vec<ScentMark>,
@@ -284,7 +284,11 @@ pub struct Sim {
 impl Sim {
     pub fn new(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, spec: Spec) -> Result<Sim> {
         let map = map.into();
-        let layer = layer.into();
+        let mut layer = layer.into();
+        if !spec.bare && map::kingdoms::needs_rebalance(&layer) {
+            let kd = kingdom::def();
+            map::kingdoms::partition(&map, Arc::make_mut(&mut layer), kd.ha_per_kingdom, kd.cluster_rounds);
+        }
         let clock = Clock::new(&spec.start, map.meta.lat, map.meta.lon)?;
         let mut things = Vec::with_capacity(layer.things.len());
         let mut thing_defs = Vec::with_capacity(layer.things.len());
@@ -477,7 +481,7 @@ impl Sim {
                 assist_pts.extend(br.gates.iter().map(|g| geom::along(&br.line, (g.from + g.to) * 0.5).0));
             }
         }
-        let kingdom_seats: Vec<Option<Pt>> = (0..layer.kingdoms.len()).map(|k| kingdom::seat_of(&layer, k)).collect();
+        let raw_seats: Vec<Option<Pt>> = (0..layer.kingdoms.len()).map(|k| kingdom::seat_of(&layer, k)).collect();
         let kingdom_bb: Vec<[f64; 4]> = layer
             .kingdoms
             .iter()
@@ -525,9 +529,19 @@ impl Sim {
             floor_cache: std::collections::HashMap::new(),
             assist_pts,
             thing_defs,
-            kingdom_seats,
+            kingdom_seats: raw_seats,
             kingdom_bb,
         };
+        // ensure every kingdom's gathering seat stands on an open, walkable ground cell beside its
+        // den (under-porch and wall-foot dens sit on building edges that would otherwise fail nav)
+        if let Ok(ground_t) = Traits::of("eurasian_badger", 2.0, 1.0) {
+            let resolved: Vec<Option<Pt>> = sim
+                .kingdom_seats
+                .iter()
+                .map(|opt| opt.map(|p| sim.free_spot(p, &ground_t, sim.solids.ground(p))))
+                .collect();
+            sim.kingdom_seats = resolved;
+        }
         sim.populate()?;
         sim.agent_index = Some(perceive::AgentIndex::build(&sim.agents, crate::senses::def().sight.reach_m));
         Ok(sim)
@@ -550,20 +564,23 @@ impl Sim {
         Ok(id as usize)
     }
 
-    /// the nearest spot to `at`, on rings around it, where the body touches nothing
+    /// the nearest spot to `at`, on rings around it, where the body touches nothing and stands on a
+    /// walkable nav cell (so burrow/nest/under dens beside walls or hedges never trap spawned bodies)
     fn free_spot(&self, at: Pt, t: &Traits, z: f64) -> Pt {
         let probe = |_: Pt| crate::body::solids::Probe { r: t.radius, z0: z + t.step_up, z1: z + t.height, squeeze: t.squeeze, opens: t.person, enter: false, indoor: None };
-        if self.solids.hit(at, &probe(at)).is_none() {
+        let nav_body = Body::new(t.clone(), at, z);
+        let nav_ok = |p: Pt| self.nav.as_ref().is_none_or(|n| n.cell_at(p).is_some_and(|c| n.cost(&nav_body, c).is_some()));
+        if self.solids.hit(at, &probe(at)).is_none() && !self.solids.in_water(at) && nav_ok(at) {
             return at;
         }
-        let step = t.radius * 2.0;
-        for ring in 1..=self.map.meta.half_size.max(step) as usize {
+        let step = (t.radius * 2.0).max(0.25);
+        for ring in 1..=(self.map.meta.half_size / step).ceil().max(1.0) as usize {
             let r = step * ring as f64;
             let n = (std::f64::consts::TAU * r / step).ceil() as usize;
             for k in 0..n {
                 let a = std::f64::consts::TAU * k as f64 / n as f64;
                 let p = geom::add(at, geom::mul(geom::heading(a), r));
-                if self.solids.hit(p, &probe(p)).is_none() && !self.solids.in_water(p) {
+                if self.solids.hit(p, &probe(p)).is_none() && !self.solids.in_water(p) && nav_ok(p) {
                     return p;
                 }
             }
@@ -1118,7 +1135,6 @@ impl Sim {
         }
         for k in &self.kingdoms {
             h.u64(k.stash as u64);
-            h.u64(k.influence as u64);
             h.u64(k.marks_placed as u64);
             h.u64(k.overmarks as u64);
             h.u64(k.skirmishes as u64);

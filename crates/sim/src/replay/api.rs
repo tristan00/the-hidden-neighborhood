@@ -101,7 +101,6 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
                         "ruler": crate::kingdom::ruler_of(sim, k).map(|r| format!("{} ({})", r.name, r.body.t.kind)),
                         "members": kg.members,
                         "stash": st.stash,
-                        "influence": st.influence,
                         "active_marks": crate::kingdom::active_marks_of(sim, k),
                         "marks": st.marks_placed,
                         "overmarks": st.overmarks,

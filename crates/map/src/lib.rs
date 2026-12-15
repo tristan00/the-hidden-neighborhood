@@ -9,6 +9,7 @@ pub mod ground;
 pub mod integrity;
 pub mod game;
 pub mod gx;
+pub mod kingdoms;
 pub mod land;
 pub mod layers;
 pub mod ledger;

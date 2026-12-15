@@ -589,6 +589,7 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
         if (t.tipped || t.lid <= open_cap || (d.tips && can_tip_mass))
             && a.body.t.diet.iter().any(|x| *x == d.food)
             && reaches_height(&a.body, stand_z, t, d)
+            && (t.indoor.is_some() || sim.nav.as_ref().is_none_or(|n| n.snap(&a.body, t.p).is_some()))
         {
             consider(t.p, t.lid > 0 && !t.tipped, Target::Thing(k));
         }
@@ -601,7 +602,14 @@ pub fn find_food(sim: &Sim, i: usize) -> Option<Target> {
     if let Some((_, tgt)) = best_local {
         return Some(tgt);
     }
-    // when local safe food is scarce, draw from the kingdom seat cache before venturing across borders
+    // when local safe food is scarce: push across borders first if moderately hungry so scarcity
+    // drives real border friction and allows seat larders to build up as emergency reserves;
+    // draw from the seat cache when genuinely hungry (`desperate`) or when nothing lies in reach
+    if !desperate {
+        if let Some((_, tgt)) = best_wide {
+            return Some(tgt);
+        }
+    }
     if let Some(k) = a.kingdom {
         if sim.kingdoms.get(k).is_some_and(|s| s.stash > 0) {
             return Some(Target::Stash);
@@ -617,6 +625,7 @@ pub fn find_water(sim: &Sim, i: usize) -> Option<Target> {
     let p = a.body.p;
     let rw = kingdom::def().risk_weight_m;
     let score = |q: Pt| geom::dist(p, q) + kingdom::spot_risk(sim, i, q) * rw;
+    let nav_snap = |q: Pt| sim.nav.as_ref().map_or(Some(q), |n| n.snap(&a.body, q));
     let thing = sim.water_things.iter().filter_map(|&k| {
         let t = &sim.things[k];
         if t.indoor != a.body.indoor {
@@ -624,11 +633,12 @@ pub fn find_water(sim: &Sim, i: usize) -> Option<Target> {
         }
         let d = sim.thing_defs[k];
         let stand_z = if t.indoor.is_some() { a.body.z } else { sim.solids.ground(t.p) };
-        reaches_height(&a.body, stand_z, t, d).then(|| (score(t.p), Target::Thing(k)))
+        (reaches_height(&a.body, stand_z, t, d) && (t.indoor.is_some() || nav_snap(t.p).is_some())).then(|| (score(t.p), Target::Thing(k)))
     });
-    let edge = sim.solids.water.iter().filter(|_| a.body.indoor.is_none()).map(|r| {
+    let edge = sim.solids.water.iter().filter(|_| a.body.indoor.is_none()).filter_map(|r| {
         let (q, _, _) = geom::ring_closest(p, r);
-        (score(q), Target::Point(q))
+        let sq = nav_snap(q)?;
+        Some((score(sq), Target::Point(sq)))
     });
     thing.chain(edge).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }
@@ -711,17 +721,13 @@ pub fn carry_from_thing(sim: &mut Sim, i: usize, k: usize) -> bool {
     true
 }
 
-/// handle sound & rival-cache credit when digging up a buried scatter-cache
+/// handle sound & rival-cache note when digging up a buried scatter-cache
 fn unearth(sim: &mut Sim, i: usize, dr: &kingdom::DroppedFood) {
     if !dr.buried {
         return;
     }
     noise(sim, i, crate::senses::def().sound.dig, "rummage");
     if let Some(rk) = dr.owner.filter(|&rk| Some(rk) != sim.agents[i].kingdom) {
-        let kd = kingdom::def();
-        if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
-            sim.kingdoms[k].influence += kd.buried_gain;
-        }
         let name = sim.agents[i].name.clone();
         let rname = kingdom::name_of(&sim.layer, rk).to_string();
         sim.note(format!("{name} digs up {rname}'s buried cache"));

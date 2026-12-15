@@ -473,7 +473,14 @@ impl Nav {
     pub fn path(&mut self, b: &Body, a: Pt, goal: Pt) -> Option<Vec<Pt>> {
         let d = nd();
         let gmask = self.grip_mask(b);
-        let s = self.cell_at(a)?;
+        let raw_s = self.cell_at(a)?;
+        // a grounded body hugging a wall, bin, or hedge snaps out of the solid-border cell just
+        // like the goal does; only a body perched on top (`b.on.is_some()`) walks along a top
+        let s = if b.on.is_none() && self.cost_masked(b, gmask, d, raw_s).is_none() {
+            self.open_near_masked(b, gmask, d, raw_s).unwrap_or(raw_s)
+        } else {
+            raw_s
+        };
         let t = self.open_near_masked(b, gmask, d, self.cell_at(goal)?)?;
         // a body standing on what it could not walk onto (a roof, a wall top) walks along it to an edge
         let on_top = self.cost_masked(b, gmask, d, s).is_none();

@@ -76,6 +76,13 @@ fn main() -> Result<()> {
     let boot = if a.shots.is_none() && layer.is_some() { Some(play::boot::Boot::parse(&argv)?) } else { None };
     let explicit_cam = argv.iter().any(|x| x == "--cam" || x == "--top");
     let explicit_time = a.when.hour.is_some() || a.when.utc.is_some();
+    // normalize severely lopsided legacy kingdom partitions before picking the wild player's spawn
+    if let Some(l) = layer.as_mut() {
+        if map::kingdoms::needs_rebalance(l) {
+            let kd = sim::kingdom::def();
+            map::kingdoms::partition(&map, l, kd.ha_per_kingdom, kd.cluster_rounds);
+        }
+    }
     // when launching directly as a wild animal without explicit --hour/--cam, start during its
     // active shift beside a friendly den in its home band
     let mut start_third = false;

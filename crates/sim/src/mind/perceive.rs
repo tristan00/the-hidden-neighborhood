@@ -428,6 +428,12 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
             if r.own_turf && !me.kingdom.is_some_and(|k| kingdom::defends_at(sim, k, o.body.p)) {
                 return false;
             }
+            if r.does == "stalk" && r.relation.as_deref() == Some("not_same_kingdom") {
+                // do not farm a wild animal that is already beaten/fleeing or sheltering in its den
+                if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
+                    return false;
+                }
+            }
             if matches!(r.does.as_str(), "warn" | "chase") && r.relation.as_deref() == Some("rival_kingdom") {
                 // do not interrupt eating a dropped peace offering/bait with a fresh border warning
                 if r.does == "warn" && matches!(me.mind.target, Some(Target::Drop(_))) {
@@ -441,6 +447,15 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                 let att = kingdom::attitude(sim, i, *id);
                 // remembered tolerant or friendly neighbors are ignored unless raiding our seat
                 if matches!(att, kingdom::Attitude::Ignoring | kingdom::Attitude::Greeting) && !at_my_seat {
+                    return false;
+                }
+                // defensive/non-aggressive species (hedgehogs, opossums) warn or curl rather than
+                // initiating offensive chases against rivals; also keep a raw body-mass sanity floor
+                // so pack multipliers never send a tiny rodent charging into a large carnivore
+                if r.does == "chase"
+                    && (matches!(me.body.t.defence.as_str(), "curl" | "play_dead")
+                        || me.body.t.mass < o.body.t.mass * kd.min_challenge_raw_ratio)
+                {
                     return false;
                 }
                 let my_eff = kingdom::effective_mass_indexed(sim, i, idx);

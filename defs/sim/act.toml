@@ -3,8 +3,8 @@
 # (defs/game/things.toml); a kind the game layer writes that is not here stops the run (no guess).
 
 # a body uses a thing whose edge is within this reach (m) of its own edge, and whose top is no
-# higher than the body can get onto (v13 humans/run/things.rs reach 0.6 m + radius)
-reach_m = 0.6
+# higher than the body can get onto (accounts for stepping into the adjacent nav cell beside a solid)
+reach_m = 0.85
 # food is put out again gradually each day at the restock hour (scarcity keeps foraging and
 # cross-border competition alive rather than refilling every source to full overnight)
 restock_hour = 18.0

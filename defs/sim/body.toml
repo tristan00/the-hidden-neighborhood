@@ -198,7 +198,7 @@ swim = 2.5
 # cannot reach within a few hundred metres of detours it does not try
 max_nodes = 300000
 # a body has arrived when its centre is this many cells from the goal
-arrive_cells = 1.5
+arrive_cells = 1.0
 # a goal on a cell the body cannot stand on (water, a wall's raster, a thing on a ledge) moves to
 # the nearest cell it can within this distance (m): an arm's reach and a step, as a body drinks
 # at a bank or stands at a bin

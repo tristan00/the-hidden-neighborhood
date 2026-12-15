@@ -89,12 +89,8 @@ pub struct KindDef {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct KingdomDef {
-    pub method: String,
     pub ha_per_kingdom: f64,
-    pub ward_roads: Vec<String>,
-    pub min_ward_m2: f64,
     pub rounds: usize,
-    pub simplify_m: f64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
