@@ -1,82 +1,382 @@
-//! The play run's HUD (GAM299, GAM300): the player's vitals as bars (health, stamina, fed, watered),
-//! a dot while it carries food (with how many portions), a red flash over the window when it is
-//! hurt, the paused and death screens, the action prompts with their keys, who has noticed the
-//! player and what they do about it, and a feed of what happened to the player; in the world, rings
-//! round what the player can use, round food lying dropped, and round a body readying to strike at
-//! the player. Values in defs/render/play.toml.
+//! The redesigned play HUD: a compact 2x2 vitals dock (health, stamina, fed, watered + cargo),
+//! an acute-only perimeter hurt flash, structured pause/death modal, keycap action prompts cleanly
+//! separated from wildlife impressions/feed, a non-overlapping big-map kingdoms sidebar, and 3D
+//! world cues (reach rings, scent food, territory marks, seats, paw tracks).
 
 use super::Play;
 use crate::audio;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
-use crate::ui::hud::{border, panel, scrim, text, Help, HudVisible};
-use crate::ui::minimap::Plan;
+use crate::ui::hud::{Help, HudVisible};
+use crate::ui::minimap::{sidebar_width, Plan};
 use crate::ui::settings::Settings;
+use crate::ui::{
+    card_border, hud_suppressed, modal_bg, panel_bg, scrim_bg, text_color, UiFonts, ViewportSize,
+    COL_ACCENT, COL_DANGER, COL_DIVIDER, COL_KEYCAP_BG, COL_KEYCAP_BORDER, COL_MUTED, COL_WARN,
+    RADIUS_CARD, RADIUS_PILL,
+};
 use bevy::prelude::*;
 
-#[derive(Component)]
-pub struct VitalsRoot;
+const MAX_ACTION_PROMPTS: usize = 8;
 
-#[derive(Component)]
-pub struct Bar(usize);
-
-#[derive(Component)]
-pub struct BarPct(usize);
-
-#[derive(Component)]
-pub struct Cargo;
-
-#[derive(Component)]
-pub struct Flash;
-
-#[derive(Component)]
-pub struct Screen;
-
-#[derive(Component)]
-pub struct Lines;
-
-#[derive(Component)]
-pub struct KingdomPanel;
+/// direct entity handles for play HUD nodes spawned at startup
+#[derive(Resource)]
+pub struct OverlayHandles {
+    vitals_root: Entity,
+    bars: [Entity; 4],
+    pcts: [Entity; 4],
+    cargo: Entity,
+    cargo_text: Entity,
+    flash: Entity,
+    screen: Entity,
+    screen_title: Entity,
+    screen_body: Entity,
+    right_dock: Entity,
+    prompts_card: Entity,
+    actions: [(Entity, Entity, Entity); MAX_ACTION_PROMPTS],
+    feed_card: Entity,
+    feed_text: Entity,
+    kingdom_panel: Entity,
+    kingdom_body: Entity,
+}
 
 /// the vitals the bars show: name and share full (hunger and thirst shown as how fed and watered)
 pub fn vitals(v: &sim::mind::needs::Vitals) -> [(&'static str, f64); 4] {
-    [("health", v.health), ("stamina", v.stamina), ("fed", 1.0 - v.hunger), ("watered", 1.0 - v.thirst)]
+    [("Health", v.health), ("Stamina", v.stamina), ("Fed", 1.0 - v.hunger), ("Watered", 1.0 - v.thirst)]
 }
 
-pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
+/// classifies a per-frame health drop into `(flash_strength, sound_gain)` so slow starvation or
+/// dehydration attrition never permanently tints the screen red or spams hurt audio
+pub fn classify_damage(
+    drop: f64,
+    now: f64,
+    hurt_acc: &mut f64,
+    last_attrition_at: &mut f64,
+) -> Option<(f64, f32)> {
+    if drop <= 0.0 {
+        return None;
+    }
+    if drop >= 0.015 {
+        *hurt_acc = 0.0;
+        return Some(((drop * 4.5).clamp(0.45, 1.0), 0.85));
+    }
+    *hurt_acc += drop;
+    if *hurt_acc >= 0.05 && now - *last_attrition_at >= 5.0 {
+        *hurt_acc = 0.0;
+        *last_attrition_at = now;
+        return Some((0.35, 0.35));
+    }
+    None
+}
+
+pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let (u, d) = (&defs.ui, &defs.play);
     let m = Val::Px(u.margin as f32);
+    let b = UiRect::all(Val::Px(u.border_px as f32));
+    let fs = u.font_size as f32;
     let colour = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
-    // the bars, bottom centre
-    let foot = Node { position_type: PositionType::Absolute, bottom: m, left: Val::Px(0.0), right: Val::Px(0.0), justify_content: JustifyContent::Center, ..default() };
-    let column = Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.bar_gap as f32), padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), ..default() };
-    commands.spawn((foot, GlobalZIndex(crate::ui::Z_HUD), VitalsRoot)).with_children(|f| {
-        f.spawn((column, BorderColor::all(border(u)), panel(u))).with_children(|c| {
-            for (i, (name, _)) in vitals(&Default::default()).iter().enumerate() {
-                c.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                    r.spawn((text(u, name), Node { width: Val::Px(d.bar_label_px as f32), ..default() }));
-                    r.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_back)))).with_children(|b| {
-                        b.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_colours[i])), Bar(i)));
-                    });
-                    r.spawn((text(u, "100%"), Node { width: Val::Px(42.0), ..default() }, BarPct(i)));
-                });
-            }
-            c.spawn((Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, display: Display::None, ..default() }, Cargo)).with_children(|r| {
-                r.spawn((Node { width: Val::Px(d.cargo_px as f32), height: Val::Px(d.cargo_px as f32), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(colour(d.cargo_colour))));
-                r.spawn(text(u, ""));
+    let all_vitals = vitals(&Default::default());
+
+    let mut bars = [Entity::PLACEHOLDER; 4];
+    let mut pcts = [Entity::PLACEHOLDER; 4];
+    let mut cargo = Entity::PLACEHOLDER;
+    let mut cargo_text = Entity::PLACEHOLDER;
+    let bar_w = d.bar_px[0] as f32;
+    let bar_h = d.bar_px[1] as f32;
+
+    // 1. Bottom-center compact 2x2 vitals dock + optional cargo badge
+    let vitals_root = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: m,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            GlobalZIndex(crate::ui::Z_HUD),
+            Pickable::IGNORE,
+        ))
+        .with_children(|f| {
+            f.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(d.bar_gap as f32),
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                    border: b,
+                    border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
+                    ..default()
+                },
+                card_border(u),
+                panel_bg(u),
+            ))
+            .with_children(|card| {
+                cargo = card
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(6.0),
+                            align_items: AlignItems::Center,
+                            align_self: AlignSelf::Center,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                            border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                            display: Display::None,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba_u8(94, 58, 20, 210)),
+                    ))
+                    .with_children(|r| {
+                        r.spawn((
+                            Node { width: Val::Px(d.cargo_px as f32), height: Val::Px(d.cargo_px as f32), border_radius: BorderRadius::MAX, ..default() },
+                            BackgroundColor(colour(d.cargo_colour)),
+                        ));
+                        cargo_text = r.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_WARN))).id();
+                    })
+                    .id();
+
+                for pair in [[0usize, 1usize], [2usize, 3usize]] {
+                    card.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(16.0), ..default() })
+                        .with_children(|row| {
+                            for i in pair {
+                                row.spawn(Node {
+                                    width: Val::Px(bar_w),
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(3.0),
+                                    ..default()
+                                })
+                                .with_children(|cell| {
+                                    cell.spawn(Node {
+                                        flex_direction: FlexDirection::Row,
+                                        justify_content: JustifyContent::SpaceBetween,
+                                        align_items: AlignItems::Center,
+                                        ..default()
+                                    })
+                                    .with_children(|hdr| {
+                                        hdr.spawn((Text::new(all_vitals[i].0), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED)));
+                                        pcts[i] = hdr.spawn((Text::new("100%"), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(text_color(u)))).id();
+                                    });
+                                    cell.spawn((
+                                        Node {
+                                            width: Val::Px(bar_w),
+                                            height: Val::Px(bar_h),
+                                            border_radius: BorderRadius::MAX,
+                                            overflow: Overflow::clip(),
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba_u8(d.bar_back[0], d.bar_back[1], d.bar_back[2], 220)),
+                                    ))
+                                    .with_children(|track| {
+                                        bars[i] = track
+                                            .spawn((
+                                                Node { width: Val::Px(bar_w), height: Val::Percent(100.0), border_radius: BorderRadius::MAX, ..default() },
+                                                BackgroundColor(colour(d.bar_colours[i])),
+                                            ))
+                                            .id();
+                                    });
+                                });
+                            }
+                        });
+                }
             });
-        });
+        })
+        .id();
+
+    // 2. Non-blinding perimeter hurt flash & structured Pause / Death modal
+    let whole = || Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(0.0),
+        right: Val::Px(0.0),
+        top: Val::Px(0.0),
+        bottom: Val::Px(0.0),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    };
+    let flash = commands
+        .spawn((
+            Node { border: UiRect::all(Val::Px(14.0)), ..whole() },
+            BackgroundColor(Color::NONE),
+            BorderColor::all(Color::NONE),
+            GlobalZIndex(crate::ui::Z_FLASH),
+            Pickable::IGNORE,
+        ))
+        .id();
+    let mut screen_title = Entity::PLACEHOLDER;
+    let mut screen_body = Entity::PLACEHOLDER;
+    let screen = commands
+        .spawn((Node { display: Display::None, ..whole() }, scrim_bg(), GlobalZIndex(crate::ui::Z_PLAY_MODAL)))
+        .with_children(|scrim| {
+            scrim
+                .spawn((
+                    Node {
+                        width: Val::Px(420.0),
+                        max_width: Val::Percent(90.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(10.0),
+                        padding: UiRect::axes(Val::Px(24.0), Val::Px(20.0)),
+                        border: b,
+                        border_radius: BorderRadius::all(Val::Px(10.0)),
+                        ..default()
+                    },
+                    card_border(u),
+                    modal_bg(u),
+                ))
+                .with_children(|card| {
+                    card.spawn((
+                        Node { padding: UiRect::bottom(Val::Px(8.0)), border: UiRect::bottom(Val::Px(1.0)), ..default() },
+                        BorderColor::all(COL_DIVIDER),
+                    ))
+                    .with_children(|hdr| {
+                        screen_title = hdr.spawn((Text::new(""), fonts.font_bold(fs + 10.0), TextColor(text_color(u)))).id();
+                    });
+                    screen_body = card.spawn((Text::new(""), fonts.font_regular(fs), TextColor(Color::srgb_u8(206, 216, 230)))).id();
+                });
+        })
+        .id();
+
+    // 3. Bottom-right dock: keycap action prompts cleanly separated from impressions & feed
+    let mut feed_card = Entity::PLACEHOLDER;
+    let mut feed_text = Entity::PLACEHOLDER;
+    let mut prompts_card = Entity::PLACEHOLDER;
+    let mut actions = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); MAX_ACTION_PROMPTS];
+    let right_dock = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: m,
+                bottom: m,
+                max_width: Val::Px(340.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexEnd,
+                row_gap: Val::Px(8.0),
+                ..default()
+            },
+            GlobalZIndex(crate::ui::Z_HUD),
+            Pickable::IGNORE,
+        ))
+        .with_children(|dock| {
+            feed_card = dock
+                .spawn((
+                    Node {
+                        max_width: Val::Px(340.0),
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                        border: b,
+                        border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    card_border(u),
+                    panel_bg(u),
+                ))
+                .with_children(|fc| {
+                    feed_text = fc.spawn((Text::new(""), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(Color::srgb_u8(216, 224, 236)))).id();
+                })
+                .id();
+            prompts_card = dock
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(5.0),
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
+                        border: b,
+                        border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    card_border(u),
+                    panel_bg(u),
+                ))
+                .with_children(|pc| {
+                    for slot in &mut actions {
+                        let mut k_e = Entity::PLACEHOLDER;
+                        let mut h_e = Entity::PLACEHOLDER;
+                        let r_e = pc
+                            .spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                column_gap: Val::Px(8.0),
+                                align_items: AlignItems::Center,
+                                display: Display::None,
+                                ..default()
+                            })
+                            .with_children(|row| {
+                                row.spawn((
+                                    Node {
+                                        min_width: Val::Px(24.0),
+                                        justify_content: JustifyContent::Center,
+                                        padding: UiRect::axes(Val::Px(6.0), Val::Px(1.5)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(COL_KEYCAP_BG),
+                                    BorderColor::all(COL_KEYCAP_BORDER),
+                                ))
+                                .with_children(|cap| {
+                                    k_e = cap.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_ACCENT))).id();
+                                });
+                                h_e = row.spawn((Text::new(""), fonts.font_regular((fs - 0.5).max(12.0)), TextColor(text_color(u)))).id();
+                            })
+                            .id();
+                        *slot = (r_e, k_e, h_e);
+                    }
+                })
+                .id();
+        })
+        .id();
+
+    // 4. Non-overlapping big-map kingdoms & chronicle sidebar
+    let mut kingdom_body = Entity::PLACEHOLDER;
+    let kingdom_panel = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: m,
+                top: m,
+                width: Val::Px(300.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(8.0),
+                padding: UiRect::axes(Val::Px(16.0), Val::Px(14.0)),
+                border: b,
+                border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
+                overflow: Overflow::clip(),
+                display: Display::None,
+                ..default()
+            },
+            card_border(u),
+            modal_bg(u),
+            GlobalZIndex(crate::ui::Z_BIG_MAP + 1),
+        ))
+        .with_children(|kp| {
+            kp.spawn((
+                Node { padding: UiRect::bottom(Val::Px(6.0)), border: UiRect::bottom(Val::Px(1.0)), ..default() },
+                BorderColor::all(COL_DIVIDER),
+            ))
+            .with_children(|hdr| {
+                hdr.spawn((Text::new("Living Kingdoms"), fonts.font_bold(fs + 3.0), TextColor(COL_ACCENT)));
+            });
+            kingdom_body = kp.spawn((Text::new(""), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(text_color(u)))).id();
+        })
+        .id();
+
+    commands.insert_resource(OverlayHandles {
+        vitals_root,
+        bars,
+        pcts,
+        cargo,
+        cargo_text,
+        flash,
+        screen,
+        screen_title,
+        screen_body,
+        right_dock,
+        prompts_card,
+        actions,
+        feed_card,
+        feed_text,
+        kingdom_panel,
+        kingdom_body,
     });
-    // the hurt flash and the paused / death screen over the whole window
-    let whole = || Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() };
-    commands.spawn((whole(), BackgroundColor(Color::NONE), GlobalZIndex(crate::ui::Z_FLASH), Flash, Pickable::IGNORE));
-    commands.spawn((Node { display: Display::None, ..whole() }, scrim(), GlobalZIndex(crate::ui::Z_PLAY_MODAL), Screen)).with_children(|c| {
-        c.spawn((Node { padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), ..default() }, BorderColor::all(border(u)), panel(u), text(u, "")));
-    });
-    // prompts, who has noticed and the feed, bottom right (hidden when empty)
-    commands.spawn((Node { position_type: PositionType::Absolute, right: m, bottom: m, max_width: Val::Px(380.0), padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), display: Display::None, ..default() }, BorderColor::all(border(u)), panel(u), text(u, ""), GlobalZIndex(crate::ui::Z_HUD), Lines));
-    // kingdom overview & live chronicle sidebar, shown while the big map (M) is open
-    commands.spawn((Node { position_type: PositionType::Absolute, left: m, top: m, max_width: Val::Px(420.0), padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), display: Display::None, ..default() }, BorderColor::all(border(u)), panel(u), text(u, ""), GlobalZIndex(crate::ui::Z_BIG_MAP + 1), KingdomPanel));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -87,129 +387,144 @@ pub fn update(
     hud_visible: Option<Res<HudVisible>>,
     plan: Option<Res<Plan>>,
     time: Res<Time<Real>>,
+    handles: Res<OverlayHandles>,
     mut play: ResMut<Play>,
-    mut vitals_root: Query<&mut Node, (With<VitalsRoot>, Without<Bar>, Without<Cargo>, Without<Screen>, Without<Lines>)>,
-    mut bars: Query<(&mut Node, &mut BackgroundColor, &Bar), (Without<VitalsRoot>, Without<Cargo>, Without<Screen>, Without<Lines>, Without<Flash>)>,
-    mut pcts: Query<(&mut Text, &BarPct), Without<Lines>>,
-    mut cargo: Query<(&mut Node, &Children), (With<Cargo>, Without<VitalsRoot>, Without<Bar>, Without<Screen>, Without<Lines>)>,
-    mut flash: Query<&mut BackgroundColor, (With<Flash>, Without<Bar>)>,
-    mut screen: Query<(&mut Node, &Children), (With<Screen>, Without<VitalsRoot>, Without<Bar>, Without<Cargo>, Without<Lines>)>,
-    mut texts: Query<&mut Text, Without<BarPct>>,
-    mut lines: Query<(Entity, &mut Node), (With<Lines>, Without<VitalsRoot>, Without<Bar>, Without<Cargo>, Without<Screen>)>,
+    mut nodes: Query<&mut Node>,
+    mut texts: Query<&mut Text>,
+    mut text_colors: Query<&mut TextColor>,
+    mut bgs: Query<&mut BackgroundColor>,
+    mut borders: Query<&mut BorderColor>,
     mut sound: MessageWriter<audio::Play>,
 ) {
+    let set_disp = |nodes: &mut Query<&mut Node>, e: Entity, d: Display| {
+        if let Ok(mut n) = nodes.get_mut(e) {
+            if n.display != d {
+                n.display = d;
+            }
+        }
+    };
+    let set_text = |texts: &mut Query<&mut Text>, e: Entity, s: &str| {
+        if let Ok(mut t) = texts.get_mut(e) {
+            if t.0 != s {
+                t.0 = s.to_string();
+            }
+        }
+    };
+
     let d = &defs.play;
     let now = time.elapsed_secs_f64();
     let play = &mut *play;
-    let s = &play.rec.sim;
-    let Some(i) = s.player else { return };
-    let a = &s.agents[i];
-    let hud_on = hud_visible.is_none_or(|h| h.0);
-    let v_disp = if hud_on { Display::Flex } else { Display::None };
-    for mut n in &mut vitals_root {
-        if n.display != v_disp {
-            n.display = v_disp;
-        }
-    }
+    let suppressed = hud_suppressed(hud_visible.as_deref(), &settings, help.as_deref(), plan.as_deref(), Some(play));
+    let Some(i) = play.rec.sim.player else { return };
+
+    // 1. Vitals bars & cargo
+    set_disp(&mut nodes, handles.vitals_root, if suppressed { Display::None } else { Display::Flex });
+    let a = &play.rec.sim.agents[i];
     let v = vitals(&a.vitals);
-    let pulse = (0.5 + 0.5 * (now * 6.0).sin()) as f32;
-    for (mut n, mut bg, Bar(k)) in &mut bars {
-        let share = v[*k].1.clamp(0.0, 1.0);
-        let want_w = Val::Px((share * d.bar_px[0]) as f32);
-        if n.width != want_w {
-            n.width = want_w;
+    let pulse = (0.5 + 0.5 * (now * 5.0).sin()) as f32;
+    let norm_col = text_color(&defs.ui);
+    for k in 0..4 {
+        let share = v[k].1.clamp(0.0, 1.0);
+        if let Ok(mut n) = nodes.get_mut(handles.bars[k]) {
+            let w = Val::Px((share * d.bar_px[0]).round() as f32);
+            if n.width != w {
+                n.width = w;
+            }
         }
-        let base = d.bar_colours[*k];
+        let base = d.bar_colours[k];
         let want_col = if share < 0.25 {
-            let mix = 0.45 * pulse;
+            let mix = 0.42 * pulse;
             Color::srgb(
                 (base[0] as f32 / 255.0) * (1.0 - mix) + mix,
-                (base[1] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
-                (base[2] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
+                (base[1] as f32 / 255.0) * (1.0 - mix) + mix * 0.22,
+                (base[2] as f32 / 255.0) * (1.0 - mix) + mix * 0.22,
             )
         } else {
             Color::srgb_u8(base[0], base[1], base[2])
         };
-        if bg.0 != want_col {
-            bg.0 = want_col;
+        if let Ok(mut bg) = bgs.get_mut(handles.bars[k]) {
+            if bg.0 != want_col {
+                bg.0 = want_col;
+            }
         }
-    }
-    for (mut t, BarPct(k)) in &mut pcts {
-        let label = format!("{:.0}%", v[*k].1.clamp(0.0, 1.0) * 100.0);
-        if t.0 != label {
-            t.0 = label;
-        }
-    }
-    for (mut n, children) in &mut cargo {
-        let want = if a.cargo > 0 { Display::Flex } else { Display::None };
-        if n.display != want {
-            n.display = want;
-        }
-        if a.cargo > 0 {
-            let label = format!("carrying {}", a.cargo);
-            for c in children.iter() {
-                if let Ok(mut t) = texts.get_mut(c) {
-                    if t.0 != label {
-                        t.0 = label.clone();
-                    }
-                }
+        set_text(&mut texts, handles.pcts[k], &format!("{:.0}%", share * 100.0));
+        let pct_col = if share < 0.15 { COL_DANGER } else if share < 0.25 { COL_WARN } else { norm_col };
+        if let Ok(mut tc) = text_colors.get_mut(handles.pcts[k]) {
+            if tc.0 != pct_col {
+                tc.0 = pct_col;
             }
         }
     }
-    // hurt: the flash starts at the drop in health and fades over flash_s, paired with a hurt cue
-    if a.vitals.health < play.last_health {
-        play.hurt_at = Some(now);
-        sound.write(audio::Play::world("hurt", 0.9));
+    set_disp(&mut nodes, handles.cargo, if a.cargo > 0 { Display::Flex } else { Display::None });
+    if a.cargo > 0 {
+        set_text(&mut texts, handles.cargo_text, &format!("Carrying {}", a.cargo));
     }
+
+    // 2. Non-blinding acute hurt flash
+    let drop = (play.last_health - a.vitals.health).max(0.0);
     play.last_health = a.vitals.health;
-    let alpha = play.hurt_at.map_or(0.0, |t| (1.0 - (now - t) / d.flash_s).max(0.0) * d.flash_alpha);
-    let flash_col = Color::srgba_u8(d.flash_colour[0], d.flash_colour[1], d.flash_colour[2], (alpha * u8::MAX as f64) as u8);
-    for mut b in &mut flash {
-        if b.0 != flash_col {
-            b.0 = flash_col;
+    if let Some((strength, gain)) = classify_damage(drop, now, &mut play.hurt_acc, &mut play.last_attrition_at) {
+        play.hurt_at = Some(now);
+        play.hurt_strength = strength;
+        sound.write(audio::Play::world("hurt", gain));
+    }
+    let u = play.hurt_at.map_or(0.0, |t| (1.0 - (now - t) / d.flash_s).clamp(0.0, 1.0));
+    let strength = u * u * play.hurt_strength;
+    let fc = d.flash_colour;
+    let flash_bg = Color::srgba_u8(fc[0], fc[1], fc[2], (strength * d.flash_alpha * 0.28 * u8::MAX as f64) as u8);
+    let flash_border = BorderColor::all(Color::srgba_u8(fc[0], fc[1], fc[2], (strength * (d.flash_alpha * 1.4).min(0.75) * u8::MAX as f64) as u8));
+    if let Ok(mut bg) = bgs.get_mut(handles.flash) {
+        if bg.0 != flash_bg {
+            bg.0 = flash_bg;
         }
     }
+    if let Ok(mut br) = borders.get_mut(handles.flash) {
+        if *br != flash_border {
+            *br = flash_border;
+        }
+    }
+
+    // 3. Structured Pause / Death modal
     let modal = crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big);
     let dead = a.vitals.health <= 0.0;
-    let says = if modal {
+    let screen_state: Option<(&str, Color, String)> = if modal {
         None
     } else if dead {
-        Some(format!(
-            "YOU DIED\n{} load last save · {} settings · {} controls · Esc quit",
-            settings.label("load"),
-            settings.label("settings"),
-            settings.label("help")
+        Some((
+            "YOU DIED",
+            COL_DANGER,
+            format!("{}   Load last save\n{}   Settings\n{}   Controls\nEsc   Quit", settings.label("load"), settings.label("settings"), settings.label("help")),
         ))
     } else if play.paused {
-        Some(format!(
-            "PAUSED\n{} or Esc resume · {} save · {} load\n{} controls · {} settings",
-            settings.label("pause"),
-            settings.label("save"),
-            settings.label("load"),
-            settings.label("help"),
-            settings.label("settings")
+        Some((
+            "PAUSED",
+            COL_ACCENT,
+            format!(
+                "{} / Esc   Resume\n{}   Quick save\n{}   Load last save\n{}   Controls\n{}   Settings",
+                settings.label("pause"),
+                settings.label("save"),
+                settings.label("load"),
+                settings.label("help"),
+                settings.label("settings"),
+            ),
         ))
     } else {
         None
     };
-    for (mut n, children) in &mut screen {
-        let want = if says.is_some() { Display::Flex } else { Display::None };
-        if n.display != want {
-            n.display = want;
-        }
-        let next = says.as_deref().unwrap_or("");
-        for c in children.iter() {
-            if let Ok(mut t) = texts.get_mut(c) {
-                if t.0 != next {
-                    t.0 = next.to_string();
-                }
+    set_disp(&mut nodes, handles.screen, if screen_state.is_some() { Display::Flex } else { Display::None });
+    if let Some((title, title_col, body)) = screen_state {
+        set_text(&mut texts, handles.screen_title, title);
+        if let Ok(mut tc) = text_colors.get_mut(handles.screen_title) {
+            if tc.0 != title_col {
+                tc.0 = title_col;
             }
         }
+        set_text(&mut texts, handles.screen_body, &body);
     }
-    // the feed: drain the sim's journal so it stays bounded during long play sessions;
-    // animal players see personal/kingdom news, while observers (people / no kingdom) see the live wildlife chronicle
+
+    // 4. Bottom-right dock: keycap action prompts cleanly separated from impressions & feed
     let me = if a.name.is_empty() { a.body.t.kind.clone() } else { a.name.clone() };
-    let my_kingdom = a.kingdom.map(|k| sim::kingdom::name_of(&s.layer, k).to_string());
+    let my_kingdom = a.kingdom.map(|k| sim::kingdom::name_of(&play.rec.sim.layer, k).to_string());
     let mut fresh = Vec::new();
     for l in play.rec.sim.drain_journal() {
         if l.contains(&me) || my_kingdom.as_deref().is_some_and(|kn| l.contains(kn)) {
@@ -220,85 +535,116 @@ pub fn update(
     play.feed.retain(|(t, _)| now - *t < d.feed_s);
     let keep = play.feed.len().saturating_sub(d.feed_lines);
     play.feed.drain(..keep);
+
     let s = &play.rec.sim;
     let a = &s.agents[i];
-    let mut out: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("[{}] {hint}", settings.label(slot))).collect();
-    // who has noticed the player: species-grounded unspoken body-language impressions
-    for (j, _) in s.agents.iter().enumerate().filter(|(_, o)| o.present && !o.sheltered && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed)) {
-        out.push(sim::kingdom::impression(s, j, i));
+    let actions: Vec<(String, String)> = sim::act::actions(s, i)
+        .into_iter()
+        .take(MAX_ACTION_PROMPTS)
+        .map(|(slot, _, hint)| (settings.label(slot), hint))
+        .collect();
+    let mut feed_lines: Vec<String> = Vec::new();
+    for (j, _) in s
+        .agents
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| o.present && !o.sheltered && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed))
+        .take(3)
+    {
+        feed_lines.push(sim::kingdom::impression(s, j, i));
     }
     if a.kingdom.is_none() && !s.chronicle.is_empty() {
-        let start = s.chronicle.len().saturating_sub(d.feed_lines);
+        let start = s.chronicle.len().saturating_sub(d.feed_lines.min(3));
         for e in &s.chronicle[start..] {
-            out.push(format!("[{}] {}", e.kind, e.text));
+            feed_lines.push(format!("[{}] {}", e.kind, e.text));
         }
     } else {
-        out.extend(play.feed.iter().map(|(_, l)| l.clone()));
+        feed_lines.extend(play.feed.iter().map(|(_, l)| l.clone()));
     }
-    let joined = out.join("\n");
-    let want_disp = if !hud_on || out.is_empty() { Display::None } else { Display::Flex };
-    for (e, mut n) in &mut lines {
-        if n.display != want_disp {
-            n.display = want_disp;
-        }
-        if let Ok(mut t) = texts.get_mut(e) {
-            if t.0 != joined {
-                t.0 = joined.clone();
+
+    set_disp(&mut nodes, handles.right_dock, if suppressed || (actions.is_empty() && feed_lines.is_empty()) { Display::None } else { Display::Flex });
+    set_disp(&mut nodes, handles.prompts_card, if actions.is_empty() { Display::None } else { Display::Flex });
+    for (idx, &(row_e, key_e, hint_e)) in handles.actions.iter().enumerate() {
+        match actions.get(idx) {
+            Some((k, h)) => {
+                set_disp(&mut nodes, row_e, Display::Flex);
+                set_text(&mut texts, key_e, k);
+                set_text(&mut texts, hint_e, h);
             }
+            None => set_disp(&mut nodes, row_e, Display::None),
         }
+    }
+    set_disp(&mut nodes, handles.feed_card, if feed_lines.is_empty() { Display::None } else { Display::Flex });
+    if !feed_lines.is_empty() {
+        set_text(&mut texts, handles.feed_text, &feed_lines.join("\n"));
     }
 }
 
-/// big-map kingdom overview & live chronicle sidebar (observer field notes, no bureaucratic menus)
+/// big-map kingdom overview & live chronicle sidebar, sized cleanly beside the expanded map
+#[allow(clippy::too_many_arguments)]
 pub fn kingdom_panel(
+    defs: Res<Defs>,
     settings: Res<Settings>,
     help: Option<Res<Help>>,
     plan: Option<Res<Plan>>,
     play: Res<Play>,
-    mut panel: Query<(&mut Node, &mut Text), With<KingdomPanel>>,
-    mut last: Local<Option<(u64, bool)>>,
+    handles: Res<OverlayHandles>,
+    windows: Query<&Window>,
+    viewport: Option<Res<ViewportSize>>,
+    mut nodes: Query<&mut Node>,
+    mut texts: Query<&mut Text>,
+    mut last: Local<Option<(u64, bool, u32, u32)>>,
 ) {
     let s = &play.rec.sim;
     let show = plan.is_some_and(|p| p.big) && !crate::ui::modal_open(&settings, help.as_deref()) && !play.blocking_overlay() && !s.kingdoms.is_empty();
-    let key = (s.clock.tick, show);
+    let (win_w, win_h) = windows
+        .iter()
+        .next()
+        .map(|w| (w.width() as f64, w.height() as f64))
+        .or_else(|| viewport.map(|v| (v.0.x as f64, v.0.y as f64)))
+        .unwrap_or((1280.0, 800.0));
+    let key = (s.clock.tick, show, win_w as u32, win_h as u32);
     if *last == Some(key) {
         return;
     }
     *last = Some(key);
     let disp = if show { Display::Flex } else { Display::None };
-    let text = if show {
-        let my_k = s.player.and_then(|i| s.agents[i].kingdom);
-        let mut rows: Vec<String> = vec!["LIVING KINGDOMS".into()];
-        let mut order: Vec<usize> = (0..s.kingdoms.len()).filter(|&k| s.layer.kingdoms[k].members > 0).collect();
-        order.sort_by_key(|&k| sim::kingdom::rank_of(s, k));
-        for k in order {
-            let kg = &s.layer.kingdoms[k];
-            let st = &s.kingdoms[k];
-            let rank = sim::kingdom::rank_of(s, k);
-            let awake = s.agents.iter().filter(|x| x.kingdom == Some(k) && x.den.is_some() && x.present && !x.sheltered && x.vitals.health > 0.0).count();
-            let ruler = sim::kingdom::ruler_of(s, k).map_or_else(|| "no ruler".into(), |r| format!("{} ({})", r.name, r.body.t.kind));
-            let marks = sim::kingdom::active_marks_of(s, k);
-            let cont = sim::kingdom::seat_contested(s, k).map(|rk| format!(" · CONTESTED by {}", sim::kingdom::name_of(&s.layer, rk))).unwrap_or_default();
-            let you = if my_k == Some(k) { " [you]" } else { "" };
-            rows.push(format!("#{rank} {}{you} · {ruler}\n   {awake}/{} awake · standing {} · stash {} · marks {marks}{cont}", kg.name, kg.members, st.influence, st.stash));
+    let sw = Val::Px(sidebar_width(win_w, settings.ui_scale) as f32);
+    let max_h = Val::Px(((win_h / settings.ui_scale.max(0.25)) - 2.0 * defs.ui.margin).max(120.0) as f32);
+    if let Ok(mut n) = nodes.get_mut(handles.kingdom_panel) {
+        if n.display != disp || n.width != sw || n.max_height != max_h {
+            (n.display, n.width, n.max_height) = (disp, sw, max_h);
         }
-        if !s.chronicle.is_empty() {
-            rows.push("\nRECENT CHRONICLE".into());
-            let start = s.chronicle.len().saturating_sub(8);
-            for e in s.chronicle[start..].iter().rev() {
-                rows.push(format!("• [{}] {}", e.kind, e.text));
-            }
+    }
+    if !show {
+        return;
+    }
+    let my_k = s.player.and_then(|i| s.agents[i].kingdom);
+    let mut rows: Vec<String> = Vec::new();
+    let mut order: Vec<usize> = (0..s.kingdoms.len()).filter(|&k| s.layer.kingdoms[k].members > 0).collect();
+    order.sort_by_key(|&k| sim::kingdom::rank_of(s, k));
+    for k in order {
+        let kg = &s.layer.kingdoms[k];
+        let st = &s.kingdoms[k];
+        let rank = sim::kingdom::rank_of(s, k);
+        let awake = s.agents.iter().filter(|x| x.kingdom == Some(k) && x.den.is_some() && x.present && !x.sheltered && x.vitals.health > 0.0).count();
+        let ruler = sim::kingdom::ruler_of(s, k).map_or_else(|| "no ruler".into(), |r| format!("{} ({})", r.name, r.body.t.kind.replace('_', " ")));
+        let marks = sim::kingdom::active_marks_of(s, k);
+        let cont = sim::kingdom::seat_contested(s, k).map(|rk| format!(" · CONTESTED by {}", sim::kingdom::name_of(&s.layer, rk))).unwrap_or_default();
+        let you = if my_k == Some(k) { " [you]" } else { "" };
+        rows.push(format!("#{rank} {}{you} · {ruler}\n   {awake}/{} awake · standing {} · stash {} · marks {marks}{cont}", kg.name, kg.members, st.influence, st.stash));
+    }
+    if !s.chronicle.is_empty() {
+        rows.push("\nRECENT CHRONICLE".into());
+        let start = s.chronicle.len().saturating_sub(6);
+        for e in s.chronicle[start..].iter().rev() {
+            rows.push(format!("• [{}] {}", e.kind, e.text));
         }
-        rows.join("\n")
-    } else {
-        String::new()
-    };
-    for (mut n, mut t) in &mut panel {
-        if n.display != disp {
-            n.display = disp;
-        }
-        if show && t.0 != text {
-            t.0 = text.clone();
+    }
+    let text = rows.join("\n");
+    if let Ok(mut t) = texts.get_mut(handles.kingdom_body) {
+        if t.0 != text {
+            t.0 = text;
         }
     }
 }
@@ -399,7 +745,6 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
             ring(&mut gizmos, seat, z, d.seat_ring * 1.35, colour);
         }
     }
-    // subtle directional paw-track traces so the neighborhood carries living signs of recent passage
     for tr in &s.tracks {
         let dx = tr.p[0] - me.body.p[0];
         let dy = tr.p[1] - me.body.p[1];

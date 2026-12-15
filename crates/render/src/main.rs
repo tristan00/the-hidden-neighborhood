@@ -196,6 +196,8 @@ fn main() -> Result<()> {
                     camera::zoom::wheel.before(camera::controls::place),
                 ),
             );
+            // load crisp OS sans-serif Unicode fonts before play and UI startup systems spawn text
+            ui::init_fonts(&mut app);
             // the game's sim, live, where the map has a game layer
             if let (Some(layer), Some(files)) = (layer.take(), files_hash) {
                 let boot = play::boot::Boot::parse(&argv)?;

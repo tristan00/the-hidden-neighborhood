@@ -1,13 +1,13 @@
 # The interface of the window (crates/render/src/ui/): never drawn in offline frames.
 # text height (px at interface scale 1) and the gap from the window's edge (px)
-font_size = 15.0
-margin = 10.0
-# panels behind text: sRGB and opacity 0-1 (dark, so white text reads on any sky or wall)
-panel = [10, 12, 16]
-panel_alpha = 0.7
-text = [240, 240, 236]
-border_px = 1.5
-border = [90, 100, 120]
+font_size = 14.0
+margin = 12.0
+# panels behind text: sRGB and opacity 0-1 (deep slate glass, so crisp light text reads on any sky or wall)
+panel = [12, 16, 23]
+panel_alpha = 0.80
+text = [238, 241, 246]
+border_px = 1.0
+border = [110, 128, 152]
 
 # settings screen ranges: [least, most, step], and visible rows at once
 sensitivity = [0.1, 5.0, 0.1]

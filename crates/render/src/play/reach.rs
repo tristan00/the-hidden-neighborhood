@@ -79,15 +79,27 @@ fn build(play: &Play, kind: &str) -> Result<Overlay> {
     Ok(Overlay { on: true, nodes, ledger })
 }
 
-pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
+pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFonts>) {
     let d = &defs.ui;
     let m = Val::Px(d.margin as f32);
     let b = UiRect::all(Val::Px(d.border_px as f32));
     commands.spawn((
-        Node { position_type: PositionType::Absolute, left: m, bottom: m, max_width: Val::Px(420.0), padding: UiRect::all(m), border: b, display: Display::None, ..default() },
-        BorderColor::all(crate::ui::hud::border(d)),
-        crate::ui::hud::panel(d),
-        crate::ui::hud::text(d, ""),
+        Node {
+            position_type: PositionType::Absolute,
+            left: m,
+            bottom: m,
+            max_width: Val::Px(460.0),
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+            border: b,
+            border_radius: BorderRadius::all(Val::Px(crate::ui::RADIUS_CARD)),
+            display: Display::None,
+            ..default()
+        },
+        crate::ui::card_border(d),
+        crate::ui::panel_bg(d),
+        Text::new(""),
+        fonts.font_regular((d.font_size - 1.5).max(11.5) as f32),
+        TextColor(crate::ui::text_color(d)),
         GlobalZIndex(crate::ui::Z_HUD),
         Ledger,
     ));
@@ -127,7 +139,7 @@ pub fn keys(
             }
         }
     }
-    let show = overlay.on && hud_visible.is_none_or(|h| h.0) && !plan.is_some_and(|p| p.big);
+    let show = overlay.on && !crate::ui::hud_suppressed(hud_visible.as_deref(), &settings, help.as_deref(), plan.as_deref(), Some(&play));
     let body = if show { overlay.ledger.join("\n") } else { String::new() };
     for (mut n, mut t) in &mut ledger {
         let want = if show { Display::Flex } else { Display::None };

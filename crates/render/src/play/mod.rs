@@ -17,7 +17,7 @@ pub mod below;
 pub mod boot;
 mod explore;
 mod figures;
-mod overlay;
+pub mod overlay;
 pub mod reach;
 
 use crate::audio;
@@ -84,10 +84,9 @@ pub struct PlayDef {
     pub saves: String,
     pub quick_slot: String,
     pub fog_ext: String,
-    /// the HUD: bar size [w, h] (px), gap and label width (px), their back and fill colours
+    /// the HUD: bar size [w, h] (px), row gap (px), track and fill colours
     pub bar_px: [f64; 2],
     pub bar_gap: f64,
-    pub bar_label_px: f64,
     pub bar_back: [u8; 3],
     pub bar_colours: [[u8; 3]; 4],
     pub cargo_px: f64,
@@ -171,17 +170,28 @@ pub struct Play {
     sneak_toggled: bool,
     last_health: f64,
     hurt_at: Option<f64>,
+    hurt_strength: f64,
+    hurt_acc: f64,
+    last_attrition_at: f64,
     feed: Vec<(f64, String)>,
     /// last sim time whose world noises were played as audio
     noise_at: f64,
     /// time accumulated toward the next footstep sound (s)
     step_clock: f64,
+    /// alternates left/right stereo footstep pan subtly
+    step_side: bool,
     /// previous locomotion mode of the tracked body (for landing audio cues)
     last_mode: Option<sim::body::Mode>,
 }
 
 #[derive(Component)]
 struct Readout;
+
+#[derive(Component)]
+struct ReadoutHeader;
+
+#[derive(Component)]
+struct ReadoutBody;
 
 /// the month (1-12) and day of the month of a day of the year (map/calendar.rs)
 fn month_day(year: i64, day: u32) -> (usize, u32) {
@@ -236,6 +246,18 @@ impl Play {
     /// whether the simulation clock is currently paused or at 0x speed
     pub fn is_stopped(&self) -> bool {
         self.paused || self.speed_mult <= 0.0
+    }
+
+    pub fn has_kingdoms(&self) -> bool {
+        !self.rec.sim.kingdoms.is_empty()
+    }
+
+    pub fn pace_label(&self) -> String {
+        if self.paused || self.speed_mult <= 0.0 {
+            "Paused".into()
+        } else {
+            format!("{:.0}x", self.speed_mult)
+        }
     }
 
     pub fn sim_hour(&self) -> f64 {
@@ -325,7 +347,34 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     rec.sim.watch = true;
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
     let speed_mult = d.speeds.get(d.start_speed).copied().unwrap_or(1.0);
-    let mut play = Play { rec, files, speed: d.start_speed, speed_mult, owed: 0.0, goal: None, follow: None, weather, marker: None, marker_mesh: None, last_steer: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, feed: vec![], noise_at: -1.0, step_clock: 0.0, last_mode: None };
+    let init_health = rec.sim.player.map_or(1.0, |i| rec.sim.agents[i].vitals.health);
+    let mut play = Play {
+        rec,
+        files,
+        speed: d.start_speed,
+        speed_mult,
+        owed: 0.0,
+        goal: None,
+        follow: None,
+        weather,
+        marker: None,
+        marker_mesh: None,
+        last_steer: None,
+        pending: vec![],
+        paused: false,
+        sneaking: false,
+        sneak_toggled: false,
+        last_health: init_health,
+        hurt_at: None,
+        hurt_strength: 0.0,
+        hurt_acc: 0.0,
+        last_attrition_at: -10.0,
+        feed: vec![],
+        noise_at: -1.0,
+        step_clock: 0.0,
+        step_side: false,
+        last_mode: None,
+    };
     if let Some(slot) = &boot.load {
         actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;
     }
@@ -339,18 +388,34 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     Ok(())
 }
 
-fn spawn_readout(mut commands: Commands, defs: Res<Defs>) {
+fn spawn_readout(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFonts>) {
     let d = &defs.ui;
     let m = d.margin as f32;
-    let top = Val::Px(m + d.minimap_px as f32 + m);
-    commands.spawn((
-        Node { position_type: PositionType::Absolute, right: Val::Px(m), top, max_width: Val::Px(340.0), padding: UiRect::all(Val::Px(m)), border: UiRect::all(Val::Px(d.border_px as f32)), ..default() },
-        BorderColor::all(hud::border(d)),
-        hud::panel(d),
-        hud::text(d, ""),
-        GlobalZIndex(crate::ui::Z_HUD),
-        Readout,
-    ));
+    let fs = d.font_size as f32;
+    let top = Val::Px(m + d.minimap_px as f32 + 8.0);
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(m),
+                top,
+                width: Val::Px(d.minimap_px as f32),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
+                border: UiRect::all(Val::Px(d.border_px as f32)),
+                border_radius: BorderRadius::all(Val::Px(crate::ui::RADIUS_CARD)),
+                ..default()
+            },
+            crate::ui::card_border(d),
+            crate::ui::panel_bg(d),
+            GlobalZIndex(crate::ui::Z_HUD),
+            Readout,
+        ))
+        .with_children(|card| {
+            card.spawn((Text::new(""), fonts.font_bold((fs - 0.5).max(12.0)), TextColor(crate::ui::text_color(d)), ReadoutHeader));
+            card.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(crate::ui::COL_MUTED), ReadoutBody));
+        });
 }
 
 /// the speed keys (Digit0, Digit1, ...) and Tab / Shift+Tab to cycle followed animals
@@ -419,7 +484,7 @@ fn click(
     settings: Res<Settings>,
     help: Option<Res<hud::Help>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cams: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<crate::ui::minimap::PlanCamera>)>,
     defs: Res<Defs>,
     table: Res<Table>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -435,7 +500,7 @@ fn click(
     let Some(c) = w.cursor_position() else { return };
     // ignore clicks over the minimap inset in the top-right corner
     if let Some(c_ui) = crate::ui::minimap::cursor_in_ui(w, settings.ui_scale) {
-        let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, false, &defs.ui);
+        let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, false, false, &defs.ui);
         if crate::ui::minimap::contains(c_ui, r) {
             return;
         }
@@ -556,7 +621,7 @@ fn step(
         let b = &a.body;
         listener_indoor = b.indoor;
         view.sprinting = running_clock && b.gait == Gait::Run && b.speed > 0.5;
-        let sneak_k = if target == player && play.sneaking { 0.85 } else { 1.0 };
+        let sneak_k = if target == player && play.sneaking { 0.80 } else { 1.0 };
         let eye = (b.t.height * ce.eye_ratio * sneak_k).clamp(ce.min_eye, ce.eye);
         let target_z = b.z + eye;
         let jump = (b.p[0] - view.cam.x).hypot(b.p[1] - view.cam.y);
@@ -564,6 +629,7 @@ fn step(
             view.cam.x = b.p[0];
             view.cam.y = b.p[1];
             view.cam.z = target_z;
+            view.snapped = true;
         } else {
             view.cam.x = smooth(view.cam.x, b.p[0], ce.follow_smooth_s, dt);
             view.cam.y = smooth(view.cam.y, b.p[1], ce.follow_smooth_s, dt);
@@ -573,6 +639,16 @@ fn step(
         view.follow_scale = smooth(view.follow_scale, target_scale, 0.15, dt);
         view.cam.ground = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
         view.cam.absolute = true;
+        // subtle first-person walk cadence bob synced to real body speed
+        let moving_fp = running_clock && view.mode == Mode::Walk && b.speed > 0.25 && b.mode == sim::body::Mode::Ground;
+        if moving_fp {
+            let cadence_hz = if b.gait == Gait::Run { 3.1 } else if b.gait == Gait::Sneak { 1.4 } else { 2.0 };
+            view.bob_phase = (view.bob_phase + dt * std::f64::consts::TAU * cadence_hz).rem_euclid(std::f64::consts::TAU);
+            let amp_target = (0.018 * target_scale * if b.gait == Gait::Run { 1.35 } else if b.gait == Gait::Sneak { 0.5 } else { 1.0 }).min(0.028);
+            view.bob_amp = smooth(view.bob_amp, amp_target, 0.10, dt);
+        } else {
+            view.bob_amp = smooth(view.bob_amp, 0.0, 0.12, dt);
+        }
         // landing thud or water splash when touching down from air
         if running_clock && matches!(play.last_mode, Some(sim::body::Mode::Air)) {
             match b.mode {
@@ -588,15 +664,18 @@ fn step(
             }
         }
         play.last_mode = Some(b.mode);
-        // rhythmic surface- and locomotion-aware steps for the tracked body (decoupled from 20 Hz tick frames)
+        // rhythmic surface-, gait-, and species-scaled stereo footsteps for the tracked body
         let stepping = running_clock && b.speed > 0.1 && matches!(b.mode, sim::body::Mode::Ground | sim::body::Mode::Swim | sim::body::Mode::Climb { .. });
         let gait = b.gait.name();
-        let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45);
+        let size_k = (b.t.height / ce.eye.max(f64::EPSILON)).clamp(0.4, 1.0);
+        let interval = defs.audio.step_interval_s.get(gait).copied().unwrap_or(0.45) * (0.72 + 0.28 * size_k);
         if audio::step_cadence(&mut play.step_clock, dt, interval, stepping) {
-            let gain = defs.audio.step_gain.get(gait).copied().unwrap_or(0.5);
+            play.step_side = !play.step_side;
+            let pan = if play.step_side { 0.07 } else { -0.07 };
+            let gain = defs.audio.step_gain.get(gait).copied().unwrap_or(0.5) * (0.55 + 0.45 * size_k as f32);
             let surf = play.rec.sim.senses.surfaces.at(b.p);
             let cue = audio::step_cue(surf, b.indoor.is_some(), b.mode, wet);
-            sound.write(audio::Play::world(cue, gain));
+            sound.write(audio::Play::world_spatial(cue, gain, pan, false));
         }
     } else {
         play.last_mode = None;
@@ -687,32 +766,51 @@ fn lights(play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut images: ResMu
     let _ = images.insert(table.lit.id(), look::lit_image(&pts));
 }
 
-/// the clock, the speed, the player's place and what the followed body is doing
-#[allow(clippy::type_complexity)]
+/// compact turf, kingdom standing, and followed-body card aligned flush beneath the minimap
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn readout(
     play: Res<Play>,
+    settings: Res<Settings>,
+    help: Option<Res<hud::Help>>,
     plan: Option<Res<Plan>>,
     hud_visible: Option<Res<hud::HudVisible>>,
-    mut q: Query<(&mut Node, &mut Text), With<Readout>>,
-    mut last: Local<Option<(u64, usize, bool, bool, Option<u32>, bool, bool, bool)>>,
+    mut root_q: Query<&mut Node, With<Readout>>,
+    mut header_q: Query<&mut Text, (With<ReadoutHeader>, Without<ReadoutBody>)>,
+    mut body_q: Query<&mut Text, (With<ReadoutBody>, Without<ReadoutHeader>)>,
+    mut last: Local<Option<(u64, bool, Option<u32>, bool, bool)>>,
 ) {
     let s = &play.rec.sim;
-    let big = plan.is_some_and(|p| p.big);
-    let hud_on = hud_visible.is_none_or(|h| h.0);
-    let key = (s.clock.tick, play.speed, play.paused, play.sneaking, play.follow, play.goal.is_some(), big, hud_on);
+    let suppressed = crate::ui::hud_suppressed(hud_visible.as_deref(), &settings, help.as_deref(), plan.as_deref(), Some(&play));
+    let key = (s.clock.tick, play.sneaking, play.follow, play.goal.is_some(), suppressed);
     if *last == Some(key) {
         return;
     }
     *last = Some(key);
-    let pace = if play.paused || play.speed_mult <= 0.0 { "paused".to_string() } else { format!("x{}", play.speed_mult) };
-    let mut lines = vec![format!("{} · {pace}", hud::format_hour(s.clock.hour()))];
+    let want = if suppressed { Display::None } else { Display::Flex };
+    for mut n in &mut root_q {
+        if n.display != want {
+            n.display = want;
+        }
+    }
+    if suppressed {
+        return;
+    }
+    let mut header = String::new();
+    let mut lines: Vec<String> = Vec::new();
     if let Some(i) = s.player {
         let a = &s.agents[i];
-        let place = sim::act::place(s, i);
-        lines.push(if play.sneaking { format!("{place} · sneaking") } else { place.to_string() });
         let turf = sim::kingdom::turf_label(s, a.body.p, a.kingdom);
-        if !turf.is_empty() {
-            lines.push(turf);
+        let has_turf = !turf.is_empty();
+        let place = sim::act::place(s, i);
+        header = if has_turf {
+            turf
+        } else if play.sneaking {
+            format!("{place} · sneaking")
+        } else {
+            place.to_string()
+        };
+        if has_turf && play.sneaking {
+            lines.push(format!("{place} · sneaking"));
         }
         if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
             let st = &s.kingdoms[k];
@@ -720,25 +818,23 @@ fn readout(
             let marks = sim::kingdom::active_marks_of(s, k);
             let pack = sim::kingdom::pack_allies(s, i);
             let ruler = sim::kingdom::ruler_of(s, k).map(|r| format!(" · led by {}", r.name)).unwrap_or_default();
-            let mut extra = String::new();
+            lines.push(format!("#{rank}/{} {} ({}){ruler}", s.kingdoms.len(), sim::kingdom::name_of(&s.layer, k), a.society_role.name()));
+            let mut stats = format!("Standing {} · Stash {} · Marks {marks}", st.influence, st.stash);
             if pack > 0 {
-                extra.push_str(&format!(" · pack +{pack}"));
+                stats.push_str(&format!(" · Pack +{pack}"));
             }
+            lines.push(stats);
             if let Some(rk) = sim::kingdom::seat_contested(s, k) {
-                extra.push_str(&format!(" · SEAT CONTESTED ({})", sim::kingdom::name_of(&s.layer, rk)));
+                lines.push(format!("SEAT CONTESTED ({})", sim::kingdom::name_of(&s.layer, rk)));
             }
-            lines.push(format!("kingdom {} ({}) · #{rank}/{} (standing {}){ruler} · stash {} · marks {marks}{extra}", sim::kingdom::name_of(&s.layer, k), a.society_role.name(), s.kingdoms.len(), st.influence, st.stash));
         } else if !s.kingdoms.is_empty() {
             let awake = s.agents.iter().filter(|x| x.den.is_some() && x.present && !x.sheltered && x.vitals.health > 0.0).count();
             let asleep = s.agents.iter().filter(|x| x.den.is_some() && x.sheltered && x.vitals.health > 0.0).count();
-            let leader = (0..s.kingdoms.len())
-                .min_by_key(|&k| sim::kingdom::rank_of(s, k))
-                .map(|k| {
-                    let r = sim::kingdom::ruler_of(s, k).map(|r| format!(" ({})", r.name)).unwrap_or_default();
-                    format!(" · #1 {}{r}", sim::kingdom::name_of(&s.layer, k))
-                })
-                .unwrap_or_default();
-            lines.push(format!("{} kingdoms · {awake} awake, {asleep} in dens{leader}", s.kingdoms.len()));
+            lines.push(format!("{} kingdoms · {awake} awake, {asleep} in dens", s.kingdoms.len()));
+            if let Some(k) = (0..s.kingdoms.len()).min_by_key(|&k| sim::kingdom::rank_of(s, k)) {
+                let r = sim::kingdom::ruler_of(s, k).map(|r| format!(" ({})", r.name)).unwrap_or_default();
+                lines.push(format!("#1 {}{r}", sim::kingdom::name_of(&s.layer, k)));
+            }
         }
         if matches!(a.body.t.defence.as_str(), "spray" | "play_dead" | "curl") {
             let now = s.now();
@@ -747,42 +843,29 @@ fn readout(
                 "play_dead" => "play dead",
                 other => other,
             };
-            lines.push(if cd <= 0.0 { format!("defence {label} ready") } else { format!("defence {label} ({cd:.0}s)") });
+            lines.push(if cd <= 0.0 { format!("Defence {label} ready") } else { format!("Defence {label} ({cd:.0}s)") });
         }
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
         let act = a.mind.react.as_ref().map_or_else(|| a.mind.activity().map_or("", |x| x.name.as_str()), |r| r.does.as_str());
         let who = if a.name.is_empty() { &a.body.t.kind } else { &a.name };
-        let kg = a.kingdom.map(|k| format!(" [{} · {}]", sim::kingdom::name_of(&s.layer, k), a.society_role.name())).unwrap_or_default();
         let fed = ((1.0 - a.vitals.hunger) * 100.0).round() as u32;
         let hp = (a.vitals.health * 100.0).round() as u32;
-        let kd = sim::kingdom::def();
-        let friends = a.mind.memory.values().filter(|&&v| v >= kd.greet_trust).count();
-        let grudges = a.mind.memory.values().filter(|&&v| v <= kd.grudge_trust).count();
-        let mut social = String::new();
-        if friends > 0 {
-            social.push_str(&format!(" · {friends} bonds"));
-        }
-        if grudges > 0 {
-            social.push_str(&format!(" · {grudges} grudges"));
-        }
-        if a.cargo > 0 {
-            social.push_str(" · carrying food");
-        }
         let status = if act.is_empty() { String::new() } else { format!(" · {act}") };
-        lines.push(format!("following {who} ({}, {}){kg}{status} · hp {hp}% · fed {fed}%{social}", a.body.t.kind, a.body.t.stage()));
+        lines.push(format!("Following {who} ({}){status}\nHP {hp}% · Fed {fed}%", a.body.t.kind.replace('_', " ")));
     }
     if play.goal.is_some() {
-        lines.push("walking to mark".into());
+        lines.push("Walking to waypoint".into());
     }
-    let want = if big || !hud_on { Display::None } else { Display::Flex };
-    let next = lines.join("\n");
-    for (mut n, mut t) in &mut q {
-        if n.display != want {
-            n.display = want;
+    let body = lines.join("\n");
+    for mut t in &mut header_q {
+        if t.0 != header {
+            t.0 = header.clone();
         }
-        if t.0 != next {
-            t.0 = next.clone();
+    }
+    for mut t in &mut body_q {
+        if t.0 != body {
+            t.0 = body.clone();
         }
     }
 }

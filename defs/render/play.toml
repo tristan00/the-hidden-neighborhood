@@ -55,15 +55,14 @@ saves = "saves"
 quick_slot = "quick"
 fog_ext = "fog"
 
-# The HUD (play/hud.rs). Vitals bars 200 x 10 px, 6 px apart, labels 70 px, on a dark back; the
-# fills in the colours of the remote's bars: health red, stamina yellow, fed orange, watered blue
-bar_px = [200.0, 10.0]
-bar_gap = 6.0
-bar_label_px = 70.0
-bar_back = [40, 40, 44]
+# The HUD (play/overlay.rs). 2x2 vitals bars: [w, h] (px), row gap (px), dark track, and fills
+# (health red, stamina yellow, fed orange, watered blue)
+bar_px = [148.0, 6.0]
+bar_gap = 7.0
+bar_back = [46, 52, 64]
 bar_colours = [[214, 69, 65], [232, 196, 64], [224, 138, 52], [72, 140, 214]]
-# the cargo dot: 12 px, food orange
-cargo_px = 12.0
+# the cargo dot: 8 px, food orange
+cargo_px = 8.0
 cargo_colour = [224, 138, 52]
 # the hurt flash: red at 40% opacity fading over 0.6 s (a flash long enough to see, the length of a
 # saccade-and-fixation, about 0.25-0.6 s)

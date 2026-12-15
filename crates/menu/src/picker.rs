@@ -6,7 +6,7 @@
 
 use crate::def::MenuDef;
 use crate::tiles::{self, Fetcher, Key};
-use crate::widgets::{button, choice, field, muted_text, primary_button, text, Field, Icon, Icons, Widget};
+use crate::widgets::{button, choice, field, muted_text, primary_button, section_heading, text, Field, Icon, Icons, MenuFonts, Widget};
 use crate::{Menu, Root};
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::AccumulatedMouseScroll;
@@ -100,16 +100,26 @@ pub struct TileImages {
     pub shown: Vec<Key>,
 }
 
-pub fn spawn(commands: &mut Commands, d: &MenuDef, icons: &Icons, menu: &Menu) {
+pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Icons, menu: &Menu) {
     let p = &menu.pick;
     let m = Val::Px(d.margin as f32);
-    let border_col = Color::srgb_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2]);
-    let b = UiRect::all(Val::Px(d.border_px as f32));
+    let border_col = Color::srgba_u8(d.panel_border[0], d.panel_border[1], d.panel_border[2], 120);
+    let b = UiRect::all(Val::Px(1.0));
     commands.spawn((crate::screens::whole(), Root)).with_children(|r| {
         r.spawn(Node { width: Val::Percent(100.0), height: Val::Percent(100.0), flex_direction: FlexDirection::Row, column_gap: m, padding: UiRect::all(m), ..default() }).with_children(|row| {
             row.spawn((
-                Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.gap as f32), padding: UiRect::all(m), border: b, align_self: AlignSelf::FlexStart, flex_shrink: 0.0, ..default() },
-                BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3])),
+                Node {
+                    width: Val::Px(340.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(d.gap as f32),
+                    padding: UiRect::axes(Val::Px(18.0), Val::Px(16.0)),
+                    border: b,
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    align_self: AlignSelf::FlexStart,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3].max(225))),
                 BorderColor::all(border_col),
             ))
             .with_children(|c| {
@@ -118,18 +128,26 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, icons: &Icons, menu: &Menu) {
                     order += 1;
                     order
                 };
-                c.spawn(muted_text(d, "LOCATION"));
-                field(c, d, icons, "address", &p.asked, next());
-                button(c, d, icons, "search", "search the address", Icon::Search, next());
-                choice(c, d, icons, "preset", "preset", p.presets.iter().map(|x| x.0.clone()).collect(), p.preset, next());
-                choice(c, d, icons, "size", "half side (m)", d.halves.iter().map(|h| format!("{h:.0}")).collect(), p.half, next());
-                primary_button(c, d, icons, "build", "build this square", Icon::Build, next());
-                button(c, d, icons, "back", "back (Esc)", Icon::Back, next());
-                c.spawn((muted_text(d, ""), Coords));
-                c.spawn((text(d, &menu.status), Said));
+                c.spawn(section_heading(d, fonts, "LOCATION"));
+                field(c, d, fonts, icons, "address", &p.asked, next());
+                button(c, d, fonts, icons, "search", "Search address", Icon::Search, next());
+                choice(c, d, fonts, icons, "preset", "Preset", p.presets.iter().map(|x| x.0.clone()).collect(), p.preset, next());
+                choice(c, d, fonts, icons, "size", "Half side (m)", d.halves.iter().map(|h| format!("{h:.0}")).collect(), p.half, next());
+                primary_button(c, d, fonts, icons, "build", "Build this square", Icon::Build, next());
+                button(c, d, fonts, icons, "back", "Back (Esc)", Icon::Back, next());
+                c.spawn((muted_text(d, fonts, ""), Coords));
+                c.spawn((text(d, fonts, &menu.status), Said));
             });
             row.spawn((
-                Node { flex_grow: 1.0, height: Val::Percent(100.0), min_width: Val::Px(320.0), overflow: Overflow::clip(), border: b, ..default() },
+                Node {
+                    flex_grow: 1.0,
+                    height: Val::Percent(100.0),
+                    min_width: Val::Px(320.0),
+                    overflow: Overflow::clip(),
+                    border: b,
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
+                    ..default()
+                },
                 BackgroundColor(Color::srgb_u8(d.button[0], d.button[1], d.button[2])),
                 BorderColor::all(border_col),
                 MapPanel,
@@ -197,7 +215,8 @@ pub fn update(
     mut coords: Query<&mut Text, (With<Coords>, Without<Said>)>,
 ) {
     let (time, focus, keys, buttons, scroll) = (&inp.time, &mut inp.focus, &inp.keys, &inp.buttons, &inp.scroll);
-    let (Ok(win), Ok((panel_e, node, at))) = (windows.single(), panel.single()) else { return };
+    let Ok((panel_e, node, at)) = panel.single() else { return };
+    let win = windows.single().ok();
     let menu = &mut *menu;
     let p = &mut menu.pick;
     let mut field_focused = false;
@@ -219,7 +238,7 @@ pub fn update(
     let (lat, _) = p.latlon();
     // the box's half side in Mercator m: ground metres stretched by 1 / cos(latitude)
     let half_m = d.halves.get(p.half).copied().unwrap_or_default() / lat.to_radians().cos().max(0.05);
-    let cursor = over_panel(win, node, at);
+    let cursor = win.and_then(|w| over_panel(w, node, at));
     let now = time.elapsed_secs_f64();
     if let Some(c) = cursor {
         let m = clamp_merc([p.centre[0] + c.x as f64 * k, p.centre[1] - c.y as f64 * k]);
@@ -285,7 +304,7 @@ pub fn update(
             p.centre = p.pin;
         }
     }
-    if let (Some((on_box, last)), Some(c)) = (p.drag, panel_offset(win, node, at)) {
+    if let (Some((on_box, last)), Some(c)) = (p.drag, win.and_then(|w| panel_offset(w, node, at))) {
         let dm = [(c.x - last.x) as f64 * k, -(c.y - last.y) as f64 * k];
         if on_box {
             p.pin = clamp_merc([p.pin[0] + dm[0], p.pin[1] + dm[1]]);
