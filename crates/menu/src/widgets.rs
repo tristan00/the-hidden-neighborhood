@@ -169,54 +169,87 @@ pub fn input(
     let n = order.len();
     let mut at = order.iter().position(|o| *o == focus.at).unwrap_or(0);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    if keys.just_pressed(KeyCode::ArrowDown) || (keys.just_pressed(KeyCode::Tab) && !shift) {
+    if (!shift && keys.just_pressed(KeyCode::ArrowDown)) || (keys.just_pressed(KeyCode::Tab) && !shift) {
         at = (at + 1) % n;
     }
-    if keys.just_pressed(KeyCode::ArrowUp) || (keys.just_pressed(KeyCode::Tab) && shift) {
+    if (!shift && keys.just_pressed(KeyCode::ArrowUp)) || (keys.just_pressed(KeyCode::Tab) && shift) {
         at = (at + n - 1) % n;
     }
-    let mut press = keys.just_pressed(KeyCode::Enter);
-    let step: i64 = if keys.just_pressed(KeyCode::ArrowRight) { 1 } else if keys.just_pressed(KeyCode::ArrowLeft) { -1 } else { 0 };
-    // a click focuses and presses the widget under the cursor
-    if buttons.just_pressed(MouseButton::Left) {
-        let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
-        if let Some(p) = cursor {
-            if let Some(w) = widgets.iter().find(|w| w.1.contains_point(*w.2, p)) {
-                at = order.iter().position(|o| *o == w.0.order).unwrap_or(at);
-                press = true;
+    let press = keys.just_pressed(KeyCode::Enter);
+    let mut click_dir: i64 = 0;
+    let step: i64 = if !shift && keys.just_pressed(KeyCode::ArrowRight) {
+        1
+    } else if !shift && keys.just_pressed(KeyCode::ArrowLeft) {
+        -1
+    } else {
+        0
+    };
+    let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
+    let hovered = cursor.and_then(|p| widgets.iter().find(|w| w.1.contains_point(*w.2, p)).map(|w| w.0.order));
+    // left-click focuses and activates buttons/choices (fields only focus, never auto-submit);
+    // right-click on a choice cycles backward
+    let left_click = buttons.just_pressed(MouseButton::Left);
+    let right_click = buttons.just_pressed(MouseButton::Right);
+    if left_click || right_click {
+        if let Some(ord) = hovered {
+            if let Some(pos) = order.iter().position(|o| *o == ord) {
+                at = pos;
+                click_dir = if right_click { -1 } else { 1 };
             }
         }
     }
     focus.at = order[at];
-    let text_in: String = typed.read().filter(|k| k.state == ButtonState::Pressed).filter_map(|k| if let Key::Character(c) = &k.logical_key { Some(c.to_string()) } else { None }).collect();
+    let text_in: String = typed
+        .read()
+        .filter(|k| k.state == ButtonState::Pressed)
+        .filter_map(|k| match &k.logical_key {
+            Key::Space => Some(" ".to_string()),
+            Key::Character(c) => {
+                let s: String = c.chars().filter(|ch| !ch.is_control()).collect();
+                (!s.is_empty()).then_some(s)
+            }
+            _ => None,
+        })
+        .collect();
     let back = keys.just_pressed(KeyCode::Backspace);
     for (w, _, _, mut border, mut bg, choice, field, children) in &mut widgets {
         let focused = w.order == focus.at;
-        let c = rgb(if focused { d.button_focus } else { d.button });
-        *border = BorderColor::all(c);
-        bg.0 = c;
-        if !focused {
-            continue;
-        }
+        let is_hover = hovered == Some(w.order);
+        let fill = if focused { d.button_focus } else if is_hover { d.button_hover } else { d.button };
+        let rim = if focused { d.border_focus } else { fill };
+        *border = BorderColor::all(rgb(rim));
+        bg.0 = rgb(fill);
         let mut shown = None;
         if let Some(mut ch) = choice {
-            let k = ch.options.len().max(1) as i64;
-            let moved = if press { 1 } else { step };
-            if moved != 0 {
-                ch.at = (ch.at as i64 + moved).rem_euclid(k) as usize;
-                focus.chosen.push((w.id.clone(), ch.at));
+            if focused {
+                let k = ch.options.len().max(1) as i64;
+                let moved = if click_dir != 0 {
+                    click_dir
+                } else if press {
+                    1
+                } else {
+                    step
+                };
+                if moved != 0 {
+                    ch.at = (ch.at as i64 + moved).rem_euclid(k) as usize;
+                    focus.chosen.push((w.id.clone(), ch.at));
+                }
+                shown = Some(ch.options.get(ch.at).cloned().unwrap_or_default());
             }
-            shown = Some(ch.options.get(ch.at).cloned().unwrap_or_default());
         } else if let Some(mut f) = field {
-            f.text.push_str(&text_in);
-            if back {
-                f.text.pop();
+            if focused {
+                f.text.push_str(&text_in);
+                if back {
+                    f.text.pop();
+                }
+                if press {
+                    focus.pressed.push(w.id.clone());
+                }
+                shown = Some(format!("{}_", f.text));
+            } else {
+                shown = Some(if f.text.is_empty() { "type an address...".to_string() } else { f.text.clone() });
             }
-            if press {
-                focus.pressed.push(w.id.clone());
-            }
-            shown = Some(f.text.clone());
-        } else if press {
+        } else if focused && (press || click_dir > 0) {
             focus.pressed.push(w.id.clone());
         }
         if let Some(s) = shown {

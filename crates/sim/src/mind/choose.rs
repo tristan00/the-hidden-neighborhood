@@ -384,7 +384,7 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
     };
     if r.does == "shoo" && sim.clock.tick % (crate::senses::def().sight.think_s / sim.clock.dt).max(1.0) as u64 == 0 {
         let s = &crate::senses::def().sound;
-        let n = Noise { p: me, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: sim.now(), by: sim.agents[i].id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: None };
+        let n = Noise { p: me, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: sim.now(), by: sim.agents[i].id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: None, cue: "chatter" };
         sim.noises.push(n);
     }
     let mut w = sim.agents[i].mind.chase.take().unwrap_or_else(|| Walker::new(them, gait));
@@ -424,7 +424,7 @@ fn resolve_contact(sim: &mut Sim, i: usize, j: usize, does: &str) {
         "shoo" => {
             let me_id = sim.agents[i].id;
             let s = &crate::senses::def().sound;
-            let n = Noise { p: sim.agents[i].body.p, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: now, by: me_id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: None };
+            let n = Noise { p: sim.agents[i].body.p, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: now, by: me_id, kind: NoiseKind::Action, kingdom: sim.agents[i].kingdom, threat: None, cue: "chatter" };
             sim.noises.push(n);
             sim.agents[j].mind.threat = Some(me_id);
             sim.agents[j].mind.hide_until = now + th.hide_s;

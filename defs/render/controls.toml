@@ -7,6 +7,8 @@ look = 0.15
 max_pitch = 89.0
 # seconds between two clicks of a double-click
 double_click = 0.3
+# mouse travel (px) separating a click-to-move from a look-drag
+drag_px = 6.0
 # turning with the turn keys (degrees per second)
 turn_speed = 90.0
 
@@ -29,6 +31,7 @@ map = "KeyM"
 debug = "F3"
 mark = "F4"
 cutaway = "KeyX"
+help = "F1"
 settings = "F10"
 fullscreen = "F11"
 screenshot = "F12"
@@ -40,9 +43,10 @@ markers = "KeyB"
 use = "KeyR"
 knock = "KeyK"
 carry = "KeyG"
-mark = "KeyU"
+scent = "KeyY"
 call = "KeyH"
 swipe = "KeyJ"
+greet = "KeyU"
 jump = "Space"
 drop = "KeyL"
 skip = "F7"

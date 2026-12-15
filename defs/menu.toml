@@ -10,9 +10,11 @@ margin = 12.0
 gap = 8.0
 text = [240, 240, 236]
 panel = [10, 12, 16, 200]
-# widgets: the face of a button, of the focused one, its border width
+# widgets: the face of a button, hovered, focused, its focus border, and border width
 button = [36, 40, 48]
+button_hover = [52, 60, 74]
 button_focus = [70, 96, 140]
+border_focus = [140, 185, 245]
 border_px = 2.0
 # the icons drawn beside buttons (procedural, widgets.rs): side in px, ink colour
 icon_px = 14.0

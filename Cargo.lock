@@ -4711,6 +4711,7 @@ dependencies = [
  "geo",
  "map",
  "observe",
+ "rayon",
  "serde",
  "serde_json",
 ]

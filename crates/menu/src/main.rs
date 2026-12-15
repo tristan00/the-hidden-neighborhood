@@ -94,7 +94,13 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
             }
             "as" => menu.kind = *at,
             "scenario" => menu.scenario = *at,
-            "preset" => menu.pick.preset = *at,
+            "preset" => {
+                menu.pick.preset = *at;
+                if let Some((name, lat, lon)) = menu.pick.presets.get(*at).cloned() {
+                    let (x, y) = map::proj::merc(lat, lon);
+                    (menu.pick.centre, menu.pick.pin, menu.status) = ([x, y], [x, y], name);
+                }
+            }
             "size" => menu.pick.half = *at,
             _ => {}
         }
@@ -125,13 +131,6 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
                     picker::search(menu, address);
                 }
             }
-            "go" => {
-                if let Some((name, lat, lon)) = menu.pick.presets.get(menu.pick.preset).cloned() {
-                    let (x, y) = map::proj::merc(lat, lon);
-                    (menu.pick.centre, menu.pick.pin, menu.status) = ([x, y], [x, y], name);
-                    menu.dirty = true;
-                }
-            }
             "build" => {
                 let (lat, lon) = menu.pick.latlon();
                 let half = d.halves.get(menu.pick.half).copied().unwrap_or_default();
@@ -160,7 +159,12 @@ fn act(d: &MenuDef, menu: &mut Menu, focus: &Focus, fields: &[(String, String)],
     Ok(())
 }
 
-fn act_system(d: Res<MenuDef>, mut menu: ResMut<Menu>, focus: Res<Focus>, fields: Query<(&Widget, &Field)>, mut exit: MessageWriter<AppExit>) {
+fn act_system(d: Res<MenuDef>, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, focus: Res<Focus>, fields: Query<(&Widget, &Field)>, mut exit: MessageWriter<AppExit>) {
+    if keys.just_pressed(KeyCode::Escape) && menu.screen != Screen::Title {
+        menu.screen = Screen::Title;
+        menu.refresh(&d);
+        return;
+    }
     if focus.pressed.is_empty() && focus.chosen.is_empty() {
         return;
     }
@@ -184,7 +188,7 @@ fn redraw(mut commands: Commands, d: Res<MenuDef>, mut menu: ResMut<Menu>, mut i
     match menu.screen {
         Screen::Title => screens::title(&mut commands, &d, &mut images, &menu, menu.skyline.clone()),
         Screen::Picker => picker::spawn(&mut commands, &d, &mut images, &menu),
-        Screen::Run => screens::run(&mut commands, &d, &mut images, &menu),
+        Screen::Run => screens::run(&mut commands, &d, &mut images, &menu, menu.skyline.clone()),
     }
 }
 

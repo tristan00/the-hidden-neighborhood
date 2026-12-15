@@ -232,7 +232,8 @@ pub fn command(sim: &mut Sim, c: &Command) {
                 Some(t) => (NoiseKind::Alarm, Some(t), "sounds an alarm"),
                 None => (NoiseKind::Call, None, "calls out"),
             };
-            let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind, kingdom: a.kingdom, threat };
+            let cue = crate::world::vocal_cue(&a.body.t.kind);
+            let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind, kingdom: a.kingdom, threat, cue };
             let name = a.name.clone();
             sim.noises.push(n);
             sim.note(format!("{name} {verb}"));
@@ -305,7 +306,7 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     if let Some(k) = a.kingdom {
         if sim.now() >= a.next_mark {
             let rival_here = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, a.body.p) <= kingdom::def().contest_m);
-            v.push(("mark", Command::Mark, if rival_here { "overmark rival scent".into() } else { "mark territory".into() }));
+            v.push(("scent", Command::Mark, if rival_here { "overmark rival scent".into() } else { "mark territory".into() }));
         }
     }
     let call_hint = if a.kingdom.is_some() { format!("rally kin / call ({})", a.body.t.kind) } else { format!("call ({})", a.body.t.kind) };
@@ -319,7 +320,7 @@ pub fn actions(sim: &Sim, i: usize) -> Vec<(&'static str, Command, String)> {
     if let Some((_, o)) = near_other {
         let same_kingdom = a.kingdom.is_some() && a.kingdom == o.kingdom;
         if same_kingdom {
-            v.push(("swipe", Command::Greet, format!("greet kin ({})", o.body.t.kind)));
+            v.push(("greet", Command::Greet, format!("greet kin ({})", o.body.t.kind)));
         } else {
             let label = if o.role.is_empty() { o.body.t.kind.as_str() } else { o.role.as_str() };
             v.push(("swipe", Command::Swipe, format!("swipe at the {label}")));
@@ -455,9 +456,9 @@ pub fn find_water(sim: &Sim, i: usize) -> Option<Target> {
     thing.chain(edge).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }
 
-fn noise(sim: &mut Sim, i: usize, db: f64) {
+fn noise(sim: &mut Sim, i: usize, db: f64, cue: &'static str) {
     let a = &sim.agents[i];
-    let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: sim.now(), by: a.id, kind: NoiseKind::Action, kingdom: a.kingdom, threat: None };
+    let n = Noise { p: a.body.p, indoor: a.body.indoor, db, t: sim.now(), by: a.id, kind: NoiseKind::Action, kingdom: a.kingdom, threat: None, cue };
     sim.noises.push(n);
 }
 
@@ -468,7 +469,7 @@ fn tip(sim: &mut Sim, i: usize, k: usize) -> bool {
         return false;
     }
     sim.things[k].tipped = true;
-    noise(sim, i, crate::senses::def().sound.knock);
+    noise(sim, i, crate::senses::def().sound.knock, "bin_crash");
     let s = format!("{} tips {} {k}", sim.agents[i].name, sim.things[k].kind);
     sim.note(s);
     true
@@ -489,13 +490,13 @@ fn get_at(sim: &mut Sim, i: usize, k: usize) -> bool {
     }
     let s = &crate::senses::def().sound;
     if sim.things[k].lid > 0 && !sim.things[k].tipped {
-        noise(sim, i, s.lid);
+        noise(sim, i, s.lid, "lid_clank");
     }
     if d.rummage {
-        noise(sim, i, s.rummage);
+        noise(sim, i, s.rummage, "rummage");
     }
     if d.dig {
-        noise(sim, i, s.dig);
+        noise(sim, i, s.dig, "rummage");
     }
     let wild = sim.agents[i].role.is_empty() && !sim.agents[i].body.t.person;
     if wild && sim.things[k].home.is_some() {
@@ -647,7 +648,7 @@ fn blow(sim: &mut Sim, i: usize, c: &Command) {
     if *c == Command::Threaten {
         let s = &crate::senses::def().sound;
         let db = s.vocal.get(&me.t.kind).copied().unwrap_or(s.vocal["default"]);
-        noise(sim, i, db);
+        noise(sim, i, db, "hiss");
     }
     let near: Vec<usize> = (0..sim.agents.len())
         .filter(|j| *j != i && sim.agents[*j].present && !sim.agents[*j].body.t.person)

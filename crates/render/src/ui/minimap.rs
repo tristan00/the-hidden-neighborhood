@@ -5,6 +5,7 @@
 
 use super::settings::Settings;
 use super::UiDef;
+use crate::audio;
 use crate::camera::controls::View;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
@@ -38,6 +39,16 @@ pub struct InsetImage;
 #[derive(Component)]
 pub struct Arrow;
 
+/// screen rectangle `(left, top, side)` (logical px) of the minimap or centered big map
+pub fn rect(win_w: f64, win_h: f64, big: bool, d: &UiDef) -> (f64, f64, f64) {
+    if big {
+        let side = (win_h - 2.0 * d.margin).min(win_w - 2.0 * d.margin).max(d.minimap_px);
+        ((win_w - side) * 0.5, (win_h - side) * 0.5, side)
+    } else {
+        (win_w - d.margin - d.minimap_px, d.margin, d.minimap_px)
+    }
+}
+
 /// where a map point falls in the plan image (pixels from its top-left corner)
 pub fn to_image(x: f64, y: f64, span: f64, texels: f64) -> [f64; 2] {
     [(x / span + 0.5) * texels, (0.5 - y / span) * texels]
@@ -63,11 +74,13 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, mut imag
     commands.insert_resource(Plan { span, frames: 0, big: false, fit: None, shown: [0.0; 4] });
     let px = d.minimap_px as f32;
     let m = Val::Px(d.margin as f32);
+    let b = UiRect::all(Val::Px(d.border_px as f32));
     commands
-        .spawn((Node { position_type: PositionType::Absolute, right: m, top: m, width: Val::Px(px), height: Val::Px(px), overflow: Overflow::clip(), ..default() }, super::hud::panel(d), Inset))
+        .spawn((Node { position_type: PositionType::Absolute, left: m, top: m, width: Val::Px(px), height: Val::Px(px), overflow: Overflow::clip(), border: b, ..default() }, BorderColor::all(super::hud::border(d)), super::hud::panel(d), Inset))
         .with_children(|c| {
             c.spawn((ImageNode::new(image), Node { position_type: PositionType::Absolute, ..default() }, InsetImage));
             c.spawn((super::hud::text(d, "^"), Node { position_type: PositionType::Absolute, ..default() }, UiTransform::IDENTITY, Arrow));
+            c.spawn((super::hud::text(d, "N"), Node { position_type: PositionType::Absolute, left: Val::Percent(48.0), top: Val::Px(2.0), ..default() }, super::hud::panel(d)));
         });
 }
 
@@ -92,18 +105,21 @@ pub fn follow(
     mut inset: Query<&mut Node, (With<Inset>, Without<InsetImage>, Without<Arrow>)>,
     mut image: Query<&mut Node, (With<InsetImage>, Without<Inset>, Without<Arrow>)>,
     mut arrow: Query<(&mut Node, &mut UiTransform), (With<Arrow>, Without<Inset>, Without<InsetImage>)>,
+    mut sound: MessageWriter<audio::Play>,
 ) {
-    if settings.keys.get("map").is_some_and(|k| keys.just_pressed(*k)) {
+    if !settings.open && settings.keys.get("map").is_some_and(|k| keys.just_pressed(*k)) {
         plan.big = !plan.big;
+        sound.write(audio::Play::ui("click"));
     }
     let d: &UiDef = &defs.ui;
-    let win_h = windows.iter().next().map_or(d.minimap_px, |w| w.height() as f64 - 2.0 * d.margin);
-    // the inset's side (px), the metres it shows and the map point at its centre: the camera's
-    // surroundings, the whole map, or on the big map what a play run has explored
-    let (side, shown, centre) = match (plan.big, plan.fit) {
-        (true, Some((c, m))) => (win_h, m, c),
-        (true, None) => (win_h, plan.span, [0.0, 0.0]),
-        _ => (d.minimap_px, d.minimap_span, [view.cam.x, view.cam.y]),
+    let (win_w, win_h) = windows.iter().next().map_or((d.minimap_px + 2.0 * d.margin, d.minimap_px + 2.0 * d.margin), |w| (w.width() as f64, w.height() as f64));
+    let (box_left, box_top, side) = rect(win_w, win_h, plan.big, d);
+    // the metres it shows and the map point at its centre: the camera's surroundings, the whole
+    // map, or on the big map what a play run has explored
+    let (shown, centre) = match (plan.big, plan.fit) {
+        (true, Some((c, m))) => (m, c),
+        (true, None) => (plan.span, [0.0, 0.0]),
+        _ => (d.minimap_span, [view.cam.x, view.cam.y]),
     };
     let k = side / shown;
     plan.shown = [centre[0], centre[1], k, side];
@@ -112,7 +128,7 @@ pub fn follow(
     let mid = to_image(centre[0], centre[1], plan.span, full);
     let (left, top) = (side * 0.5 - mid[0], side * 0.5 - mid[1]);
     for mut n in &mut inset {
-        (n.width, n.height) = (Val::Px(side as f32), Val::Px(side as f32));
+        (n.left, n.top, n.width, n.height) = (Val::Px(box_left as f32), Val::Px(box_top as f32), Val::Px(side as f32), Val::Px(side as f32));
     }
     for mut n in &mut image {
         (n.left, n.top, n.width, n.height) = (Val::Px(left as f32), Val::Px(top as f32), Val::Px(full as f32), Val::Px(full as f32));

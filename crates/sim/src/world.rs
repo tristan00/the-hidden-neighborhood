@@ -142,7 +142,16 @@ pub enum NoiseKind {
     Call,
 }
 
-/// a sound made: where, how loud at 1 m, when, by whom, and any kingdom signal it carries
+/// audio cue name for a species' vocalization (dog bark, cat hiss, otherwise chatter)
+pub fn vocal_cue(kind: &str) -> &'static str {
+    match kind {
+        "dog" => "bark",
+        "cat" => "hiss",
+        _ => "chatter",
+    }
+}
+
+/// a sound made: where, how loud at 1 m, when, by whom, any kingdom signal, and its audio cue name
 #[derive(Clone, Debug)]
 pub struct Noise {
     pub p: Pt,
@@ -153,6 +162,7 @@ pub struct Noise {
     pub kind: NoiseKind,
     pub kingdom: Option<usize>,
     pub threat: Option<u32>,
+    pub cue: &'static str,
 }
 
 /// a body as the renderer needs it each frame (crates/render_figures Motion)
@@ -452,7 +462,7 @@ impl Sim {
             // a body under the ground (in a drain or burrow) is heard at the nearest drain inlet
             let under = a.body.indoor.is_none() && a.body.z < self.solids.ground(a.body.p) - a.body.t.height;
             let at = if under { self.things.iter().filter(|t| t.kind == DRAIN_PORTAL).map(|t| t.p).min_by(|x, y| geom::dist(*x, a.body.p).total_cmp(&geom::dist(*y, a.body.p))).unwrap_or(a.body.p) } else { a.body.p };
-            let n = Noise { p: at, indoor: a.body.indoor, db, t: self.now(), by: a.id, kind: NoiseKind::Step, kingdom: a.kingdom, threat: None };
+            let n = Noise { p: at, indoor: a.body.indoor, db, t: self.now(), by: a.id, kind: NoiseKind::Step, kingdom: a.kingdom, threat: None, cue: "step" };
             // motion lights see what moves near the door
             let l = &crate::senses::def().light;
             if let Some(h) = self.layer.homes.iter().position(|h| geom::dist(h.door, n.p) <= l.motion_detect_m) {

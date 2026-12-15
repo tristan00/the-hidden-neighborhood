@@ -153,7 +153,7 @@ fn fear(sim: &mut Sim, i: usize, now: f64) {
                 let s = &senses::def().sound;
                 let a = &sim.agents[i];
                 let db = s.vocal.get(&a.body.t.kind).copied().unwrap_or(s.vocal["default"]);
-                let alarm = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind: NoiseKind::Alarm, kingdom: a.kingdom, threat: Some(j as u32) };
+                let alarm = Noise { p: a.body.p, indoor: a.body.indoor, db, t: now, by: a.id, kind: NoiseKind::Alarm, kingdom: a.kingdom, threat: Some(j as u32), cue: crate::world::vocal_cue(&a.body.t.kind) };
                 sim.noises.push(alarm);
                 let (me, them) = (sim.agents[i].name.clone(), sim.agents[j].name.clone());
                 let how = if cornered { sim.agents[i].body.t.defence.clone() } else { "flees".into() };

@@ -1,11 +1,13 @@
-//! Settings: key bindings, mouse sensitivity and inversion, field of view, interface scale, vsync
-//! and fullscreen. Defaults come from defs (controls.toml keys, camera.toml, window.toml); the
-//! settings screen (the `settings` key) changes them with the arrow keys and saves them to a file
-//! beside the builds, read back at the next start. A key is named as the engine names it (KeyW,
-//! ArrowUp, F12).
+//! Settings: key bindings, audio volume, mouse sensitivity and inversion, field of view,
+//! interface scale, vsync and fullscreen. Defaults come from defs (controls.toml keys,
+//! camera.toml, audio.toml, window.toml); the settings screen (the `settings` key) changes them
+//! with the arrow keys or scroll wheel, supports Escape to cancel rebinding or close, and saves
+//! them to a file beside the builds, read back at the next start.
 
+use crate::audio;
 use crate::defs::Defs;
 use anyhow::{anyhow, bail, Result};
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::reflect::enums::{DynamicEnum, DynamicVariant};
 use bevy::reflect::FromReflect;
@@ -17,6 +19,7 @@ use std::path::PathBuf;
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Settings {
     pub keys: BTreeMap<String, KeyCode>,
+    pub volume: f64,
     pub sensitivity: f64,
     pub invert_y: bool,
     /// None: the command line's or the camera def's
@@ -24,9 +27,12 @@ pub struct Settings {
     pub ui_scale: f64,
     pub vsync: bool,
     pub fullscreen: bool,
-    /// the settings screen is open, and which line is chosen
+    /// the settings screen is open, which line is chosen, and the top visible row
     pub open: bool,
     pub line: usize,
+    pub scroll: usize,
+    /// set on the single frame Escape closed Settings, so steer does not also react to Escape
+    pub closed_frame: bool,
     /// an action waiting for its new key
     pub binding: Option<String>,
 }
@@ -35,6 +41,7 @@ pub struct Settings {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Saved {
+    volume: Option<f64>,
     sensitivity: Option<f64>,
     invert_y: Option<bool>,
     fov: Option<f64>,
@@ -46,15 +53,37 @@ struct Saved {
 }
 
 /// the settings the screen lists before the keys
-const LINES: &[&str] = &["mouse sensitivity", "invert mouse Y", "field of view", "interface scale", "vsync", "fullscreen"];
+const LINES: &[&str] = &["audio volume", "mouse sensitivity", "invert mouse Y", "field of view", "interface scale", "vsync", "fullscreen"];
 
 /// the engine's key of that name
 pub fn key_named(name: &str) -> Option<KeyCode> {
     KeyCode::from_reflect(&DynamicEnum::new(name, DynamicVariant::Unit))
 }
 
+/// exact engine key name, used for saving and loading config files
 pub fn key_name(k: KeyCode) -> String {
     format!("{k:?}")
+}
+
+/// concise human-readable key label for the HUD, settings screen, and help overlay
+pub fn key_label(k: KeyCode) -> String {
+    match k {
+        KeyCode::ShiftLeft => "Left Shift".into(),
+        KeyCode::ShiftRight => "Right Shift".into(),
+        KeyCode::ControlLeft => "Left Ctrl".into(),
+        KeyCode::ControlRight => "Right Ctrl".into(),
+        KeyCode::AltLeft => "Left Alt".into(),
+        KeyCode::AltRight => "Right Alt".into(),
+        KeyCode::ArrowUp => "Up".into(),
+        KeyCode::ArrowDown => "Down".into(),
+        KeyCode::ArrowLeft => "Left".into(),
+        KeyCode::ArrowRight => "Right".into(),
+        KeyCode::Escape => "Esc".into(),
+        _ => {
+            let s = key_name(k);
+            s.strip_prefix("Key").or_else(|| s.strip_prefix("Digit")).unwrap_or(&s).to_string()
+        }
+    }
 }
 
 /// where the settings are saved: beside the builds
@@ -63,12 +92,31 @@ pub fn file() -> PathBuf {
 }
 
 impl Settings {
+    /// human-readable label for a bound action key
+    pub fn label(&self, action: &str) -> String {
+        self.keys.get(action).map(|k| key_label(*k)).unwrap_or_default()
+    }
+
     pub fn defaults(d: &Defs) -> Result<Settings> {
         let mut keys = BTreeMap::new();
         for (action, name) in &d.controls.keys {
             keys.insert(action.clone(), key_named(name).ok_or_else(|| anyhow!("defs/render/controls.toml: {action} = {name} is not a key name"))?);
         }
-        Ok(Settings { keys, sensitivity: 1.0, invert_y: false, fov: None, ui_scale: 1.0, vsync: d.window.vsync, fullscreen: false, open: false, line: 0, binding: None })
+        Ok(Settings {
+            keys,
+            volume: d.audio.volume as f64,
+            sensitivity: 1.0,
+            invert_y: false,
+            fov: None,
+            ui_scale: 1.0,
+            vsync: d.window.vsync,
+            fullscreen: false,
+            open: false,
+            line: 0,
+            scroll: 0,
+            closed_frame: false,
+            binding: None,
+        })
     }
 
     /// the defaults with what the file changes
@@ -79,6 +127,7 @@ impl Settings {
             return Ok(s);
         }
         let saved: Saved = toml::from_str(&std::fs::read_to_string(&f)?).map_err(|e| anyhow!("reading {}: {e}", f.display()))?;
+        s.volume = saved.volume.unwrap_or(s.volume).clamp(d.ui.volume[0], d.ui.volume[1]);
         s.sensitivity = saved.sensitivity.unwrap_or(s.sensitivity);
         s.invert_y = saved.invert_y.unwrap_or(s.invert_y);
         s.fov = saved.fov.or(s.fov);
@@ -96,6 +145,7 @@ impl Settings {
 
     pub fn save(&self) -> Result<()> {
         let saved = Saved {
+            volume: Some(self.volume),
             sensitivity: Some(self.sensitivity),
             invert_y: Some(self.invert_y),
             fov: self.fov,
@@ -111,16 +161,29 @@ impl Settings {
         std::fs::write(&f, toml::to_string(&saved)?).map_err(|e| anyhow!("writing {}: {e}", f.display()))
     }
 
-    /// the screen's lines: the settings, then one per action
+    /// the screen's lines: the settings, one per action, then reset to defaults
     pub fn lines(&self, d: &Defs) -> Vec<(String, String)> {
         let fov = self.fov.unwrap_or(d.camera.fov);
-        let values = [format!("{:.2}", self.sensitivity), self.invert_y.to_string(), format!("{fov:.0}"), format!("{:.2}", self.ui_scale), self.vsync.to_string(), self.fullscreen.to_string()];
+        let vol = if self.volume <= 0.001 { "muted".to_string() } else { format!("{:.0}%", self.volume * 100.0) };
+        let values = [vol, format!("{:.2}", self.sensitivity), self.invert_y.to_string(), format!("{fov:.0}"), format!("{:.2}", self.ui_scale), self.vsync.to_string(), self.fullscreen.to_string()];
         let mut v: Vec<(String, String)> = LINES.iter().map(|l| l.to_string()).zip(values).collect();
         for (a, k) in &self.keys {
-            let shown = if self.binding.as_deref() == Some(a.as_str()) { "press a key".to_string() } else { key_name(*k) };
+            let shown = if self.binding.as_deref() == Some(a.as_str()) { "press a key (Esc cancels)".to_string() } else { key_label(*k) };
             v.push((format!("key: {a}"), shown));
         }
+        v.push(("reset defaults".to_string(), "Enter".to_string()));
         v
+    }
+
+    /// keep the selected line inside the visible scroll window
+    pub fn keep_visible(&mut self, total: usize, visible: usize) {
+        let vis = visible.max(1).min(total.max(1));
+        if self.line < self.scroll {
+            self.scroll = self.line;
+        } else if self.line >= self.scroll + vis {
+            self.scroll = self.line + 1 - vis;
+        }
+        self.scroll = self.scroll.min(total.saturating_sub(vis));
     }
 
     /// Left / Right (`step` -1 or 1) changes the chosen line; on a key line Enter starts rebinding
@@ -129,41 +192,94 @@ impl Settings {
         // ranges are [least, most, step]
         let range = |v: f64, r: [f64; 3]| (v + step * r[2]).clamp(r[0], r[1]);
         match LINES.get(self.line).copied() {
+            Some("audio volume") => self.volume = range(self.volume, u.volume),
             Some("mouse sensitivity") => self.sensitivity = range(self.sensitivity, u.sensitivity),
             Some("invert mouse Y") => self.invert_y = !self.invert_y,
             Some("field of view") => self.fov = Some(range(self.fov.unwrap_or(d.camera.fov), u.fov)),
             Some("interface scale") => self.ui_scale = range(self.ui_scale, u.ui_scale),
             Some("vsync") => self.vsync = !self.vsync,
             Some("fullscreen") => self.fullscreen = !self.fullscreen,
-            _ => self.binding = self.keys.keys().nth(self.line - LINES.len()).cloned(),
+            _ => {
+                let idx = self.line - LINES.len();
+                if let Some(action) = self.keys.keys().nth(idx).cloned() {
+                    self.binding = Some(action);
+                } else if let Ok(mut def) = Settings::defaults(d) {
+                    def.open = self.open;
+                    def.line = self.line;
+                    def.scroll = self.scroll;
+                    *self = def;
+                }
+            }
         }
     }
 }
 
-/// the settings screen's keys: open and close, move between lines, change, rebind
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, defs: Res<Defs>, mut s: ResMut<Settings>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+/// the settings screen's keys and fullscreen hotkey: open, close, scroll, change, rebind
+pub fn keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    defs: Res<Defs>,
+    mut s: ResMut<Settings>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut sound: MessageWriter<audio::Play>,
+) {
+    s.closed_frame = false;
     let open_key = s.keys.get("settings").copied();
+    let fs_key = s.keys.get("fullscreen").copied();
     if let Some(action) = s.binding.clone() {
+        if keys.just_pressed(KeyCode::Escape) {
+            s.binding = None;
+            s.closed_frame = true;
+            sound.write(audio::Play::ui("click"));
+            return;
+        }
         if let Some(k) = keys.get_just_pressed().next() {
             s.keys.insert(action, *k);
             s.binding = None;
             save(&s);
+            sound.write(audio::Play::ui("click"));
         }
         return;
     }
     if open_key.is_some_and(|k| keys.just_pressed(k)) {
         s.open = !s.open;
+        sound.write(audio::Play::ui("click"));
         return;
     }
     if !s.open {
+        if fs_key.is_some_and(|k| keys.just_pressed(k)) {
+            s.fullscreen = !s.fullscreen;
+            save(&s);
+            if let Ok(mut w) = windows.single_mut() {
+                apply(&s, &mut w);
+            }
+            sound.write(audio::Play::ui("click"));
+        }
+        return;
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        s.open = false;
+        s.closed_frame = true;
+        sound.write(audio::Play::ui("click"));
         return;
     }
     let n = s.lines(&defs).len();
-    if keys.just_pressed(KeyCode::ArrowDown) {
+    let vis = defs.ui.settings_visible.max(1);
+    if keys.just_pressed(KeyCode::ArrowDown) || scroll.delta.y < 0.0 {
         s.line = (s.line + 1) % n;
+        s.keep_visible(n, vis);
     }
-    if keys.just_pressed(KeyCode::ArrowUp) {
+    if keys.just_pressed(KeyCode::ArrowUp) || scroll.delta.y > 0.0 {
         s.line = (s.line + n - 1) % n;
+        s.keep_visible(n, vis);
+    }
+    if keys.just_pressed(KeyCode::PageDown) {
+        s.line = (s.line + vis).min(n - 1);
+        s.keep_visible(n, vis);
+    }
+    if keys.just_pressed(KeyCode::PageUp) {
+        s.line = s.line.saturating_sub(vis);
+        s.keep_visible(n, vis);
     }
     let step = if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::Enter) {
         1.0
@@ -177,6 +293,7 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, defs: Res<Defs>, mut s: ResMut<Sett
     if let Ok(mut w) = windows.single_mut() {
         apply(&s, &mut w);
     }
+    sound.write(audio::Play::ui("click"));
 }
 
 fn save(s: &Settings) {
