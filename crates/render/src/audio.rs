@@ -4,7 +4,8 @@
 //! frames have no audio at all.
 
 use crate::defs::Defs;
-use bevy::audio::{AddAudioSource, AudioPlayer, ChannelCount, PlaybackSettings, SampleRate, Source};
+use crate::ui::settings::Settings;
+use bevy::audio::{AddAudioSource, AudioPlayer, ChannelCount, PlaybackSettings, SampleRate, Source, Volume};
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -43,6 +44,12 @@ pub struct Recipe {
 pub struct AudioDef {
     pub sample_rate: u32,
     pub volume: f32,
+    pub fade_out_s: f32,
+    pub ref_dist_m: f64,
+    pub hearing_m: f64,
+    pub cooldown_s: f64,
+    pub step_interval_s: BTreeMap<String, f64>,
+    pub step_gain: BTreeMap<String, f32>,
     pub sound: BTreeMap<String, Recipe>,
 }
 
@@ -90,8 +97,8 @@ impl bevy::audio::Decodable for Synth {
     }
 }
 
-/// a sound's samples from its recipe
-pub fn synth(r: &Recipe, rate: u32, volume: f32) -> Vec<f32> {
+/// a sound's samples from its recipe at unit master gain, with a short fade-out to avoid end pops
+pub fn synth(r: &Recipe, rate: u32, fade_out_s: f32) -> Vec<f32> {
     let len = r.layer.iter().map(|l| l.length).fold(0.0, f32::max);
     let n = (len * rate as f32).ceil() as usize;
     let mut out = vec![0.0f32; n];
@@ -120,8 +127,9 @@ pub fn synth(r: &Recipe, rate: u32, volume: f32) -> Vec<f32> {
                     low
                 }
             };
-            let env = (t / l.attack.max(f32::EPSILON)).min(1.0) * (-t / l.decay.max(f32::EPSILON)).exp();
-            *o += v * env * l.gain * volume;
+            let tail = if fade_out_s > 0.0 { ((l.length - t) / fade_out_s).clamp(0.0, 1.0) } else { 1.0 };
+            let env = (t / l.attack.max(f32::EPSILON)).min(1.0) * (-t / l.decay.max(f32::EPSILON)).exp() * tail;
+            *o += v * env * l.gain;
         }
     }
     for s in &mut out {
@@ -130,33 +138,102 @@ pub fn synth(r: &Recipe, rate: u32, volume: f32) -> Vec<f32> {
     out
 }
 
+/// distance attenuation (0..=1) for a world sound `dist` m from the camera
+pub fn attenuation(dist: f64, ref_dist: f64, hearing: f64) -> f32 {
+    if dist >= hearing || hearing <= 0.0 {
+        return 0.0;
+    }
+    let ref_d = ref_dist.max(f64::EPSILON);
+    ((ref_d / dist.max(ref_d)) * (1.0 - dist / hearing)).clamp(0.0, 1.0) as f32
+}
+
 /// the synthesised sounds, by name
 #[derive(Resource, Default)]
 pub struct Sounds(pub BTreeMap<String, Handle<Synth>>);
 
-/// play a sound by name
+/// last play time per sound name, to prevent burst clipping
+#[derive(Resource, Default)]
+struct Cooldowns(BTreeMap<String, f64>);
+
+/// play a sound by name with a relative gain (0..=1)
 #[derive(Message, Clone)]
-pub struct Play(pub String);
+pub struct Play {
+    pub name: String,
+    pub gain: f32,
+}
+
+impl Play {
+    pub fn ui(name: &str) -> Play {
+        Play { name: name.into(), gain: 1.0 }
+    }
+    pub fn world(name: &str, gain: f32) -> Play {
+        Play { name: name.into(), gain }
+    }
+}
 
 fn build(defs: Res<Defs>, mut assets: ResMut<Assets<Synth>>, mut sounds: ResMut<Sounds>) {
     let a = &defs.audio;
     for (name, r) in &a.sound {
-        let s = Synth { samples: synth(r, a.sample_rate, a.volume).into(), rate: a.sample_rate };
+        let s = Synth { samples: synth(r, a.sample_rate, a.fade_out_s).into(), rate: a.sample_rate };
         sounds.0.insert(name.clone(), assets.add(s));
     }
 }
 
-fn play(mut msgs: MessageReader<Play>, sounds: Res<Sounds>, mut commands: Commands) {
-    for Play(name) in msgs.read() {
-        match sounds.0.get(name) {
+fn play(mut msgs: MessageReader<Play>, sounds: Res<Sounds>, defs: Res<Defs>, settings: Res<Settings>, time: Res<Time<Real>>, mut cd: ResMut<Cooldowns>, mut commands: Commands) {
+    let master = settings.volume.clamp(0.0, 1.0) as f32;
+    let now = time.elapsed_secs_f64();
+    for msg in msgs.read() {
+        let vol = (master * msg.gain).clamp(0.0, 1.0);
+        if vol <= 0.0 {
+            continue;
+        }
+        if cd.0.get(&msg.name).is_some_and(|t| now - *t < defs.audio.cooldown_s) {
+            continue;
+        }
+        match sounds.0.get(&msg.name) {
             Some(h) => {
-                commands.spawn((AudioPlayer(h.clone()), PlaybackSettings::DESPAWN));
+                cd.0.insert(msg.name.clone(), now);
+                commands.spawn((AudioPlayer(h.clone()), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol))));
             }
-            None => eprintln!("no sound {name} in defs/render/audio.toml"),
+            None => eprintln!("no sound {} in defs/render/audio.toml", msg.name),
         }
     }
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_audio_source::<Synth>().init_resource::<Sounds>().add_message::<Play>().add_systems(Startup, build).add_systems(Update, play);
+    app.add_audio_source::<Synth>().init_resource::<Sounds>().init_resource::<Cooldowns>().add_message::<Play>().add_systems(Startup, build).add_systems(Update, play);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synth_fades_out_cleanly_and_stays_bounded() {
+        let r = Recipe { layer: vec![Layer { wave: Wave::Sine, freq: [440.0, 440.0], length: 0.1, attack: 0.005, decay: 1.0, gain: 0.8 }] };
+        let s = synth(&r, 44100, 0.008);
+        assert_eq!(s.len(), 4410);
+        assert!(s.iter().all(|v| v.is_finite() && (-1.0..=1.0).contains(v)));
+        assert!(s.last().copied().unwrap().abs() < 0.02);
+    }
+
+    #[test]
+    fn attenuation_behaves_monotonically() {
+        assert!((attenuation(0.0, 3.0, 45.0) - 1.0).abs() < 1e-6);
+        assert!(attenuation(10.0, 3.0, 45.0) > attenuation(25.0, 3.0, 45.0));
+        assert_eq!(attenuation(45.0, 3.0, 45.0), 0.0);
+        assert_eq!(attenuation(80.0, 3.0, 45.0), 0.0);
+    }
+
+    #[test]
+    fn all_audio_recipes_load_and_synthesise() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let a: AudioDef = map::defs::load("render/audio").expect("audio.toml loads");
+        assert!(a.sound.len() >= 12);
+        for (name, r) in &a.sound {
+            let buf = synth(r, a.sample_rate, a.fade_out_s);
+            assert!(!buf.is_empty(), "{name} empty");
+            assert!(buf.iter().all(|v| v.is_finite() && (-1.0..=1.0).contains(v)), "{name} out of range");
+        }
+    }
 }

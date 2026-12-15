@@ -341,7 +341,7 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
     };
     if r.does == "shoo" && sim.clock.tick % (crate::senses::def().sight.think_s / sim.clock.dt).max(1.0) as u64 == 0 {
         let s = &crate::senses::def().sound;
-        let n = crate::world::Noise { p: me, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: sim.now(), by: sim.agents[i].id };
+        let n = crate::world::Noise { p: me, indoor: sim.agents[i].body.indoor, db: s.vocal["shout"], t: sim.now(), by: sim.agents[i].id, cue: "chatter" };
         sim.noises.push(n);
     }
     let mut w = sim.agents[i].mind.chase.take().unwrap_or_else(|| Walker::new(them, gait));

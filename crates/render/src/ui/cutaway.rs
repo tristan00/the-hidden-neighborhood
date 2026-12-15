@@ -37,16 +37,17 @@ pub fn follow(
     mut cut: ResMut<Cutaway>,
     mut materials: ResMut<Assets<World>>,
     cams: Query<&Transform, With<Camera3d>>,
+    mut sound: MessageWriter<crate::audio::Play>,
 ) {
-    if settings.keys.get("cutaway").is_some_and(|k| keys.just_pressed(*k)) {
+    if !settings.open && settings.keys.get("cutaway").is_some_and(|k| keys.just_pressed(*k)) {
         cut.on = !cut.on;
+        sound.write(crate::audio::Play::ui("click"));
     }
     let r = radius(cut.on, view.mode, view.cam.top.is_some(), defs.ui.cutaway_radius);
     if r == 0.0 && !cut.cutting {
         return;
     }
-    let c = &view.cam;
-    let walker = to_bevy([c.x, c.y, c.ground + defs.camera.eye]);
+    let walker = to_bevy(view.cam.eye(defs.camera.top_height));
     let camera = cams.iter().map(|t| t.translation).next().unwrap_or(walker);
     material::cut(&table, &mut materials, walker, camera, r);
     cut.cutting = r > 0.0;

@@ -2,8 +2,18 @@
 # (no sound files). Offline frames play nothing.
 # samples per second: CD audio (IEC 60908)
 sample_rate = 44100
-# the master gain on every sound (0-1)
+# default master gain on every sound (0-1); changed live in settings
 volume = 0.6
+# short tail fade-out on each layer (s) so buffers never pop at the end
+fade_out_s = 0.008
+# distance attenuation for world sounds: full gain within ref_dist_m, silent beyond hearing_m (m)
+ref_dist_m = 3.0
+hearing_m = 45.0
+# shortest gap (s) between repeated triggers of the same sound
+cooldown_s = 0.08
+# player/followed footsteps: cadence (s) and gain by gait
+step_interval_s = { sneak = 0.65, walk = 0.45, run = 0.28 }
+step_gain = { sneak = 0.25, walk = 0.55, run = 0.9 }
 
 # A sound is a sum of layers. Each layer: a wave (sine, square, saw or noise), its frequency gliding
 # from `freq[0]` to `freq[1]` Hz over the sound (for noise: the low-pass cutoff), `length` s, a

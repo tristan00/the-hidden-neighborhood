@@ -212,7 +212,12 @@ pub fn command(sim: &mut Sim, c: &Command) {
             let s = &crate::senses::def().sound;
             let b = &sim.agents[i].body;
             let db = s.vocal.get(&b.t.kind).copied().unwrap_or(s.vocal["default"]);
-            let n = Noise { p: b.p, indoor: b.indoor, db, t: now, by: sim.agents[i].id };
+            let cue = match b.t.kind.as_str() {
+                "dog" => "bark",
+                "cat" => "hiss",
+                _ => "chatter",
+            };
+            let n = Noise { p: b.p, indoor: b.indoor, db, t: now, by: sim.agents[i].id, cue };
             sim.noises.push(n);
         }
         Command::Skip => {
@@ -374,9 +379,9 @@ pub fn find_water(sim: &Sim, i: usize) -> Option<Target> {
     thing.chain(edge).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }
 
-fn noise(sim: &mut Sim, i: usize, db: f64) {
+fn noise(sim: &mut Sim, i: usize, db: f64, cue: &'static str) {
     let b = &sim.agents[i].body;
-    let n = Noise { p: b.p, indoor: b.indoor, db, t: sim.now(), by: sim.agents[i].id };
+    let n = Noise { p: b.p, indoor: b.indoor, db, t: sim.now(), by: sim.agents[i].id, cue };
     sim.noises.push(n);
 }
 
@@ -387,7 +392,7 @@ fn tip(sim: &mut Sim, i: usize, k: usize) -> bool {
         return false;
     }
     sim.things[k].tipped = true;
-    noise(sim, i, crate::senses::def().sound.knock);
+    noise(sim, i, crate::senses::def().sound.knock, "bin_crash");
     let s = format!("{} tips {} {k}", sim.agents[i].name, sim.things[k].kind);
     sim.note(s);
     true
@@ -408,13 +413,13 @@ fn get_at(sim: &mut Sim, i: usize, k: usize) -> bool {
     let s = &crate::senses::def().sound;
     let d = &def().thing[&sim.things[k].kind];
     if sim.things[k].lid > 0 && !sim.things[k].tipped {
-        noise(sim, i, s.lid);
+        noise(sim, i, s.lid, "lid_clank");
     }
     if d.rummage {
-        noise(sim, i, s.rummage);
+        noise(sim, i, s.rummage, "rummage");
     }
     if d.dig {
-        noise(sim, i, s.dig);
+        noise(sim, i, s.dig, "rummage");
     }
     let wild = sim.agents[i].role.is_empty() && !sim.agents[i].body.t.person;
     if wild && sim.things[k].home.is_some() {

@@ -87,7 +87,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
 
 #[allow(clippy::too_many_arguments)]
 pub fn keys(input: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, play: Res<Play>, mut overlay: ResMut<Overlay>, mut ledger: Query<(&mut Node, &mut Text), With<Ledger>>, mut notice: ResMut<crate::ui::hud::Notice>, time: Res<Time<Real>>) {
-    if !settings.keys.get("reach").is_some_and(|k| input.just_pressed(*k)) {
+    if settings.open || !settings.keys.get("reach").is_some_and(|k| input.just_pressed(*k)) {
         return;
     }
     if overlay.on {

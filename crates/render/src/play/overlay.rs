@@ -8,7 +8,7 @@
 use super::Play;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
-use crate::ui::hud::{panel, text};
+use crate::ui::hud::{border, panel, text};
 use crate::ui::settings::Settings;
 use bevy::prelude::*;
 
@@ -37,35 +37,32 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>) {
     let m = Val::Px(u.margin as f32);
     let colour = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
     // the bars, bottom centre
-    // a row across the window's foot, centring the column of bars
     let foot = Node { position_type: PositionType::Absolute, bottom: m, left: Val::Px(0.0), right: Val::Px(0.0), justify_content: JustifyContent::Center, ..default() };
-    let column = Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.bar_gap as f32), padding: UiRect::all(m), ..default() };
+    let column = Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(d.bar_gap as f32), padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), ..default() };
     commands.spawn(foot).with_children(|f| {
-    f.spawn((column, panel(u))).with_children(|c| {
-        for (i, (name, _)) in vitals(&Default::default()).iter().enumerate() {
-            c.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                r.spawn((text(u, name), Node { width: Val::Px(d.bar_label_px as f32), ..default() }));
-                r.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_back)))).with_children(|b| {
-                    b.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_colours[i])), Bar(i)));
+        f.spawn((column, BorderColor::all(border(u)), panel(u))).with_children(|c| {
+            for (i, (name, _)) in vitals(&Default::default()).iter().enumerate() {
+                c.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                    r.spawn((text(u, name), Node { width: Val::Px(d.bar_label_px as f32), ..default() }));
+                    r.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_back)))).with_children(|b| {
+                        b.spawn((Node { width: Val::Px(d.bar_px[0] as f32), height: Val::Px(d.bar_px[1] as f32), ..default() }, BackgroundColor(colour(d.bar_colours[i])), Bar(i)));
+                    });
                 });
+            }
+            c.spawn((Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(d.bar_gap as f32), align_items: AlignItems::Center, display: Display::None, ..default() }, Cargo)).with_children(|r| {
+                r.spawn((Node { width: Val::Px(d.cargo_px as f32), height: Val::Px(d.cargo_px as f32), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(colour(d.cargo_colour))));
+                r.spawn(text(u, ""));
             });
-        }
-        c.spawn((Node { width: Val::Px(d.cargo_px as f32), height: Val::Px(d.cargo_px as f32), border_radius: BorderRadius::MAX, display: Display::None, ..default() }, BackgroundColor(colour(d.cargo_colour)), Cargo));
-    });
+        });
     });
     // the hurt flash and the paused / death screen over the whole window
     let whole = || Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), bottom: Val::Px(0.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() };
     commands.spawn((whole(), BackgroundColor(Color::NONE), Flash, Pickable::IGNORE));
     commands.spawn((Node { display: Display::None, ..whole() }, Screen)).with_children(|c| {
-        c.spawn((Node { padding: UiRect::all(m), ..default() }, panel(u), text(u, "")));
+        c.spawn((Node { padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), ..default() }, BorderColor::all(border(u)), panel(u), text(u, "")));
     });
-    // prompts, who has noticed and the feed, bottom right
-    commands.spawn((Node { position_type: PositionType::Absolute, right: m, bottom: m, padding: UiRect::all(m), ..default() }, panel(u), text(u, ""), Lines));
-}
-
-/// the key name a binding shows as
-fn key_name(s: &Settings, action: &str) -> String {
-    s.keys.get(action).map(|k| format!("{k:?}").trim_start_matches("Key").to_string()).unwrap_or_default()
+    // prompts, who has noticed and the feed, bottom right (hidden when empty)
+    commands.spawn((Node { position_type: PositionType::Absolute, right: m, bottom: m, padding: UiRect::all(m), border: UiRect::all(Val::Px(u.border_px as f32)), display: Display::None, ..default() }, BorderColor::all(border(u)), panel(u), text(u, ""), Lines));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -74,12 +71,12 @@ pub fn update(
     settings: Res<Settings>,
     time: Res<Time<Real>>,
     mut play: ResMut<Play>,
-    mut bars: Query<(&mut Node, &Bar), (Without<Cargo>, Without<Screen>)>,
-    mut cargo: Query<&mut Node, (With<Cargo>, Without<Bar>, Without<Screen>)>,
+    mut bars: Query<(&mut Node, &Bar), (Without<Cargo>, Without<Screen>, Without<Lines>)>,
+    mut cargo: Query<(&mut Node, &Children), (With<Cargo>, Without<Bar>, Without<Screen>, Without<Lines>)>,
     mut flash: Query<&mut BackgroundColor, With<Flash>>,
-    mut screen: Query<(&mut Node, &Children), (With<Screen>, Without<Bar>, Without<Cargo>)>,
+    mut screen: Query<(&mut Node, &Children), (With<Screen>, Without<Bar>, Without<Cargo>, Without<Lines>)>,
     mut texts: Query<&mut Text>,
-    lines: Query<Entity, With<Lines>>,
+    mut lines: Query<(Entity, &mut Node), (With<Lines>, Without<Bar>, Without<Cargo>, Without<Screen>)>,
 ) {
     let d = &defs.play;
     let now = time.elapsed_secs_f64();
@@ -91,8 +88,13 @@ pub fn update(
     for (mut n, Bar(k)) in &mut bars {
         n.width = Val::Px((v[*k].1.clamp(0.0, 1.0) * d.bar_px[0]) as f32);
     }
-    for mut n in &mut cargo {
+    for (mut n, children) in &mut cargo {
         n.display = if a.cargo > 0 { Display::Flex } else { Display::None };
+        for c in children.iter() {
+            if let Ok(mut t) = texts.get_mut(c) {
+                t.0 = format!("carrying {}", a.cargo);
+            }
+        }
     }
     // hurt: the flash starts at the drop in health and fades over flash_s
     if a.vitals.health < play.last_health {
@@ -104,7 +106,13 @@ pub fn update(
         b.0 = Color::srgba_u8(d.flash_colour[0], d.flash_colour[1], d.flash_colour[2], (alpha * u8::MAX as f64) as u8);
     }
     let dead = a.vitals.health <= 0.0;
-    let says = if dead { Some(format!("dead: {} loads the last save", key_name(&settings, "load"))) } else if play.paused { Some(format!("paused: {} goes on", key_name(&settings, "pause"))) } else { None };
+    let says = if dead {
+        Some(format!("dead · {} loads last save · {} settings", settings.label("load"), settings.label("settings")))
+    } else if play.paused && !settings.open {
+        Some(format!("paused · {} or Esc resumes · {} settings", settings.label("pause"), settings.label("settings")))
+    } else {
+        None
+    };
     for (mut n, children) in &mut screen {
         n.display = if says.is_some() { Display::Flex } else { Display::None };
         for c in children.iter() {
@@ -121,10 +129,7 @@ pub fn update(
     play.feed.retain(|(t, _)| now - *t < d.feed_s);
     let keep = play.feed.len().saturating_sub(d.feed_lines);
     play.feed.drain(..keep);
-    let mut out: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("[{}] {hint}", key_name(&settings, slot))).collect();
-    if a.cargo > 0 {
-        out.push(format!("carrying {} portion(s)", a.cargo));
-    }
+    let mut out: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("[{}] {hint}", settings.label(slot))).collect();
     // who has noticed the player, and what they do about it
     for o in s.agents.iter().filter(|o| o.present && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed)) {
         let does = o.mind.react.as_ref().filter(|r| r.at == a.id).map_or_else(|| o.mind.activity().map_or(String::new(), |x| x.name.clone()), |r| r.does.clone());
@@ -132,7 +137,8 @@ pub fn update(
         out.push(format!("{who} has noticed you: {does}"));
     }
     out.extend(play.feed.iter().map(|(_, l)| l.clone()));
-    for e in &lines {
+    for (e, mut n) in &mut lines {
+        n.display = if out.is_empty() { Display::None } else { Display::Flex };
         if let Ok(mut t) = texts.get_mut(e) {
             t.0 = out.join("\n");
         }

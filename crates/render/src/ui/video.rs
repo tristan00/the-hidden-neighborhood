@@ -19,10 +19,17 @@ pub struct Recording {
     start: f64,
 }
 
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, dir: Res<MapDir>, time: Res<Time<Real>>, mut rec: ResMut<Recording>, mut notice: ResMut<Notice>, mut commands: Commands) {
+impl Recording {
+    pub fn active(&self) -> bool {
+        self.dir.is_some()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, dir: Res<MapDir>, time: Res<Time<Real>>, mut rec: ResMut<Recording>, mut notice: ResMut<Notice>, mut sound: MessageWriter<crate::audio::Play>, mut commands: Commands) {
     let now = time.elapsed_secs_f64();
     let until = now + defs.ui.notice_s;
-    if settings.keys.get("record").is_some_and(|k| keys.just_pressed(*k)) {
+    if !settings.open && settings.keys.get("record").is_some_and(|k| keys.just_pressed(*k)) {
         match rec.dir.take() {
             None => {
                 let out = dir.0.join(&defs.window.captures);
@@ -34,9 +41,11 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<
                 }
                 *notice = Notice { text: format!("recording to {}", d.display()), until };
                 *rec = Recording { dir: Some(d), frames: 0, start: now };
+                sound.write(crate::audio::Play::ui("click"));
             }
             Some(d) => {
                 *notice = Notice { text: encode(&d, &defs.window.video), until };
+                sound.write(crate::audio::Play::ui("click"));
                 return;
             }
         }

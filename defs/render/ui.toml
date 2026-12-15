@@ -6,11 +6,15 @@ margin = 10.0
 panel = [10, 12, 16]
 panel_alpha = 0.7
 text = [240, 240, 236]
+border_px = 1.5
+border = [90, 100, 120]
 
-# settings screen ranges: [least, most, step]
+# settings screen ranges: [least, most, step], and visible rows at once
 sensitivity = [0.1, 5.0, 0.1]
 fov = [30.0, 110.0, 5.0]
 ui_scale = [0.5, 2.0, 0.1]
+volume = [0.0, 1.0, 0.05]
+settings_visible = 14
 
 # The minimap: the map's top view rendered once at start into an image of `minimap_texels` texels
 # across, shown in a square inset of `minimap_px` px holding `minimap_span` m around the camera

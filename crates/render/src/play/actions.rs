@@ -6,6 +6,7 @@
 
 use super::explore::Explored;
 use super::Play;
+use crate::audio;
 use crate::defs::Defs;
 use crate::ui::hud::Notice;
 use crate::ui::marks::MapDir;
@@ -20,13 +21,34 @@ fn slot_command(offered: &[(&'static str, Command, String)], slot: &str) -> Opti
     offered.iter().find(|(s, _, _)| *s == slot).map(|(_, c, _)| c.clone())
 }
 
+/// immediate feedback sound for a player command (sim noises also play bin/lid/vocal sounds)
+fn action_sound(c: &Command) -> Option<&'static str> {
+    match c {
+        Command::Eat | Command::Drink => Some("eat"),
+        Command::Swipe => Some("swipe"),
+        Command::Threaten => Some("hiss"),
+        Command::Greet => Some("chatter"),
+        _ => None,
+    }
+}
+
 /// the saves folder of a map
 pub fn saves(dir: &MapDir, defs: &Defs) -> std::path::PathBuf {
     dir.0.join(&defs.play.saves)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn keys(input: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, dir: Res<MapDir>, time: Res<Time<Real>>, mut play: ResMut<Play>, mut explored: ResMut<Explored>, mut notice: ResMut<Notice>) {
+pub fn keys(
+    input: Res<ButtonInput<KeyCode>>,
+    settings: Res<Settings>,
+    defs: Res<Defs>,
+    dir: Res<MapDir>,
+    time: Res<Time<Real>>,
+    mut play: ResMut<Play>,
+    mut explored: ResMut<Explored>,
+    mut notice: ResMut<Notice>,
+    mut sound: MessageWriter<audio::Play>,
+) {
     if settings.open {
         return;
     }
@@ -36,17 +58,24 @@ pub fn keys(input: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res
     let mut say = |text: String| *notice = Notice { text, until: time.elapsed_secs_f64() + defs.ui.notice_s };
     if pressed("pause") {
         play.paused = !play.paused;
+        sound.write(audio::Play::ui("click"));
     }
     if pressed("sneak_toggle") {
         play.sneak_toggled = !play.sneak_toggled;
+        sound.write(audio::Play::ui("click"));
     }
     play.sneaking = play.sneak_toggled || held("sneak");
     if let Some(i) = play.rec.sim.player {
         let offered = sim::act::actions(&play.rec.sim, i);
-        for slot in ["use", "knock", "carry", "call", "swipe"] {
+        for slot in ["use", "knock", "carry", "call", "swipe", "greet"] {
             if pressed(slot) {
                 match slot_command(&offered, slot) {
-                    Some(c) => play.pending.push(c),
+                    Some(c) => {
+                        if let Some(cue) = action_sound(&c) {
+                            sound.write(audio::Play::ui(cue));
+                        }
+                        play.pending.push(c);
+                    }
                     None => say(format!("nothing to {slot} here")),
                 }
             }
@@ -61,12 +90,14 @@ pub fn keys(input: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res
     if pressed("save") {
         let slot = log::slot(&folder, &defs.play.quick_slot);
         let wrote = std::fs::create_dir_all(&folder).map_err(anyhow::Error::from).and_then(|_| play.rec.save(&slot)).and_then(|_| explored.save(&slot.with_extension(&defs.play.fog_ext)));
+        sound.write(audio::Play::ui("click"));
         say(match wrote {
             Ok(()) => format!("saved {}", slot.display()),
             Err(e) => format!("not saved: {e:#}"),
         });
     }
     if pressed("load") {
+        sound.write(audio::Play::ui("click"));
         say(match load(play, &mut explored, &folder, None, &defs.play.fog_ext) {
             Ok(name) => format!("loaded {name}"),
             Err(e) => format!("not loaded: {e:#}"),

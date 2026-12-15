@@ -39,7 +39,7 @@ use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::window::{ExitCondition, WindowResolution};
 use bevy::winit::WinitPlugin;
 use camera::controls::{View, Walls};
-use camera::{collide::Solids, Cam, Mode};
+use camera::{collide::Solids, Cam};
 use defs::Defs;
 use light::Conditions;
 use std::path::PathBuf;
@@ -126,7 +126,7 @@ fn main() -> Result<()> {
             app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin { primary_window: Some(window), ..default() }));
             let solid: Vec<&render_kit::Mesh> = pieces.iter().filter(|p| defs.materials.row(&p.material).is_ok_and(|(_, r)| r.solid)).map(|p| &p.mesh).collect();
             app.insert_resource(Walls(Solids::new(&solid, defs.stream.chunk)))
-                .insert_resource(View { cam: c, mode: Mode::Walk, captured: false, last_click: None })
+                .insert_resource(View::new(c, &defs.camera))
                 .insert_resource(ui::marks::MapDir(a.map.parent().map(PathBuf::from).unwrap_or_default()))
                 .insert_resource(Detail { tiers: true })
                 .insert_resource(settings);

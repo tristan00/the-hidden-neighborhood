@@ -157,19 +157,26 @@ pub fn follow(
 }
 
 /// a click on the big map sends the player there
-pub fn click(buttons: Res<ButtonInput<MouseButton>>, plan: Res<Plan>, defs: Res<Defs>, windows: Query<&Window, With<PrimaryWindow>>, mut play: ResMut<Play>) {
-    if !plan.big || !buttons.just_pressed(MouseButton::Left) {
+pub fn click(
+    buttons: Res<ButtonInput<MouseButton>>,
+    settings: Res<crate::ui::settings::Settings>,
+    plan: Res<Plan>,
+    defs: Res<Defs>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut play: ResMut<Play>,
+    mut sound: MessageWriter<crate::audio::Play>,
+) {
+    if settings.open || !plan.big || !buttons.just_pressed(MouseButton::Left) {
         return;
     }
     let Ok(w) = windows.single() else { return };
     let Some(c) = w.cursor_position() else { return };
-    let [cx, cy, k, side] = plan.shown;
-    // the inset stands in the window's top right corner, `margin` px in
-    let m = defs.ui.margin;
-    let (x0, y0) = (w.width() as f64 - m - side, m);
+    let [cx, cy, k, _] = plan.shown;
+    let (x0, y0, side) = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, true, &defs.ui);
     let (u, v) = (c.x as f64 - x0, c.y as f64 - y0);
     if !(0.0..=side).contains(&u) || !(0.0..=side).contains(&v) || k <= 0.0 {
         return;
     }
     play.goal = Some(super::Goal { p: [cx + (u - side / 2.0) / k, cy - (v - side / 2.0) / k], best: f64::MAX, since: 0.0 });
+    sound.write(crate::audio::Play::ui("click"));
 }

@@ -20,12 +20,15 @@ mod figures;
 mod overlay;
 mod reach;
 
-use crate::camera::controls::View;
+use crate::audio;
+use crate::camera::controls::{smooth, View};
 use crate::camera::{to_bevy, Cam, Mode};
 use crate::defs::Defs;
 use crate::light::Conditions;
 use crate::material::{look, Table};
 use crate::ui::hud;
+use crate::ui::minimap::Plan;
+use crate::ui::settings::Settings;
 use anyhow::Result;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -145,13 +148,17 @@ pub struct Play {
     marker: Option<Entity>,
     /// commands the action keys gave, for the next tick
     pending: Vec<Command>,
-    paused: bool,
+    pub paused: bool,
     sneaking: bool,
     sneak_toggled: bool,
     last_health: f64,
     hurt_at: Option<f64>,
     journal_read: usize,
     feed: Vec<(f64, String)>,
+    /// last sim time whose world noises were played as audio
+    noise_at: f64,
+    /// time accumulated toward the next footstep sound (s)
+    step_clock: f64,
 }
 
 #[derive(Component)]
@@ -207,7 +214,7 @@ pub fn start(app: &mut App, map: &map::schema::Map, mut layer: GameLayer, files:
     let mut rec = Recorder::of(map.clone(), layer, files.clone(), spec)?;
     rec.sim.watch = true;
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
-    let mut play = Play { rec, files, speed: d.start_speed, owed: 0.0, goal: None, follow: None, last_cam: None, weather, marker: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, journal_read: 0, feed: vec![] };
+    let mut play = Play { rec, files, speed: d.start_speed, owed: 0.0, goal: None, follow: None, last_cam: None, weather, marker: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, journal_read: 0, feed: vec![], noise_at: -1.0, step_clock: 0.0 };
     let mut explored = explore::Explored::new(map.meta.half_size, d.explore_cell);
     if let Some(slot) = &boot.load {
         actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;
@@ -231,17 +238,28 @@ pub fn files(map: &std::path::Path) -> Result<String> {
 
 fn spawn_readout(mut commands: Commands, defs: Res<Defs>) {
     let d = &defs.ui;
-    let m = Val::Px(d.margin as f32);
-    commands.spawn((Node { position_type: PositionType::Absolute, right: m, top: m, padding: UiRect::all(m), ..default() }, hud::panel(d), hud::text(d, ""), Readout));
+    let m = d.margin as f32;
+    let top = Val::Px(m + d.minimap_px as f32 + m);
+    commands.spawn((
+        Node { position_type: PositionType::Absolute, right: Val::Px(m), top, padding: UiRect::all(Val::Px(m)), border: UiRect::all(Val::Px(d.border_px as f32)), ..default() },
+        BorderColor::all(hud::border(d)),
+        hud::panel(d),
+        hud::text(d, ""),
+        Readout,
+    ));
 }
 
 /// the speed keys (Digit0, Digit1, ...) and Tab to follow the next animal (Tab with nothing
 /// left to follow returns to the player)
-fn keys(input: Res<ButtonInput<KeyCode>>, defs: Res<Defs>, mut play: ResMut<Play>) {
+fn keys(input: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, mut play: ResMut<Play>, mut sound: MessageWriter<audio::Play>) {
+    if settings.open {
+        return;
+    }
     let digits = [KeyCode::Digit0, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
     for (k, key) in digits.iter().enumerate().take(defs.play.speeds.len()) {
         if input.just_pressed(*key) {
             play.speed = k;
+            sound.write(audio::Play::ui("click"));
         }
     }
     if input.just_pressed(KeyCode::Tab) {
@@ -251,33 +269,42 @@ fn keys(input: Res<ButtonInput<KeyCode>>, defs: Res<Defs>, mut play: ResMut<Play
             None => animals.first().copied(),
             Some(f) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
         };
+        sound.write(audio::Play::ui("click"));
     }
 }
 
-/// a left click on the ground (the mouse not captured) sets the player's goal; its ring is shown
+/// a short left click on the ground (not a look-drag, mouse not captured) sets the player's goal
 #[allow(clippy::too_many_arguments)]
 fn click(
     mut commands: Commands,
-    buttons: Res<ButtonInput<MouseButton>>,
     view: Res<View>,
+    settings: Res<Settings>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     defs: Res<Defs>,
     table: Res<Table>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut play: ResMut<Play>,
-    plan: Option<Res<crate::ui::minimap::Plan>>,
+    plan: Option<Res<Plan>>,
+    mut sound: MessageWriter<audio::Play>,
 ) {
-    if view.captured || !buttons.just_pressed(MouseButton::Left) || plan.is_some_and(|p| p.big) {
+    if settings.open || view.captured || !view.short_click || plan.is_some_and(|p| p.big) {
         return;
     }
     let (Ok(w), Ok((cam, at))) = (windows.single(), cams.single()) else { return };
-    let Some(ray) = w.cursor_position().and_then(|c| cam.viewport_to_world(at, c).ok()) else { return };
+    let Some(c) = w.cursor_position() else { return };
+    // ignore clicks over the minimap inset in the top-right corner
+    let (mx, my, mside) = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, false, &defs.ui);
+    if (mx..=mx + mside).contains(&(c.x as f64)) && (my..=my + mside).contains(&(c.y as f64)) {
+        return;
+    }
+    let Some(ray) = cam.viewport_to_world(at, c).ok() else { return };
     let ground = to_bevy([view.cam.x, view.cam.y, view.cam.ground]);
     let Some(t) = ray.intersect_plane(ground, InfinitePlane3d::new(Vec3::Y)) else { return };
     let hit = ray.get_point(t);
     let p = [hit.x as f64, -hit.z as f64];
     play.goal = Some(Goal { p, best: f64::MAX, since: 0.0 });
+    sound.write(audio::Play::ui("click"));
     if let Some(e) = play.marker.take() {
         commands.entity(e).despawn();
     }
@@ -288,13 +315,22 @@ fn click(
     }
 }
 
-/// the player's wish, the sim run for the frame's share of sim time, and the camera put where
-/// the sim has the player (or the followed body)
-fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view: ResMut<View>, mut play: ResMut<Play>) {
+/// the player's wish, the sim run for the frame's share of sim time, the camera smoothly tracking
+/// the player (or followed body) including elevation and species eye height, and nearby world sounds
+#[allow(clippy::too_many_arguments)]
+fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view: ResMut<View>, mut play: ResMut<Play>, mut sound: MessageWriter<audio::Play>) {
     let d = &defs.play;
+    let ce = &defs.camera;
     let dt = time.delta_secs_f64();
     let here = [view.cam.x, view.cam.y];
     let play = &mut *play;
+    // keyboard movement immediately cancels any click-to-move goal
+    if view.moving_keys && play.goal.is_some() {
+        play.goal = None;
+        if let Some(e) = play.marker.take() {
+            commands.entity(e).despawn();
+        }
+    }
     let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
     let me = play.rec.sim.views().into_iter().find(|v| Some(v.id) == player);
     // in flight the camera is free: the player stands still where it was left
@@ -350,11 +386,48 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
     }
     let target = play.follow.or(player.filter(|_| on_foot));
     if let Some(v) = play.rec.sim.views().into_iter().find(|v| Some(v.id) == target) {
-        view.cam.x = v.p[0];
-        view.cam.y = v.p[1];
+        let eye = (v.height_m * ce.eye_ratio).clamp(ce.min_eye, ce.eye);
+        let target_z = v.p[2] + eye;
+        let jump = (v.p[0] - view.cam.x).hypot(v.p[1] - view.cam.y);
+        if jump > ce.snap_m || !view.cam.absolute {
+            view.cam.x = v.p[0];
+            view.cam.y = v.p[1];
+            view.cam.z = target_z;
+        } else {
+            view.cam.x = smooth(view.cam.x, v.p[0], ce.follow_smooth_s, dt);
+            view.cam.y = smooth(view.cam.y, v.p[1], ce.follow_smooth_s, dt);
+            view.cam.z = smooth(view.cam.z, target_z, ce.follow_smooth_s, dt);
+        }
+        view.cam.absolute = true;
+        // rhythmic footsteps for the tracked body when moving on foot
+        if v.speed > 0.0 && v.mode == "ground" && n > 0 {
+            let interval = defs.audio.step_interval_s.get(&v.gait).copied().unwrap_or(0.45);
+            play.step_clock += dt;
+            if play.step_clock >= interval {
+                play.step_clock -= interval;
+                let gain = defs.audio.step_gain.get(&v.gait).copied().unwrap_or(0.5);
+                sound.write(audio::Play::world("step", gain));
+            }
+        } else {
+            play.step_clock = 0.0;
+        }
     } else if play.follow.is_some() {
         play.follow = None;
     }
+    // world noises emitted by the sim since last frame (skip footsteps here — handled at cadence above)
+    let mut latest = play.noise_at;
+    for noise in &play.rec.sim.noises {
+        if noise.t <= play.noise_at || noise.cue.is_empty() || noise.cue == "step" {
+            continue;
+        }
+        latest = latest.max(noise.t);
+        let dist = (noise.p[0] - view.cam.x).hypot(noise.p[1] - view.cam.y);
+        let gain = audio::attenuation(dist, defs.audio.ref_dist_m, defs.audio.hearing_m);
+        if gain > 0.0 {
+            sound.write(audio::Play::world(noise.cue, gain));
+        }
+    }
+    play.noise_at = latest;
     play.last_cam = Some([view.cam.x, view.cam.y]);
 }
 
@@ -387,23 +460,28 @@ fn lights(play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut images: ResMu
     let _ = images.insert(table.lit.id(), look::lit_image(&pts));
 }
 
-/// the clock, the speed, the player's vitals and what the followed body is doing
-fn readout(play: Res<Play>, defs: Res<Defs>, mut text: Query<&mut Text, With<Readout>>) {
+/// the clock, the speed, the player's place and what the followed body is doing
+fn readout(play: Res<Play>, defs: Res<Defs>, plan: Option<Res<Plan>>, mut q: Query<(&mut Node, &mut Text), With<Readout>>) {
     let s = &play.rec.sim;
     let hour = s.clock.hour();
     let speed = defs.play.speeds.get(play.speed).copied().unwrap_or(0.0);
-    let mut lines = vec![format!("{:02}:{:02}  {}", hour as u32, (hour.fract() * map::units::MIN_PER_HOUR) as u32, if speed == 0.0 { "paused".to_string() } else { format!("x{speed}") })];
+    let pace = if play.paused || speed == 0.0 { "paused".to_string() } else { format!("x{speed}") };
+    let mut lines = vec![format!("{:02}:{:02} · {pace}", hour as u32, (hour.fract() * map::units::MIN_PER_HOUR) as u32)];
     if let Some(i) = s.player {
-        lines.push(format!("{} · {}", sim::act::place(s, i), if play.sneaking { "sneaking" } else { "" }));
+        let place = sim::act::place(s, i);
+        lines.push(if play.sneaking { format!("{place} · sneaking") } else { place.to_string() });
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
         let act = a.mind.activity().map_or("", |x| x.name.as_str());
-        lines.push(format!("following {} ({}) {act}", if a.name.is_empty() { &a.body.t.kind } else { &a.name }, a.body.t.kind));
+        let who = if a.name.is_empty() { &a.body.t.kind } else { &a.name };
+        lines.push(if act.is_empty() { format!("following {who} ({})", a.body.t.kind) } else { format!("following {who} ({}) · {act}", a.body.t.kind) });
     }
     if play.goal.is_some() {
-        lines.push("walking to the mark".into());
+        lines.push("walking to mark".into());
     }
-    for mut t in &mut text {
+    let big = plan.is_some_and(|p| p.big);
+    for (mut n, mut t) in &mut q {
+        n.display = if big { Display::None } else { Display::Flex };
         t.0 = lines.join("\n");
     }
 }

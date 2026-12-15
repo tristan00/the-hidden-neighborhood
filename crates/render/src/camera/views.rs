@@ -190,10 +190,15 @@ fn room_view(d: &ViewsDef, z: f64, room: &map::layers::Room, furniture: &[map::s
 
 /// the view key: the camera flies to the next viewpoint and faces its target; the markers key
 /// shows or hides the markers
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, time: Res<Time<Real>>, mut views: ResMut<Views>, mut view: ResMut<View>, mut notice: ResMut<crate::ui::hud::Notice>) {
+#[allow(clippy::too_many_arguments)]
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, time: Res<Time<Real>>, mut views: ResMut<Views>, mut view: ResMut<View>, mut notice: ResMut<crate::ui::hud::Notice>, mut sound: MessageWriter<crate::audio::Play>) {
+    if settings.open {
+        return;
+    }
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| keys.just_pressed(*k));
     if pressed("markers") {
         views.markers = !views.markers;
+        sound.write(crate::audio::Play::ui("click"));
     }
     if !pressed("view") || views.list.is_empty() {
         return;
@@ -202,6 +207,7 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<
     views.at = Some(i);
     let v = &views.list[i];
     *notice = crate::ui::hud::Notice { text: format!("{} ({} of {})", v.name, i + 1, views.list.len()), until: time.elapsed_secs_f64() + defs.ui.notice_s };
+    sound.write(crate::audio::Play::ui("click"));
     let (dx, dy, dz) = (v.target[0] - v.eye[0], v.target[1] - v.eye[1], v.target[2] - v.eye[2]);
     view.mode = Mode::Fly;
     view.cam.x = v.eye[0];

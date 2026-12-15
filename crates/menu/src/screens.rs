@@ -54,6 +54,7 @@ pub fn title(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
             }
             button(c, d, images, "new", "a new place", Icon::Pin, next());
             button(c, d, images, "quit", "quit", Icon::Quit, next());
+            c.spawn(text(d, "Arrows/Tab move · Left/Right cycle · Enter select"));
             if !menu.status.is_empty() {
                 c.spawn(text(d, &menu.status));
             }
@@ -78,14 +79,14 @@ pub fn run_lines(run: &Run, d: &MenuDef) -> String {
 #[derive(Component)]
 pub struct RunText;
 
-pub fn run(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, menu: &Menu) {
-    commands.spawn((whole(), Root)).with_children(|r| {
+pub fn run(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, menu: &Menu, skyline: Handle<Image>) {
+    commands.spawn((whole(), ImageNode::new(skyline), Root)).with_children(|r| {
         r.spawn(panel(d)).with_children(|c| {
             c.spawn((text(d, ""), RunText));
             if menu.run.as_ref().is_some_and(|r| r.done == Some(true) && r.out.is_some()) {
                 button(c, d, images, "play_built", "play there", Icon::Play, 1);
             }
-            button(c, d, images, "back", "back", Icon::Back, 2);
+            button(c, d, images, "back", "back (Esc)", Icon::Back, 2);
         });
     });
 }

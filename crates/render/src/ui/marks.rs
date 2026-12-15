@@ -36,7 +36,10 @@ pub fn note(n: usize, map: &map::schema::Map, x: f64, y: f64, when: &str) -> Str
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, dir: Res<MapDir>, map: Res<TheMap>, view: Res<View>, conditions: Res<crate::light::Conditions>, time: Res<Time<Real>>, mut notice: ResMut<Notice>, mut commands: Commands) {
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<Defs>, dir: Res<MapDir>, map: Res<TheMap>, view: Res<View>, conditions: Res<crate::light::Conditions>, time: Res<Time<Real>>, mut notice: ResMut<Notice>, mut sound: MessageWriter<crate::audio::Play>, mut commands: Commands) {
+    if settings.open {
+        return;
+    }
     let pressed = |a: &str| settings.keys.get(a).is_some_and(|k| keys.just_pressed(*k));
     let (shot, mark) = (pressed("screenshot"), pressed("mark"));
     if !shot && !mark {
@@ -61,5 +64,6 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, defs: Res<
         }
     }
     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(png.clone()));
+    sound.write(crate::audio::Play::ui("shutter"));
     *notice = Notice { text: format!("saved {}", png.display()), until };
 }

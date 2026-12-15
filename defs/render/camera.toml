@@ -4,16 +4,25 @@ fov = 70.0
 near = 0.1
 # eye height over the ground (m)
 eye = 1.6
-# top view: metres across, camera height
+# in play mode: eye height as a share of the tracked body's height, at least min_eye (m)
+eye_ratio = 0.9
+min_eye = 0.2
+# top view: metres across, range when zoomed with the wheel, camera height
 top_span = 220.0
+top_span_range = [40.0, 600.0]
 top_height = 600.0
 # the walker's body as the camera keeps it out of solids: a column of spheres this wide (m), the
 # shoulder half-width of an adult (ISO 7250-1, shoulder breadth about 0.4-0.5 m)
 body_radius = 0.25
-# third person: the camera this far behind the walker's eye along the view (m), and at least this
-# far in front of a solid between them (m)
+# third person: the camera this far behind the walker's eye along the view (m), at least this
+# far in front of a solid between them (m), and ease-out time constant after obstruction clears (s)
 follow = 4.0
 clearance = 0.2
+arm_recover_s = 0.18
+# play-mode camera smoothing time constant (s) to remove 20 Hz sim tick stutter, and jump distance
+# above which the camera snaps immediately (m)
+follow_smooth_s = 0.06
+snap_m = 5.0
 
 # Named viewpoints and route markers (crates/render/src/camera/views.rs). The eye stands off from
 # each kind of target by [distance, height over it] (m): close enough that the thing fills a good
@@ -24,6 +33,7 @@ clearance = 0.2
 [zoom]
 range = [1.0, 4.0]
 step = 1.25
+smooth_s = 0.10
 
 [views]
 stand_off = { gap = [4.0, 1.6], hole = [3.0, 1.2], pipe = [6.0, 1.0], roof_gap = [8.0, 4.0], garden = [10.0, 3.0], street = [15.0, 1.6], shop = [8.0, 0.0] }

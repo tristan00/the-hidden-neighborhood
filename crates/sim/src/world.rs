@@ -128,7 +128,7 @@ pub struct Camera {
 /// the game layer's thing kind where sounds from under the ground come out (defs/game/things.toml)
 const DRAIN_PORTAL: &str = "drain_inlet";
 
-/// a sound made: where, how loud at 1 m, when, by whom
+/// a sound made: where, how loud at 1 m, when, by whom, and its audio cue name
 #[derive(Clone, Debug)]
 pub struct Noise {
     pub p: Pt,
@@ -136,6 +136,7 @@ pub struct Noise {
     pub db: f64,
     pub t: f64,
     pub by: u32,
+    pub cue: &'static str,
 }
 
 /// a body as the renderer needs it each frame (crates/render_figures Motion)
@@ -419,7 +420,7 @@ impl Sim {
             // a body under the ground (in a drain or burrow) is heard at the nearest drain inlet
             let under = a.body.indoor.is_none() && a.body.z < self.solids.ground(a.body.p) - a.body.t.height;
             let at = if under { self.things.iter().filter(|t| t.kind == DRAIN_PORTAL).map(|t| t.p).min_by(|x, y| geom::dist(*x, a.body.p).total_cmp(&geom::dist(*y, a.body.p))).unwrap_or(a.body.p) } else { a.body.p };
-            let n = Noise { p: at, indoor: a.body.indoor, db, t: self.now(), by: a.id };
+            let n = Noise { p: at, indoor: a.body.indoor, db, t: self.now(), by: a.id, cue: "step" };
             // motion lights see what moves near the door
             let l = &crate::senses::def().light;
             if let Some(h) = self.layer.homes.iter().position(|h| geom::dist(h.door, n.p) <= l.motion_detect_m) {

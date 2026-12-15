@@ -61,6 +61,14 @@ pub struct Tile(Key);
 #[derive(Component)]
 pub struct Said;
 
+#[derive(Component)]
+pub struct Coords;
+
+/// new Mercator centre after zooming around `cursor` (logical px offset from panel centre)
+pub fn zoom_at(centre: [f64; 2], cursor: Vec2, old_k: f64, new_k: f64) -> [f64; 2] {
+    [centre[0] + cursor.x as f64 * (old_k - new_k), centre[1] - cursor.y as f64 * (old_k - new_k)]
+}
+
 #[derive(Resource)]
 pub struct TileImages {
     pub fetcher: Fetcher,
@@ -82,16 +90,22 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, images: &mut Assets<Image>, m
                 field(c, d, images, "address", &p.asked, next());
                 button(c, d, images, "search", "search the address", Icon::Search, next());
                 choice(c, d, images, "preset", "preset", p.presets.iter().map(|x| x.0.clone()).collect(), p.preset, next());
-                button(c, d, images, "go", "go to the preset", Icon::Pin, next());
                 choice(c, d, images, "size", "half side (m)", d.halves.iter().map(|h| format!("{h:.0}")).collect(), p.half, next());
                 button(c, d, images, "build", "build this square", Icon::Build, next());
-                button(c, d, images, "back", "back", Icon::Back, next());
+                button(c, d, images, "back", "back (Esc)", Icon::Back, next());
+                c.spawn((text(d, ""), Coords));
                 c.spawn((text(d, &menu.status), Said));
             });
             let [w, h] = d.map_px;
             row.spawn((Node { width: Val::Px(w as f32), height: Val::Px(h as f32), overflow: Overflow::clip(), ..default() }, BackgroundColor(Color::srgb_u8(d.button[0], d.button[1], d.button[2])), MapPanel)).with_children(|mp| {
                 let b = d.box_colour;
-                mp.spawn((Node { position_type: PositionType::Absolute, border: UiRect::all(Val::Px(d.border_px as f32)), ..default() }, BorderColor::all(Color::srgb_u8(b[0], b[1], b[2])), BoxNode));
+                let col = Color::srgb_u8(b[0], b[1], b[2]);
+                let bar = Val::Px(d.border_px as f32);
+                let pin = Val::Px(d.icon_px as f32);
+                mp.spawn((Node { position_type: PositionType::Absolute, border: UiRect::all(bar), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, BorderColor::all(col), BoxNode)).with_children(|bx| {
+                    bx.spawn((Node { position_type: PositionType::Absolute, width: pin, height: bar, ..default() }, BackgroundColor(col)));
+                    bx.spawn((Node { position_type: PositionType::Absolute, width: bar, height: pin, ..default() }, BackgroundColor(col)));
+                });
             });
         });
     });
@@ -121,12 +135,13 @@ pub fn update(
     panel: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<MapPanel>>,
     mut boxes: Query<&mut Node, (With<BoxNode>, Without<Tile>)>,
     mut placed: Query<(Entity, &Tile, &mut Node), Without<BoxNode>>,
-    mut said: Query<&mut Text, With<Said>>,
+    mut said: Query<&mut Text, (With<Said>, Without<Coords>)>,
+    mut coords: Query<&mut Text, (With<Coords>, Without<Said>)>,
 ) {
     let (Ok(win), Ok((panel_e, node, at))) = (windows.single(), panel.single()) else { return };
     let menu = &mut *menu;
     let p = &mut menu.pick;
-    let k = p.m_per_px(&d);
+    let mut k = p.m_per_px(&d);
     let (lat, _) = p.latlon();
     // the box's half side in Mercator m: ground metres stretched by 1 / cos(latitude)
     let half_m = d.halves.get(p.half).copied().unwrap_or_default() / lat.to_radians().cos();
@@ -138,8 +153,13 @@ pub fn update(
             p.drag = Some((on_box, c));
         }
         if scroll.delta.y != 0.0 {
-            let z = p.z as i64 + scroll.delta.y.signum() as i64;
-            p.z = z.clamp(d.zoom_range[0] as i64, d.zoom_range[1] as i64) as u32;
+            let z = (p.z as i64 + scroll.delta.y.signum() as i64).clamp(d.zoom_range[0] as i64, d.zoom_range[1] as i64) as u32;
+            if z != p.z {
+                p.z = z;
+                let new_k = p.m_per_px(&d);
+                p.centre = zoom_at(p.centre, c, k, new_k);
+                k = new_k;
+            }
         }
     }
     if let (Some((on_box, last)), Some(c)) = (p.drag, cursor) {
@@ -175,8 +195,18 @@ pub fn update(
             }
             Err(e) => format!("not found: {e}"),
         };
-        for mut t in &mut said {
+    }
+    for mut t in &mut said {
+        if t.0 != menu.status {
             t.0 = menu.status.clone();
+        }
+    }
+    let (plat, plon) = p.latlon();
+    let side_m = d.halves.get(p.half).copied().unwrap_or_default() * 2.0;
+    let info = format!("{plat:.5}, {plon:.5} · {side_m:.0}x{side_m:.0} m · zoom {}\ndrag map pan · drag box move · Shift+arrows nudge", p.z);
+    for mut t in &mut coords {
+        if t.0 != info {
+            t.0 = info.clone();
         }
     }
     let p = &menu.pick;
@@ -240,4 +270,25 @@ pub fn search(menu: &mut Menu, address: String) {
             *f = Some(r);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_def_loads_and_zoom_at_preserves_cursor_world_point() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let d = crate::def::load().expect("menu.toml loads");
+        assert!(d.border_focus != d.button_focus);
+        let centre = [1000.0, 2000.0];
+        let cursor = Vec2::new(120.0, -80.0);
+        let old_k = 2.0;
+        let new_k = 1.0;
+        let world_before = [centre[0] + cursor.x as f64 * old_k, centre[1] - cursor.y as f64 * old_k];
+        let new_centre = zoom_at(centre, cursor, old_k, new_k);
+        let world_after = [new_centre[0] + cursor.x as f64 * new_k, new_centre[1] - cursor.y as f64 * new_k];
+        assert!((world_before[0] - world_after[0]).abs() < 1e-6);
+        assert!((world_before[1] - world_after[1]).abs() < 1e-6);
+    }
 }
