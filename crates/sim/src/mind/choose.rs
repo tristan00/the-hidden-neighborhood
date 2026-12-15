@@ -71,8 +71,23 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
             }
         }
         "latrine" if role == kingdom::SocietyRole::Warden => true,
-        "gather" if role == kingdom::SocietyRole::Ruler => true,
-        "raid" if role == kingdom::SocietyRole::Forager && ag.vitals.hunger < 0.45 => false,
+        "gather" => {
+            if now < ag.next_gather {
+                false
+            } else if matches!(role, kingdom::SocietyRole::Ruler | kingdom::SocietyRole::Warden) {
+                true
+            } else {
+                a.share.is_none_or(|s| todays(sim, i, k) < s)
+            }
+        }
+        "raid" => {
+            let lean_larder = ag.kingdom.and_then(|ki| sim.kingdoms.get(ki)).is_some_and(|s| s.stash <= 2);
+            if role == kingdom::SocietyRole::Forager && ag.vitals.hunger < 0.35 && !lean_larder {
+                false
+            } else {
+                a.share.is_none_or(|s| todays(sim, i, k) < s)
+            }
+        }
         _ => a.share.is_none_or(|s| todays(sim, i, k) < s),
     }
 }
@@ -104,6 +119,17 @@ pub fn walkway_spots(map: &map::schema::Map, layer: &map::game::GameLayer, half_
     pts
 }
 
+/// snap `p` onto a reachable walkable point for `body`, or None when unreachable
+fn reachable_point(sim: &mut Sim, body: &crate::body::Body, p: Pt) -> Option<(Target, Option<Vec<Pt>>)> {
+    if let Some(nav) = sim.nav.as_mut() {
+        if !nav.can_reach(body, body.p, p) {
+            return None;
+        }
+        return Some((Target::Point(nav.snap(body, p).unwrap_or(p)), None));
+    }
+    Some((Target::Point(p), None))
+}
+
 /// the place an activity takes body i to (plus an optional precomputed path), or None when there is none
 fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<Pt>>)> {
     let just = |t: Target| Some((t, None));
@@ -115,17 +141,14 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<P
     match a.target.as_str() {
         "home" | "bed" => home.and_then(|h| just(Target::Inside(h.building))),
         "den" => {
-            // nearest of this animal's dens (core + secondary), snapped to a reachable entrance spot
-            let nearest = ag
-                .dens
-                .iter()
-                .filter_map(|&d| sim.layer.dens.get(d))
-                .min_by(|a, b| geom::dist(ag.body.p, a.p).total_cmp(&geom::dist(ag.body.p, b.p)))
-                .map(|d| d.p)
-                .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
-                .unwrap_or(base);
-            let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, nearest)).unwrap_or(nearest);
-            just(Target::Point(snapped))
+            // nearest reachable of this animal's resolved den entrances (core + secondary)
+            let body = ag.body.clone();
+            let mut cands: Vec<Pt> = ag.dens.iter().copied().chain(ag.den).filter_map(|d| sim.den_spot(d)).collect();
+            if cands.is_empty() {
+                cands.push(base);
+            }
+            cands.sort_by(|a, b| geom::dist(body.p, *a).total_cmp(&geom::dist(body.p, *b)));
+            cands.into_iter().find_map(|q| reachable_point(sim, &body, q))
         }
         "kerb" => home.and_then(|h| just(Target::Point(h.kerb))),
         "walkway" => {
@@ -148,7 +171,7 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<P
         }
         "roam" => {
             // a safe cell reachable from where it stands, biased gently toward its den
-            let den_p = ag.den.map_or(ag.body.p, |d| sim.layer.dens[d].p);
+            let den_p = ag.den.and_then(|d| sim.den_spot(d)).unwrap_or(ag.body.p);
             let body = ag.body.clone();
             let cands = sim.nav.as_mut()?.sample_reachable(&body, body.p, r.radius_m, 4, &mut rng);
             let rw = kingdom::def().risk_weight_m;
@@ -160,28 +183,37 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<(Target, Option<Vec<P
             just(Target::Point(best))
         }
         "meet" => {
+            let body = ag.body.clone();
             let s = sim.kingdom_seat(ag.kingdom?)?;
-            let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, s)).unwrap_or(s);
-            just(Target::Point(snapped))
+            reachable_point(sim, &body, s)
         }
         "stash" => {
-            let full = ag.kingdom.and_then(|k| sim.kingdoms.get(k)).is_some_and(|s| s.stash >= kingdom::def().max_stash);
-            if full && kingdom::can_bury(sim, i) {
-                just(Target::Point(ag.body.p))
-            } else {
-                let raw = ag
-                    .kingdom
-                    .and_then(|k| sim.kingdom_seat(k))
-                    .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))?;
-                let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, raw)).unwrap_or(raw);
-                just(Target::Point(snapped))
+            let body = ag.body.clone();
+            let k_opt = ag.kingdom;
+            let seat = k_opt.and_then(|k| sim.kingdom_seat(k));
+            let seat_stock = k_opt.and_then(|k| sim.kingdoms.get(k)).map_or(0, |s| s.stash);
+            let far_from_seat = seat.is_none_or(|s| geom::dist(body.p, s) > 45.0);
+            let well_stocked = seat_stock >= 4 || seat_stock >= kingdom::def().max_stash;
+            // digging species scatter-cache in soft soil when far afield or when the seat larder is already stocked
+            if (well_stocked || far_from_seat) && kingdom::can_bury(sim, i) {
+                return just(Target::Point(body.p));
             }
+            let raw = seat.or_else(|| ag.den.and_then(|d| sim.den_spot(d)))?;
+            reachable_point(sim, &body, raw).or_else(|| kingdom::can_bury(sim, i).then_some((Target::Point(body.p), None)))
         }
-        "rival_stash" => (ag.cargo == 0)
-            .then(|| kingdom::find_rival_stash(sim, i))
-            .flatten()
-            .and_then(|s| just(Target::Point(sim.nav.as_ref().and_then(|n| n.snap(&ag.body, s)).unwrap_or(s)))),
-        "rally" => ag.mind.rally.filter(|(_, u)| sim.now() < *u).and_then(|(p, _)| just(Target::Point(p))),
+        "rival_stash" => {
+            if ag.cargo > 0 {
+                return None;
+            }
+            let body = ag.body.clone();
+            let s = kingdom::find_rival_stash(sim, i)?;
+            reachable_point(sim, &body, s)
+        }
+        "rally" => {
+            let body = ag.body.clone();
+            let (p, _) = ag.mind.rally.filter(|(_, u)| sim.now() < *u)?;
+            reachable_point(sim, &body, p)
+        }
         "border" => {
             let body = ag.body.clone();
             let now = sim.now();
@@ -423,8 +455,8 @@ fn arrive(sim: &mut Sim, i: usize) {
         ("food", Some(Target::Thing(k))) => {
             if !act::eat(sim, i, k) {
                 stay = 0.0;
-            } else if sim.agents[i].kingdom.is_some() && sim.agents[i].vitals.hunger < a.at {
-                // satisfied kingdom member carries a spare portion home to stash at the seat
+            } else if sim.agents[i].kingdom.is_some() && sim.things[k].food > 0 && sim.agents[i].vitals.hunger < 0.72 {
+                // nourished kingdom member carries a spare portion home to stash at the seat or bury
                 let _ = act::carry_from_thing(sim, i, k);
             }
         }
@@ -474,10 +506,11 @@ fn arrive(sim: &mut Sim, i: usize) {
             sim.agents[i].sheltered = kingdom::at_concealed_den(sim, i);
         }
         ("meet", _) => {
+            // attend one gathering per active shift so kin socialize briefly and then disperse
+            sim.agents[i].next_gather = now + 6.0 * Clock::hour_secs();
             if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
-                if kingdom::ruler_nearby(sim, i) {
-                    sim.agents[i].mind.nerve = (sim.agents[i].mind.nerve + kingdom::def().greet_nerve).min(1.0);
-                }
+                let mult = if kingdom::ruler_nearby(sim, i) { 1.4 } else { 1.0 };
+                sim.agents[i].mind.nerve = (sim.agents[i].mind.nerve + kingdom::def().greet_nerve * mult).min(1.0);
                 let kin_here = kingdom::pack_allies(sim, i) >= 1;
                 let fresh = sim.kingdoms[k].last_gather_at.is_none_or(|t| now - t >= 1800.0);
                 let ruler_awake = kingdom::ruler_of(sim, k).is_some_and(|r| r.present && !r.sheltered && !kingdom::is_asleep(sim, r.id as usize));

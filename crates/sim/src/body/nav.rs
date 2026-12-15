@@ -75,8 +75,9 @@ pub struct Nav {
     /// 2D prefix sum of non-plain cells (`!(flags == 0 && top == 0.0)`), shape `(nx + 1) * (ny + 1)`
     non_plain_sum: Vec<u32>,
     grips: Vec<String>,
-    /// lazy exact 4-connected component id per cell per passability profile (`0` = impassable, `u16::MAX` = overflow)
-    comps: HashMap<PassKey, Vec<u16>>,
+    /// lazy exact 4-connected component id per cell + largest component id per passability profile
+    /// (`0` = impassable, `u16::MAX` = overflow)
+    comps: HashMap<PassKey, (Vec<u16>, u16)>,
     // search scratch, reused (12 B per cell, single cache line per probe)
     search: Vec<SearchNode>,
     gen: u32,
@@ -350,7 +351,7 @@ impl Nav {
     pub fn reach_within(&self, b: &Body, from: Pt, radius: f64) -> Vec<usize> {
         let d = nd();
         let gmask = self.grip_mask(b);
-        let Some(s) = self.cell_at(from).and_then(|c| self.open_near_masked(b, gmask, d, c)) else { return vec![] };
+        let Some(s) = self.cell_at(from).and_then(|c| self.open_near_masked(b, gmask, d, c, from)) else { return vec![] };
         let nx = self.n[0] as i64;
         let ny = self.n[1] as i64;
         let nx_u = self.n[0];
@@ -425,25 +426,38 @@ impl Nav {
         (blocked(c) && blocked(k)).then_some(d.roof as f32)
     }
 
-    /// the cell nearest c that body b can stand on, within the snap distance
-    fn open_near_masked(&self, b: &Body, gmask: u32, d: &NavDef, c: usize) -> Option<usize> {
+    /// the cell nearest point `p` (around cell `c`) that body `b` can stand on within `snap_m`,
+    /// minimizing true Euclidean distance to `p` so a body hugging a wall snaps to its own side
+    fn open_near_masked(&self, b: &Body, gmask: u32, d: &NavDef, c: usize, p: Pt) -> Option<usize> {
         if self.cost_masked(b, gmask, d, c).is_some() {
             return Some(c);
         }
         let r = (d.snap_m / self.cell).ceil() as i64;
+        let max_d2 = (d.snap_m + self.cell).powi(2);
         let (nx, ny) = (self.n[0] as i64, self.n[1] as i64);
         let (ci, cj) = ((c % self.n[0]) as i64, (c / self.n[0]) as i64);
-        let mut best: Option<(i64, usize)> = None;
+        let mut best: Option<(f64, usize)> = None;
         for dj in -r..=r {
+            let j = cj + dj;
+            if j < 0 || j >= ny {
+                continue;
+            }
+            let cy = self.origin[1] + (j as f64 + 0.5) * self.cell;
+            let dy = cy - p[1];
+            let row = (j * nx) as usize;
             for di in -r..=r {
-                let (i, j) = (ci + di, cj + dj);
-                if i < 0 || j < 0 || i >= nx || j >= ny {
+                let i = ci + di;
+                if i < 0 || i >= nx {
                     continue;
                 }
-                let k = (j * nx + i) as usize;
-                let dist2 = di * di + dj * dj;
-                if dist2 <= r * r && best.is_none_or(|(bd, _)| dist2 < bd) && self.cost_masked(b, gmask, d, k).is_some() {
-                    best = Some((dist2, k));
+                let cx = self.origin[0] + (i as f64 + 0.5) * self.cell;
+                let dx = cx - p[0];
+                let d2 = dx * dx + dy * dy;
+                if d2 <= max_d2 && best.is_none_or(|(bd, _)| d2 < bd) {
+                    let k = row + i as usize;
+                    if self.cost_masked(b, gmask, d, k).is_some() {
+                        best = Some((d2, k));
+                    }
                 }
             }
         }
@@ -455,7 +469,7 @@ impl Nav {
         let d = nd();
         let gmask = self.grip_mask(b);
         let c = self.cell_at(p)?;
-        self.open_near_masked(b, gmask, d, c).map(|k| self.centre(k))
+        self.open_near_masked(b, gmask, d, c, p).map(|k| self.centre(k))
     }
 
     #[inline]
@@ -497,6 +511,8 @@ impl Nav {
         let mut comp = vec![0u16; len];
         let mut queue: Vec<usize> = Vec::new();
         let mut next_id = 1u16;
+        let mut best_id = 0u16;
+        let mut best_count = 0usize;
         for start in 0..len {
             if comp[start] != 0 || !self.passable_key(key, start) {
                 continue;
@@ -543,9 +559,26 @@ impl Nav {
                     }
                 }
             }
+            if id != u16::MAX && queue.len() > best_count {
+                best_count = queue.len();
+                best_id = id;
+            }
         }
-        self.comps.insert(key, comp);
+        self.comps.insert(key, (comp, best_id));
         key
+    }
+
+    /// whether `p` lies on a passable cell in the neighborhood's largest connected component for `b`
+    pub fn in_main_component(&mut self, b: &Body, p: Pt) -> bool {
+        let d = nd();
+        let gmask = self.grip_mask(b);
+        let Some(c) = self.cell_at(p) else { return false };
+        if self.cost_masked(b, gmask, d, c).is_none() {
+            return false;
+        }
+        let key = self.ensure_components(b, gmask);
+        let (comp, main_id) = &self.comps[&key];
+        *main_id != 0 && comp[c] == *main_id
     }
 
     /// O(1) conservative connectivity check between `a` and `goal` for a grounded body `b`
@@ -554,16 +587,16 @@ impl Nav {
         let gmask = self.grip_mask(b);
         let Some(raw_s) = self.cell_at(a) else { return false };
         let s = if b.on.is_none() && self.cost_masked(b, gmask, d, raw_s).is_none() {
-            self.open_near_masked(b, gmask, d, raw_s).unwrap_or(raw_s)
+            self.open_near_masked(b, gmask, d, raw_s, a).unwrap_or(raw_s)
         } else {
             raw_s
         };
-        let Some(t) = self.cell_at(goal).and_then(|c| self.open_near_masked(b, gmask, d, c)) else { return false };
+        let Some(t) = self.cell_at(goal).and_then(|c| self.open_near_masked(b, gmask, d, c, goal)) else { return false };
         if self.cost_masked(b, gmask, d, s).is_none() {
             return true;
         }
         let key = self.ensure_components(b, gmask);
-        let comp = &self.comps[&key];
+        let (comp, _) = &self.comps[&key];
         let cs = comp[s];
         let ct = comp[t];
         cs != 0 && (cs == ct || (cs == u16::MAX && ct == u16::MAX))
@@ -573,9 +606,9 @@ impl Nav {
     pub fn sample_reachable(&mut self, b: &Body, from: Pt, radius: f64, count: usize, rng: &mut Rng) -> Vec<Pt> {
         let d = nd();
         let gmask = self.grip_mask(b);
-        let Some(s) = self.cell_at(from).and_then(|c| self.open_near_masked(b, gmask, d, c)) else { return vec![] };
+        let Some(s) = self.cell_at(from).and_then(|c| self.open_near_masked(b, gmask, d, c, from)) else { return vec![] };
         let key = self.ensure_components(b, gmask);
-        let comp = &self.comps[&key];
+        let (comp, _) = &self.comps[&key];
         let cs = comp[s];
         if cs == 0 {
             return vec![];
@@ -625,16 +658,16 @@ impl Nav {
         // a grounded body hugging a wall, bin, or hedge snaps out of the solid-border cell just
         // like the goal does; only a body perched on top (`b.on.is_some()`) walks along a top
         let s = if b.on.is_none() && self.cost_masked(b, gmask, d, raw_s).is_none() {
-            self.open_near_masked(b, gmask, d, raw_s).unwrap_or(raw_s)
+            self.open_near_masked(b, gmask, d, raw_s, a).unwrap_or(raw_s)
         } else {
             raw_s
         };
-        let t = self.open_near_masked(b, gmask, d, self.cell_at(goal)?)?;
+        let t = self.open_near_masked(b, gmask, d, self.cell_at(goal)?, goal)?;
         // a body standing on what it could not walk onto (a roof, a wall top) walks along it to an edge
         let on_top = self.cost_masked(b, gmask, d, s).is_none();
         if !on_top {
             let key = self.ensure_components(b, gmask);
-            let comp = &self.comps[&key];
+            let (comp, _) = &self.comps[&key];
             let cs = comp[s];
             let ct = comp[t];
             if cs == 0 || ct == 0 || (cs != ct && !(cs == u16::MAX && ct == u16::MAX)) {
@@ -848,8 +881,12 @@ impl Walker {
                     self.failed = true;
                     return None;
                 }
-                let ahead = geom::norm(geom::sub(self.goal, b.p));
-                self.side = geom::mul(geom::perp(ahead), if rng.chance(0.5) { 1.0 } else { -1.0 });
+                let wp = self.path.get(self.next).copied().unwrap_or(self.goal);
+                let ahead = geom::norm(geom::sub(wp, b.p));
+                let sign = if (self.tries % 2 == 0) ^ rng.chance(0.5) { 1.0 } else { -1.0 };
+                let perp = geom::mul(geom::perp(ahead), sign);
+                // on repeated stalls, step slightly back-and-sideways to clear acute corners
+                self.side = if self.tries >= 3 { geom::norm(geom::sub(perp, geom::mul(ahead, 0.6))) } else { perp };
                 self.sidestep = d.replan_s * 0.5;
             }
             self.mark = b.p;

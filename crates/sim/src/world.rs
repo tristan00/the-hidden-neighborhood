@@ -96,6 +96,7 @@ pub struct Agent {
     pub next_call: f64,
     pub next_contact: f64,
     pub next_defence: f64,
+    pub next_gather: f64,
     /// organic behavioral role within its kingdom (forager, warden, ruler)
     pub society_role: kingdom::SocietyRole,
     /// personal standing earned through defending borders, caching food, and winning contests
@@ -284,8 +285,10 @@ pub struct Sim {
     pub(crate) assist_pts: Vec<Pt>,
     /// O(1) resolved ThingDef reference per thing index (eliminates repeated BTreeMap string lookups)
     pub(crate) thing_defs: Vec<&'static act::ThingDef>,
-    /// precomputed seat point per kingdom
+    /// precomputed seat point per kingdom (resolved onto open main-component ground)
     kingdom_seats: Vec<Option<Pt>>,
+    /// precomputed reachable ground entrance point per den (resolved onto open main-component ground)
+    den_spots: Vec<Pt>,
     /// precomputed outer-ring bounding box `[min_x, min_y, max_x, max_y]` per kingdom
     pub(crate) kingdom_bb: Vec<[f64; 4]>,
     /// precomputed outdoor walkway targets (10 m margin) for resident strolls
@@ -598,18 +601,41 @@ impl Sim {
             assist_pts,
             thing_defs,
             kingdom_seats: raw_seats,
+            den_spots: vec![],
             kingdom_bb,
             walkway_spots,
             extra_lights_cache: None,
             target_lux_scratch: Vec::new(),
         };
-        // ensure every kingdom's gathering seat stands on an open, walkable ground cell beside its
-        // den (under-porch and wall-foot dens sit on building edges that would otherwise fail nav)
-        if let Ok(ground_t) = Traits::of("eurasian_badger", 2.0, 1.0) {
-            let resolved: Vec<Option<Pt>> = sim
-                .kingdom_seats
-                .iter()
-                .map(|opt| opt.map(|p| sim.free_spot(p, &ground_t, sim.solids.ground(p))))
+        // resolve every den's ground entrance and every kingdom's gathering seat onto an open,
+        // main-component walkable cell so roof/chimney/burrow/courtyard dens never trap animals
+        let den_raw: Vec<(String, Pt)> = sim.layer.dens.iter().map(|d| (d.species.clone(), d.p)).collect();
+        let mut den_spots = Vec::with_capacity(den_raw.len());
+        let fallback_t = Traits::of("eurasian_badger", 2.0, 1.0).ok();
+        for (species, p) in den_raw {
+            let t = crate::mind::traits::kind_for(&species)
+                .and_then(|k| Traits::of(&k, 2.0, 1.0).ok())
+                .or_else(|| fallback_t.clone());
+            let resolved = match t {
+                Some(tr) => {
+                    let z = sim.solids.ground(p);
+                    sim.free_spot(p, &tr, z, true)
+                }
+                None => p,
+            };
+            den_spots.push(resolved);
+        }
+        sim.den_spots = den_spots;
+        if let Some(ground_t) = fallback_t {
+            let seats = sim.kingdom_seats.clone();
+            let resolved: Vec<Option<Pt>> = seats
+                .into_iter()
+                .map(|opt| {
+                    opt.map(|p| {
+                        let z = sim.solids.ground(p);
+                        sim.free_spot(p, &ground_t, z, true)
+                    })
+                })
                 .collect();
             sim.kingdom_seats = resolved;
         }
@@ -624,39 +650,65 @@ impl Sim {
         // a standard normal draw (Box-Muller) for the body condition
         let normal = (-2.0 * r.f().max(f64::MIN_POSITIVE).ln()).sqrt() * (std::f64::consts::TAU * r.f()).cos();
         let t = Traits::of(kind, age, size_factor(r.f()))?.with_condition(crate::mind::traits::condition_score(normal));
-        // on the ground, out of anything solid
-        let at = self.free_spot(at, &t, self.solids.ground(at));
+        // on the ground, out of anything solid (keep explicit spawn coordinates local; dens & seats
+        // already resolve onto the main open nav component in `Sim::new`)
+        let at = self.free_spot(at, &t, self.solids.ground(at), false);
         let z = self.solids.floor(at, t.radius, self.solids.ground(at) + t.step_up, None).0.max(self.solids.ground(at));
         let mut b = Body::new(t, at, z);
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.range(0.15, 0.65), r.range(0.15, 0.65));
         let mass_step_db = 10.0 * (b.t.mass / crate::senses::def().sound.person_kg).log10();
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false, last_track: None, mass_step_db });
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_call: 0.0, next_contact: 0.0, next_defence: 0.0, next_gather: 0.0, society_role: kingdom::SocietyRole::Forager, prestige: 0, sheltered: false, last_track: None, mass_step_db });
         Ok(id as usize)
     }
 
     /// the nearest spot to `at`, on rings around it, where the body touches nothing and stands on a
-    /// walkable nav cell (so burrow/nest/under dens beside walls or hedges never trap spawned bodies)
-    fn free_spot(&self, at: Pt, t: &Traits, z: f64) -> Pt {
-        let probe = |_: Pt| crate::body::solids::Probe { r: t.radius, z0: z + t.step_up, z1: z + t.height, squeeze: t.squeeze, opens: t.person, enter: false, indoor: None };
+    /// walkable nav cell. When `prefer_main` is true (dens and kingdom seats), prefers the
+    /// neighborhood's main connected nav component so enclosed courtyards and roofs never trap bodies.
+    fn free_spot(&mut self, at: Pt, t: &Traits, z: f64, prefer_main: bool) -> Pt {
         let nav_body = Body::new(t.clone(), at, z);
-        let nav_ok = |p: Pt| self.nav.as_ref().is_none_or(|n| n.cell_at(p).is_some_and(|c| n.cost(&nav_body, c).is_some()));
-        if self.solids.hit(at, &probe(at)).is_none() && !self.solids.in_water(at) && nav_ok(at) {
+        let clear = |solids: &Solids, p: Pt| {
+            let pz = solids.ground(p);
+            let probe = crate::body::solids::Probe { r: t.radius, z0: pz + t.step_up, z1: pz + t.height, squeeze: t.squeeze, opens: t.person, enter: false, indoor: None };
+            solids.hit(p, &probe).is_none() && !solids.in_water(p)
+        };
+        let mut fallback: Option<Pt> = None;
+        let check = |nav: &mut Option<Nav>, solids: &Solids, p: Pt, fallback: &mut Option<Pt>| -> bool {
+            if !clear(solids, p) {
+                return false;
+            }
+            let Some(n) = nav.as_mut() else { return true };
+            if prefer_main {
+                if n.in_main_component(&nav_body, p) {
+                    return true;
+                }
+                if fallback.is_none() && n.cell_at(p).is_some_and(|c| n.cost(&nav_body, c).is_some()) {
+                    *fallback = Some(p);
+                }
+                false
+            } else {
+                n.cell_at(p).is_some_and(|c| n.cost(&nav_body, c).is_some())
+            }
+        };
+        if check(&mut self.nav, &self.solids, at, &mut fallback) {
             return at;
         }
-        let step = (t.radius * 2.0).max(0.25);
-        for ring in 1..=(self.map.meta.half_size / step).ceil().max(1.0) as usize {
+        let step = (t.radius * 2.0).max(if prefer_main { 0.5 } else { 0.25 });
+        let max_r = if prefer_main { self.map.meta.half_size.min(48.0) } else { self.map.meta.half_size };
+        let rings = (max_r / step).ceil().max(1.0) as usize;
+        for ring in 1..=rings {
             let r = step * ring as f64;
-            let n = (std::f64::consts::TAU * r / step).ceil() as usize;
+            let arc = if prefer_main && r > 6.0 { 1.5 } else { step };
+            let n = (std::f64::consts::TAU * r / arc).ceil().max(8.0) as usize;
             for k in 0..n {
                 let a = std::f64::consts::TAU * k as f64 / n as f64;
                 let p = geom::add(at, geom::mul(geom::heading(a), r));
-                if self.solids.hit(p, &probe(p)).is_none() && !self.solids.in_water(p) && nav_ok(p) {
+                if check(&mut self.nav, &self.solids, p, &mut fallback) {
                     return p;
                 }
             }
         }
-        at
+        fallback.unwrap_or(at)
     }
 
     /// the game layer's residents (indoors at home) and an animal at each den, and the spec's bodies
@@ -755,7 +807,8 @@ impl Sim {
                 // grounded free_spot elevation (den.z is already absolute elevation, not a ground offset)
                 let age = self.rng.range(0.6, 5.4);
                 let name = kingdom::wild_name(&species, idx, self.spec.seed);
-                let i = self.add(&kind, "", age, den.p, name)?;
+                let spawn_p = self.den_spot(core).unwrap_or(den.p);
+                let i = self.add(&kind, "", age, spawn_p, name)?;
                 self.agents[i].den = Some(core);
                 self.agents[i].dens = dens;
                 self.agents[i].kingdom = kingdom.or_else(|| kingdom::kingdom_at(&self.layer, den.p));
@@ -1318,6 +1371,12 @@ impl Sim {
     #[inline]
     pub fn kingdom_seat(&self, k: usize) -> Option<Pt> {
         self.kingdom_seats.get(k).copied().flatten()
+    }
+
+    /// precomputed reachable ground entrance of den `d` (falls back to raw den position if unbuilt)
+    #[inline]
+    pub fn den_spot(&self, d: usize) -> Option<Pt> {
+        self.den_spots.get(d).copied().or_else(|| self.layer.dens.get(d).map(|dn| dn.p))
     }
 
     /// precomputed indices of things that can hold food or be tipped (skips doors/static props)

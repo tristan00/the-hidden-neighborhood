@@ -385,9 +385,9 @@ pub fn wild_name(species: &str, idx: usize, seed: u64) -> String {
     let cycle = idx / pool.len();
     match cycle {
         0 => base.clone(),
-        1 => format!("Young {base}"),
-        2 => format!("Old {base}"),
-        3 => format!("Grey {base}"),
+        1 => format!("Dark {base}"),
+        2 => format!("Swift {base}"),
+        3 => format!("Bright {base}"),
         _ => format!("{base} {}", cycle + 1),
     }
 }
@@ -589,9 +589,10 @@ pub fn chronicle(sim: &mut Sim, kind: &'static str, text: String) {
         !name.is_empty() && text.contains(name.as_str())
     });
     let quiet_s = match kind {
-        "standoff" if !involves_player => 60.0,
-        "skirmish" if !involves_player => 45.0,
-        "border" if !involves_player => 180.0,
+        "standoff" if !involves_player => 120.0,
+        "skirmish" if !involves_player => 90.0,
+        "grudge" if !involves_player => 180.0,
+        "border" if !involves_player => 240.0,
         _ => 0.0,
     };
     let suppressed = quiet_s > 0.0
@@ -622,10 +623,11 @@ pub fn at_concealed_den(sim: &Sim, i: usize) -> bool {
         .iter()
         .copied()
         .chain(a.den)
-        .filter_map(|d| sim.layer.dens.get(d))
-        .any(|dn| {
-            let dx = dn.p[0] - p[0];
-            let dy = dn.p[1] - p[1];
+        .filter_map(|d| sim.layer.dens.get(d).map(|dn| (d, dn)))
+        .any(|(d, dn)| {
+            let spot = sim.den_spot(d).unwrap_or(dn.p);
+            let dx = spot[0] - p[0];
+            let dy = spot[1] - p[1];
             dx * dx + dy * dy <= r2 && concealed.iter().any(|k| k == &dn.kind)
         })
 }
@@ -847,6 +849,21 @@ pub fn call_kin(sim: &mut Sim, i: usize, explicit_threat: Option<u32>, force: bo
     if !force && now < sim.agents[i].next_call {
         return false;
     }
+    // avoid multiple kin dogpiling autonomous rally calls on the same second
+    if !force {
+        if let Some(k) = sim.agents[i].kingdom {
+            let p = sim.agents[i].body.p;
+            let r2 = d.rally_m * d.rally_m;
+            if sim.noises.iter().any(|n| {
+                n.kind == NoiseKind::Call
+                    && n.kingdom == Some(k)
+                    && now - n.t <= 20.0
+                    && (n.p[0] - p[0]).powi(2) + (n.p[1] - p[1]).powi(2) <= r2
+            }) {
+                return false;
+            }
+        }
+    }
     let s = &crate::senses::def().sound;
     let a = &sim.agents[i];
     let base_db = s.vocal.get(&a.body.t.kind).copied().unwrap_or(s.vocal["default"]);
@@ -984,9 +1001,10 @@ pub fn spot_risk(sim: &Sim, i: usize, p: Pt) -> f64 {
     risk
 }
 
-/// alert awake defenders of kingdom `rk` within range of `p` about `challenger`, and have the
-/// closest aware defender emit a kin rally call (respecting `call_cooldown_s`)
-fn alert_defenders(sim: &mut Sim, rk: usize, challenger_idx: usize, p: Pt, max_dist: Option<f64>) {
+/// alert awake defenders of kingdom `rk` within range of `p` about `challenger`. When `rally` is
+/// true (seat claim or cache raid), the closest aware defender also emits a kin rally call; routine
+/// border overmarks only raise local defenders' awareness without pulling the whole band off errands.
+fn alert_defenders(sim: &mut Sim, rk: usize, challenger_idx: usize, p: Pt, max_dist: Option<f64>, rally: bool) {
     let d = def();
     let challenger_id = sim.agents[challenger_idx].id;
     let mut caller: Option<(usize, f64)> = None;
@@ -999,7 +1017,7 @@ fn alert_defenders(sim: &mut Sim, rk: usize, challenger_idx: usize, p: Pt, max_d
         if dist <= lim {
             let entry = sim.agents[j].mind.aware.entry(challenger_id).or_insert(0.0);
             *entry = entry.max(d.alarm_aware);
-            if caller.is_none_or(|(_, bd)| dist < bd) {
+            if rally && caller.is_none_or(|(_, bd)| dist < bd) {
                 caller = Some((j, dist));
             }
         }
@@ -1009,8 +1027,9 @@ fn alert_defenders(sim: &mut Sim, rk: usize, challenger_idx: usize, p: Pt, max_d
     }
 }
 
-/// whether agent `i` is off its scent-marking cooldown at its current position (overmarking a
-/// rival mark or contesting/reclaiming a seat only waits a brief 15 s floor)
+/// whether agent `i` is off its scent-marking cooldown at its current position (the player contesting
+/// a rival mark/seat, or any defender reclaiming its own contested seat, only waits a 15 s floor;
+/// routine AI border marking respects the full `mark_cooldown_s` to prevent border ping-pong)
 pub fn can_mark_here(sim: &Sim, i: usize) -> bool {
     let d = def();
     let now = sim.now();
@@ -1020,10 +1039,20 @@ pub fn can_mark_here(sim: &Sim, i: usize) -> bool {
         return true;
     }
     let p = a.body.p;
-    let active_contest = sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, p) <= d.contest_m)
-        || (0..sim.kingdoms.len()).any(|rk| rk != k && sim.kingdom_seat(rk).is_some_and(|s| geom::dist(s, p) <= d.contest_m));
     let floor_ready = now >= a.next_mark - (d.mark_cooldown_s - 15.0).max(0.0);
-    active_contest && floor_ready
+    if !floor_ready {
+        return false;
+    }
+    let reclaiming_seat = seat_contested(sim, k).is_some()
+        && sim.kingdom_seat(k).is_some_and(|s| geom::dist(s, p) <= d.contest_m);
+    if reclaiming_seat {
+        return true;
+    }
+    if Some(i) == sim.player {
+        return sim.marks.iter().any(|m| m.kingdom != k && geom::dist(m.p, p) <= d.contest_m)
+            || (0..sim.kingdoms.len()).any(|rk| rk != k && sim.kingdom_seat(rk).is_some_and(|s| geom::dist(s, p) <= d.contest_m));
+    }
+    false
 }
 
 /// deposit a territory scent mark at agent `i`'s position; overmarks any rival mark within
@@ -1082,9 +1111,9 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
             }
         }
         award_prestige(sim, i, overmarked.len() as i32);
-        // alert nearby awake defenders of each overmarked rival kingdom through the unified defender path
+        // alert nearby awake defenders locally without dragging the whole band into a mass rally
         for &rival in &noted_rivals {
-            alert_defenders(sim, rival, i, p, None);
+            alert_defenders(sim, rival, i, p, None, false);
         }
     }
     // check whether this mark contests a rival kingdom's seat or reclaims our own contested seat
@@ -1098,7 +1127,7 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
         award_prestige(sim, i, 4);
         let rname = name_of(&sim.layer, rk).to_string();
         chronicle(sim, "seat", format!("{agent_name} claims {rname}'s seat for {my_name}"));
-        alert_defenders(sim, rk, i, p, Some(d.rally_m));
+        alert_defenders(sim, rk, i, p, Some(d.rally_m), true);
     } else if reclaimed_own_seat {
         award_prestige(sim, i, 4);
         for j in 0..sim.agents.len() {
@@ -1171,9 +1200,9 @@ pub fn at_friendly_den(sim: &Sim, i: usize) -> bool {
     let reach = def().stash_reach_m;
     let r2 = reach * reach;
     let p = a.body.p;
-    a.dens.iter().filter_map(|&d| sim.layer.dens.get(d)).any(|d| {
-        let dx = p[0] - d.p[0];
-        let dy = p[1] - d.p[1];
+    a.dens.iter().filter_map(|&d| sim.den_spot(d)).any(|spot| {
+        let dx = p[0] - spot[0];
+        let dy = p[1] - spot[1];
         dx * dx + dy * dy <= r2
     })
 }
@@ -1286,25 +1315,43 @@ pub fn rival_stash_near(sim: &Sim, i: usize) -> Option<usize> {
 }
 
 /// best reachable, risk-evaluated rival kingdom seat with a stocked food stash (for autonomous raiding)
-pub fn find_rival_stash(sim: &Sim, i: usize) -> Option<Pt> {
-    let a = &sim.agents[i];
-    let my_k = a.kingdom?;
-    let p = a.body.p;
-    let d = def();
-    let max_m = d.patrol_m * 1.5;
-    (0..sim.kingdoms.len())
-        .filter(|&k| k != my_k && sim.kingdoms[k].stash > 0)
-        .filter_map(|k| {
-            let s = sim.kingdom_seat(k)?;
+pub fn find_rival_stash(sim: &mut Sim, i: usize) -> Option<Pt> {
+    let mut nav = sim.nav.take();
+    let res = {
+        let a = &sim.agents[i];
+        let Some(my_k) = a.kingdom else {
+            sim.nav = nav;
+            return None;
+        };
+        let p = a.body.p;
+        let d = def();
+        let max_m = d.patrol_m * 1.5;
+        let mut best: Option<(f64, Pt)> = None;
+        for k in 0..sim.kingdoms.len() {
+            if k == my_k || sim.kingdoms[k].stash == 0 {
+                continue;
+            }
+            let Some(s) = sim.kingdom_seat(k) else { continue };
             let dist = geom::dist(p, s);
             if dist > max_m {
-                return None;
+                continue;
+            }
+            if !nav.as_mut().is_none_or(|n| n.can_reach(&a.body, p, s)) {
+                continue;
             }
             let risk = spot_risk(sim, i, s);
-            (risk < 1.0).then_some((s, dist + risk * d.risk_weight_m))
-        })
-        .min_by(|x, y| x.1.total_cmp(&y.1))
-        .map(|(s, _)| s)
+            if risk >= 1.0 {
+                continue;
+            }
+            let sc = dist + risk * d.risk_weight_m;
+            if best.as_ref().is_none_or(|(b, _)| sc < *b) {
+                best = Some((sc, s));
+            }
+        }
+        best.map(|(_, s)| s)
+    };
+    sim.nav = nav;
+    res
 }
 
 /// raid one portion from rival kingdom `rival`'s seat cache (either into cargo or eaten directly),
@@ -1355,7 +1402,7 @@ pub fn raid_stash(sim: &mut Sim, i: usize, rival: usize, carry: bool) -> bool {
         None,
         "rummage",
     ));
-    alert_defenders(sim, rival, i, p, None);
+    alert_defenders(sim, rival, i, p, None, true);
     award_prestige(sim, i, 2);
     let aname = sim.agents[i].name.clone();
     let rname = name_of(&sim.layer, rival).to_string();
@@ -1450,11 +1497,10 @@ pub fn retreat_from(sim: &mut Sim, victim: usize, attacker: usize) {
             sim.agents[victim]
                 .dens
                 .iter()
-                .filter_map(|&d| sim.layer.dens.get(d))
-                .min_by(|a, b| geom::dist(sim.agents[victim].body.p, a.p).total_cmp(&geom::dist(sim.agents[victim].body.p, b.p)))
-                .map(|d| d.p)
+                .filter_map(|&d| sim.den_spot(d))
+                .min_by(|a, b| geom::dist(sim.agents[victim].body.p, *a).total_cmp(&geom::dist(sim.agents[victim].body.p, *b)))
         })
-        .or_else(|| sim.agents[victim].den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
+        .or_else(|| sim.agents[victim].den.and_then(|d| sim.den_spot(d)))
         .unwrap_or(sim.agents[victim].base);
     let o = &mut sim.agents[victim];
     let victim_p = o.body.p;
@@ -1674,8 +1720,18 @@ pub fn impression(sim: &Sim, observer: usize, subject: usize) -> String {
     let body = if o.body.t.person {
         "glances in your direction"
     } else if same_k {
-        if o.society_role == SocietyRole::Ruler {
+        if sub.society_role == SocietyRole::Ruler {
+            match o.body.t.kind.as_str() {
+                "european_hedgehog" => "flattens its spines and yields the path to its leader",
+                "eurasian_badger" => "dips its striped head in quiet deference to its leader",
+                "red_fox" => "lowers its ears and brush, deferring to its leader",
+                "red_squirrel" | "grey_squirrel" | "fox_squirrel" => "gives a soft chirp and steps aside for its leader",
+                _ => "dips its head and yields the path to its leader",
+            }
+        } else if o.society_role == SocietyRole::Ruler {
             "holds its ground calmly, watching over the band"
+        } else if sub.society_role == SocietyRole::Warden && o.society_role == SocietyRole::Forager {
+            "glances over with quiet respect for a border warden"
         } else {
             match o.body.t.kind.as_str() {
                 "european_hedgehog" => "huffs softly, spines lying flat beside kin",
@@ -2560,13 +2616,13 @@ mod tests {
         // Mark thing 0's area as a remembered danger spot for West Ward -> raccoon avoids thing 0 and picks safe home thing 1
         let until = sim.now() + 3600.0;
         record_danger(&mut sim, 0, [-20.0, 0.0], until, 1.5);
-        assert_eq!(crate::act::find_food(&sim, 0), Some(Target::Thing(1)), "forager should avoid dangerous spot and pick safe home-turf food");
+        assert_eq!(crate::act::find_food(&mut sim, 0), Some(Target::Thing(1)), "forager should avoid dangerous spot and pick safe home-turf food");
 
         // Deplete all West Ward food -> hungry forager expands search across border to East Ward bin (thing 2, 40 m away)
         sim.things[0].food = 0;
         sim.things[1].food = 0;
         sim.agents[0].vitals.hunger = 0.75;
-        assert_eq!(crate::act::find_food(&sim, 0), Some(Target::Thing(2)), "scarcity on home turf should push hungry forager across border");
+        assert_eq!(crate::act::find_food(&mut sim, 0), Some(Target::Thing(2)), "scarcity on home turf should push hungry forager across border");
     }
 
     #[test]
@@ -2596,7 +2652,7 @@ mod tests {
         assert_eq!(sim.things[1].indoor, None, "home_bin must remain outdoor");
         // Outdoor rat right next to indoor worktop cannot eat it through the wall, and finds the elevated outdoor home_bin instead
         assert!(!crate::act::eat(&mut sim, p, 0), "outdoor animal must not eat indoor worktop through a wall");
-        assert_eq!(crate::act::find_food(&sim, p), Some(Target::Thing(1)), "climbing rat should find elevated outdoor home_bin");
+        assert_eq!(crate::act::find_food(&mut sim, p), Some(Target::Thing(1)), "climbing rat should find elevated outdoor home_bin");
         // Moving beside the elevated outdoor home_bin lets the rat eat from it
         sim.agents[p].body.p = [-22.0, 0.0];
         assert!(crate::act::eat(&mut sim, p, 1), "climbing rat should reach outdoor home_bin on elevated terrain");
@@ -2878,5 +2934,50 @@ mod tests {
         sim.agents[p].next_mark = sim.now() + 50.0; // > 15 s after previous mark, still inside 120 s routine cooldown
         assert!(can_mark_here(&sim, p), "overmarking a rival mark should be allowed after the 15 s floor");
         assert!(deposit_mark(&mut sim, p));
+    }
+
+    #[test]
+    fn wave11_ruler_deference_kin_gift_and_ai_overmark_pacing() {
+        let (map, layer) = two_kingdom_world();
+        let spec = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 114,
+            player: Some(Spawn { kind: "raccoon".into(), at: [-20.0, 0.0], age: 2.0, name: "you".into(), goal: None, gait: None }),
+            ..Spec::default()
+        };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        let p = sim.player.unwrap();
+        // Routine AI border overmarking respects full cooldown (prevents border ping-pong), while player still gets snappy contest override
+        sim.agents[2].body.p = [8.0, 0.0];
+        assert!(deposit_mark(&mut sim, 2));
+        sim.agents[0].body.p = [8.0, 0.0];
+        sim.agents[0].next_mark = sim.now() + 50.0;
+        assert!(!can_mark_here(&sim, 0), "AI routine border overmark must respect full mark cooldown");
+
+        // Sharing food with same-kingdom kin builds respect (prestige)
+        let before_p = sim.agents[p].prestige;
+        sim.agents[p].body.p = [-22.0, 0.0];
+        sim.agents[p].cargo = 1;
+        sim.agents[p].cargo_kcal = 250.0;
+        sim.step(&[Command::Drop]);
+        assert!(!sim.drops.is_empty());
+        sim.agents[0].body.p = [-22.0, 0.0];
+        sim.agents[0].vitals.hunger = 0.7;
+        sim.agents[0].next_eat = 0.0;
+        assert!(crate::act::eat_drop(&mut sim, 0, 0));
+        assert!(sim.agents[p].prestige > before_p, "sharing food with kin should earn quiet respect");
+
+        // When player rises to Ruler, kin express naturalistic deference in body-language impressions
+        sim.agents[p].society_role = SocietyRole::Ruler;
+        sim.agents[0].society_role = SocietyRole::Forager;
+        sim.agents[0].mind.react = None;
+        sim.agents[0].mind.threat = None;
+        let imp = impression(&sim, 0, p);
+        assert!(imp.contains("leader"), "kin should express deference to their leader, got: {imp}");
+
+        // Unique naturalistic names across 100+ animals without fake "Young" age prefixes
+        let names: std::collections::BTreeSet<String> = (0..100).map(|idx| wild_name("brown_rat", idx, 1)).collect();
+        assert_eq!(names.len(), 100, "first 100 animals should have unique names");
+        assert!(names.iter().all(|n| !n.starts_with("Young ")), "names should not use age-inaccurate Young prefix");
     }
 }

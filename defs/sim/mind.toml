@@ -216,6 +216,30 @@ gait = "run"
 pose = "stand"
 secs = [600.0, 1800.0]
 
+[[activity]]
+name = "dog_out"
+who = ["dog"]
+when = "hours"
+hours = [7.5, 11.0]
+share = 0.65
+dry = true
+target = "yard"
+gait = "walk"
+pose = "sniff"
+secs = [300.0, 900.0]
+
+[[activity]]
+name = "errand"
+who = ["adult", "senior"]
+when = "hours"
+hours = [8.0, 20.0]
+share = 0.35
+dry = true
+target = "walkway"
+gait = "walk"
+pose = "stand"
+secs = [60.0, 240.0]
+
 # kingdom routines (GAM236; no route is planned: each is a place picked when the routine starts):
 # an animal walks its kingdom's border in the first hours of the night and visits a latrine at its
 # edge (urban foxes and badgers mark territory edges with scent and latrines: Macdonald 1979, "Some
@@ -225,12 +249,12 @@ secs = [600.0, 1800.0]
 name = "gather"
 who = ["animal"]
 when = "active_hours"
-hours = [0.0, 0.5]
-share = 0.5
+hours = [0.0, 0.75]
+share = 0.65
 target = "meet"
 gait = "walk"
 pose = "sniff"
-secs = [240.0, 480.0]
+secs = [150.0, 240.0]
 
 [[activity]]
 name = "border_walk"
@@ -260,9 +284,9 @@ name = "raid"
 who = ["animal"]
 when = "active_hours"
 hours = [22.0, 3.0]
-share = 0.3
+share = 0.45
 target = "rival_stash"
-gait = "walk"
+gait = "sneak"
 pose = "sniff"
 secs = [10.0, 20.0]
 

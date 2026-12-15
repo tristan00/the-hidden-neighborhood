@@ -24,7 +24,7 @@ max_stash = 24
 drop_hours = 6.0
 # how long a buried scatter-cache lasts (hours) and the soft ground surfaces diggers can cache in
 buried_hours = 24.0
-soft_surfaces = ["", "grass", "bare", "soil", "turf"]
+soft_surfaces = ["", "grass", "bare", "soil", "turf", "forest_floor", "tree_pit"]
 # maximum dropped food morsels (exposed + buried caches) lying in the world at once
 max_drops = 64
 
@@ -124,7 +124,8 @@ track_step_m = 6.0
 track_mins = 30.0
 max_tracks = 192
 
-# naturalistic individual names (deterministic per animal, Watership Down tone)
+# naturalistic individual names (deterministic per animal, Watership Down tone — 128 unique names
+# so every animal on a ~600 m neighborhood map has a distinct identity without age-inaccurate prefixes)
 names = [
   "Bramble", "Cinder", "Moss", "Thistle", "Rowan", "Hazel", "Clover", "Pip",
   "Sorrel", "Briar", "Wren", "Sedge", "Ash", "Fern", "Burdock", "Alder",
@@ -132,4 +133,14 @@ names = [
   "Chestnut", "Frost", "Amber", "Sage", "Pine", "Russet", "Meadow", "Flint",
   "Ivy", "Heather", "Maple", "Oak", "Cedar", "Rook", "Juniper", "Sparrow",
   "Lichen", "Mallow", "Bracken", "Teasel", "Yarrow", "Tansy", "Lark", "Acorn",
+  "Hawthorn", "Beech", "Elder", "Broom", "Fennel", "Dock", "Vetch", "Thyme",
+  "Laurel", "Poplar", "Aspen", "Elm", "Holly", "Spindle", "Hornbeam", "Dogwood",
+  "Buckthorn", "Sloe", "Bilberry", "Dewberry", "Crowfoot", "Speedwell", "Campion", "Stitchwort",
+  "Crane", "Pipit", "Linnet", "Finch", "Thrush", "Starling", "Magpie", "Jackdaw",
+  "Jay", "Kestrel", "Merlin", "Swift", "Martin", "Swallow", "Curlew", "Plover",
+  "Teal", "Heron", "Bittern", "Shale", "Chalk", "Marl", "Peat", "Loam",
+  "Drift", "Mist", "Dew", "Rime", "Gale", "Gust", "Brook", "Beck",
+  "Tarn", "Fen", "Marsh", "Moor", "Heath", "Copse", "Dell", "Glen",
+  "Crag", "Tor", "Ridge", "Cairn", "Hollow", "Warren", "Furze", "Knot",
+  "Sprig", "Burr", "Cone", "Husk", "Twig", "Bark", "Root", "Quince",
 ]

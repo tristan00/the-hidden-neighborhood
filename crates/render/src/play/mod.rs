@@ -278,9 +278,9 @@ fn open_camera_yaw(map: &map::schema::Map, at: [f64; 2], pref_dir: Option<[f64; 
         let ang = std::f64::consts::TAU * k as f64 / 16.0;
         let d = [ang.cos(), ang.sin()];
         let fwd = ray_clear(map, at, d, 10.5, 1.5);
-        let back = if check_back { ray_clear(map, at, [-d[0], -d[1]], 3.2, 0.4) * 3.0 } else { 0.0 };
+        let back = if check_back { ray_clear(map, at, [-d[0], -d[1]], 3.2, 0.4) * 1.4 } else { 0.0 };
         let align = pref_dir.map_or(0.0, |h| (d[0] * h[0] + d[1] * h[1]).max(0.0) * 1.5);
-        let score = fwd + back + align;
+        let score = fwd * 2.0 + back + align;
         if score > best_score {
             best_score = score;
             best_dir = d;
@@ -485,22 +485,17 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     let mut explored = explore::Explored::new(map.meta.half_size, d.explore_cell);
     let mut rec = Recorder::of(map, layer, files.clone(), spec)?;
     rec.sim.watch = true;
-    // a wild player already knows its own home ward (its kingdom's seat, dens, and starting
-    // frontier marks), while rival territories remain shrouded in fog until scouted
+    // a wild player already knows its own home ward (its kingdom's seat and dens), while rival
+    // territories remain shrouded in fog until scouted
     if let Some(ki) = rec.sim.player.and_then(|i| rec.sim.agents[i].kingdom) {
         if let Some(seat) = rec.sim.kingdom_seat(ki) {
             explored.see(seat, d.explore_m * 1.8);
         }
         for a in &rec.sim.agents {
             if a.kingdom == Some(ki) {
-                if let Some(dn) = a.den.and_then(|di| rec.sim.layer.dens.get(di)) {
-                    explored.see(dn.p, d.explore_m * 1.1);
+                if let Some(dp) = a.den.and_then(|di| rec.sim.den_spot(di)) {
+                    explored.see(dp, d.explore_m * 0.9);
                 }
-            }
-        }
-        for m in &rec.sim.marks {
-            if m.kingdom == ki {
-                explored.see(m.p, d.explore_m * 0.7);
             }
         }
     }
