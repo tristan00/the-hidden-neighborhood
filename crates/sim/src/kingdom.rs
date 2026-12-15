@@ -95,6 +95,11 @@ pub struct Def {
     pub patrol_m: f64,
     pub concealed_dens: Vec<String>,
     pub max_chronicle: usize,
+    pub animal_smell_scale: f64,
+    pub animal_smell_rate: f64,
+    pub track_step_m: f64,
+    pub track_mins: f64,
+    pub max_tracks: usize,
     pub names: Vec<String>,
 }
 
@@ -228,6 +233,27 @@ impl DroppedFood {
     }
 }
 
+/// a fading paw-track trace left outdoors by a moving wild animal
+#[derive(Clone, Debug, Serialize)]
+pub struct TrackMark {
+    pub p: Pt,
+    pub yaw: f64,
+    pub species: String,
+    pub kingdom: Option<usize>,
+    pub at: f64,
+}
+
+impl TrackMark {
+    /// current freshness in 0..=1, fading linearly over `track_mins`
+    pub fn strength(&self, now: f64) -> f64 {
+        let life = def().track_mins * 60.0;
+        if life <= 0.0 {
+            return 0.0;
+        }
+        (1.0 - (now - self.at).max(0.0) / life).clamp(0.0, 1.0)
+    }
+}
+
 /// whether point `p` lies inside any polygon ring set (outer ring with optional holes)
 pub fn in_rings(p: Pt, rings: &[Vec<Pt>]) -> bool {
     let Some(outer) = rings.first() else { return false };
@@ -248,6 +274,14 @@ pub fn nearest_kingdom(layer: &GameLayer, p: Pt) -> Option<usize> {
         .filter_map(|k| seat_of(layer, k).map(|s| (k, geom::dist(p, s))))
         .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
         .map(|(k, _)| k)
+}
+
+#[inline]
+fn in_ward(sim: &Sim, k: usize, p: Pt) -> bool {
+    sim.layer.kingdoms.get(k).is_some_and(|kg| {
+        let bb = sim.kingdom_bb.get(k).copied().unwrap_or([f64::MIN, f64::MIN, f64::MAX, f64::MAX]);
+        p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3] && in_rings(p, &kg.rings)
+    })
 }
 
 /// the kingdom that dynamically controls `p`: the strongest active scent mark within
@@ -271,12 +305,12 @@ pub fn controller_at(sim: &Sim, p: Pt) -> Option<usize> {
         })
         .max_by(|a, b| a.1.total_cmp(&b.1).then(b.2.total_cmp(&a.2)).then(b.0.cmp(&a.0)))
         .map(|(k, _, _)| k);
-    claimed.or_else(|| {
-        sim.layer.kingdoms.iter().enumerate().position(|(k, kg)| {
-            let bb = sim.kingdom_bb.get(k).copied().unwrap_or([f64::MIN, f64::MIN, f64::MAX, f64::MAX]);
-            p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3] && in_rings(p, &kg.rings)
-        })
-    })
+    claimed.or_else(|| (0..sim.layer.kingdoms.len()).find(|&k| in_ward(sim, k, p)))
+}
+
+/// whether kingdom `k` defends point `p`: either actively controlled by `k`'s scent OR inside `k`'s home ward
+pub fn defends_at(sim: &Sim, k: usize, p: Pt) -> bool {
+    controller_at(sim, p) == Some(k) || in_ward(sim, k, p)
 }
 
 /// 1-based rank of kingdom `k` by influence (descending, ties broken by kingdom index)
@@ -614,17 +648,49 @@ pub fn seat_of(layer: &GameLayer, k: usize) -> Option<Pt> {
     Some(best_den.map_or(centre, |d| d.p))
 }
 
-/// prune expired scent marks, spoiled dropped/buried food, and expired spatial danger spots
+/// prune expired scent marks, spoiled dropped/buried food, faded paw tracks, and expired danger spots
 pub fn prune(sim: &mut Sim) {
     let now = sim.now();
     let d = def();
     let mark_life = d.mark_hours * Clock::hour_secs();
     let drop_life = d.drop_hours * Clock::hour_secs();
     let buried_life = d.buried_hours * Clock::hour_secs();
+    let track_life = d.track_mins * 60.0;
     sim.marks.retain(|m| now - m.at < mark_life);
     sim.drops.retain(|dr| now - dr.at < if dr.buried { buried_life } else { drop_life });
+    sim.tracks.retain(|tr| now - tr.at < track_life);
     for st in &mut sim.kingdoms {
         st.dangers.retain(|sp| sp.until > now);
+    }
+}
+
+/// record a fading outdoor paw track once wild agent `i` has moved `track_step_m` from its last print
+pub fn record_track(sim: &mut Sim, i: usize) {
+    let d = def();
+    if d.max_tracks == 0 {
+        return;
+    }
+    let a = &sim.agents[i];
+    if !a.role.is_empty() || a.body.t.person || a.body.indoor.is_some() || a.body.mode != crate::body::Mode::Ground || a.body.on.is_some() {
+        return;
+    }
+    let p = a.body.p;
+    if let Some(prev) = a.last_track {
+        let dx = p[0] - prev[0];
+        let dy = p[1] - prev[1];
+        if dx * dx + dy * dy < d.track_step_m * d.track_step_m {
+            return;
+        }
+    }
+    let now = sim.now();
+    let yaw = a.body.yaw;
+    let species = a.body.t.kind.clone();
+    let kingdom = a.kingdom;
+    sim.agents[i].last_track = Some(p);
+    sim.tracks.push(TrackMark { p, yaw, species, kingdom, at: now });
+    if sim.tracks.len() > d.max_tracks {
+        let excess = sim.tracks.len() - d.max_tracks;
+        sim.tracks.drain(..excess);
     }
 }
 
@@ -824,16 +890,9 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
             }
         }
         award_prestige(sim, i, overmarked.len() as i32);
-        // nearby awake rivals smelling the fresh overmark become aware of the challenger
-        for j in 0..sim.agents.len() {
-            if j == i || !sim.agents[j].present || is_asleep(sim, j) {
-                continue;
-            }
-            let o = &mut sim.agents[j];
-            if o.kingdom.is_some_and(|ok| overmarked.contains(&ok)) && geom::dist(o.body.p, p) <= o.body.t.smell * d.mark_smell_scale {
-                let entry = o.mind.aware.entry(by).or_insert(0.0);
-                *entry = entry.max(d.alarm_aware);
-            }
+        // alert nearby awake defenders of each overmarked rival kingdom through the unified defender path
+        for &rival in &noted_rivals {
+            alert_defenders(sim, rival, i, p, None);
         }
     }
     // check whether this mark contests a rival kingdom's seat or reclaims our own contested seat
@@ -1007,18 +1066,23 @@ pub fn rival_stash_near(sim: &Sim, i: usize) -> Option<usize> {
         .map(|(k, _)| k)
 }
 
-/// nearest rival kingdom seat with a stocked food stash (for autonomous raiding)
+/// best reachable, risk-evaluated rival kingdom seat with a stocked food stash (for autonomous raiding)
 pub fn find_rival_stash(sim: &Sim, i: usize) -> Option<Pt> {
     let a = &sim.agents[i];
     let my_k = a.kingdom?;
     let p = a.body.p;
+    let d = def();
+    let max_m = d.patrol_m * 1.5;
     (0..sim.kingdoms.len())
         .filter(|&k| k != my_k && sim.kingdoms[k].stash > 0)
         .filter_map(|k| {
             let s = sim.kingdom_seats.get(k).copied().flatten()?;
-            let dx = p[0] - s[0];
-            let dy = p[1] - s[1];
-            Some((s, dx * dx + dy * dy))
+            let dist = geom::dist(p, s);
+            if dist > max_m {
+                return None;
+            }
+            let risk = spot_risk(sim, i, s);
+            (risk < 1.0).then_some((s, dist + risk * d.risk_weight_m))
         })
         .min_by(|x, y| x.1.total_cmp(&y.1))
         .map(|(s, _)| s)
@@ -1336,6 +1400,54 @@ pub fn greet_kin(sim: &mut Sim, a: usize, b: usize) {
             *entry = entry.max(d.alarm_aware);
         }
     }
+}
+
+/// species-grounded unspoken body-language impression of `observer` reacting to `subject`
+pub fn impression(sim: &Sim, observer: usize, subject: usize) -> String {
+    let o = &sim.agents[observer];
+    let sub = &sim.agents[subject];
+    let who = if o.name.is_empty() { o.body.t.kind.clone() } else { format!("{} ({})", o.name, o.body.t.kind) };
+    let same_k = sub.kingdom.is_some() && sub.kingdom == o.kingdom;
+    let att_tag = if o.role.is_empty() && !o.body.t.person && !same_k {
+        format!(" [{}]", attitude(sim, observer, sub.id).label())
+    } else {
+        String::new()
+    };
+    if o.mind.threat == Some(sub.id) {
+        return format!("{who}{att_tag} flattens its ears and bolts for cover");
+    }
+    if let Some(r) = o.mind.react.as_ref().filter(|r| r.at == sub.id) {
+        let body = match r.does.as_str() {
+            "warn" => {
+                let kname = o.kingdom.map_or("its turf", |k| name_of(&sim.layer, k));
+                if matches!(o.body.t.kind.as_str(), "striped_skunk" | "cat" | "virginia_opossum") {
+                    format!("arches its back and hisses, warning you off {kname}'s border")
+                } else {
+                    format!("bristles and stamps, warning you off {kname}'s border")
+                }
+            }
+            "chase" => "lunges toward you, ears pinned back!".into(),
+            "stalk" => "crouches low and creeps closer, eyes locked on you".into(),
+            "greet" => "trots over, touching noses warmly".into(),
+            "shoo" => "waves and shouts to drive you away".into(),
+            "look" => "turns to watch you closely".into(),
+            other => format!("reacts ({other})"),
+        };
+        return format!("{who}{att_tag} {body}");
+    }
+    let body = if o.body.t.person {
+        "glances in your direction"
+    } else if same_k {
+        "recognizes kin with a relaxed flick of the ears"
+    } else {
+        match attitude(sim, observer, sub.id) {
+            Attitude::Greeting => "recognizes a friend, posture relaxed",
+            Attitude::Ignoring => "glances over, then calmly ignores you",
+            Attitude::Grudge => "stiffens, remembering an old clash",
+            Attitude::Warning => "freezes briefly, watching warily",
+        }
+    };
+    format!("{who}{att_tag} {body}")
 }
 
 /// describe the territory a point lies in relative to `my_kingdom` (reflecting active scent claims)
@@ -2045,5 +2157,147 @@ mod tests {
         sim.things[1].food = 0;
         sim.agents[0].vitals.hunger = 0.75;
         assert_eq!(crate::act::find_food(&sim, 0), Some(Target::Thing(2)), "scarcity on home turf should push hungry forager across border");
+    }
+
+    #[test]
+    fn indoor_things_isolated_and_elevated_outdoor_things_reachable() {
+        let (mut map, mut layer) = two_kingdom_world();
+        // Elevated 12 m plateau terrain with an indoor worktop (building 0) right beside an outdoor home_bin
+        map.terrain = Some(map::schema::Terrain { cell: 20.0, x0: -80.0, y0: -80.0, nx: 9, ny: 9, z: vec![12.0; 81], ..Default::default() });
+        map.interiors = vec![map::layers::Interior { building: 0, levels: vec![], filled_by: String::new() }];
+        for d in &mut layer.dens {
+            d.z = 12.0;
+        }
+        layer.things = vec![
+            // Thing 0: indoor worktop inside building 0 at [-24.5, 0.0] (right beside outdoor animal)
+            Thing { kind: "worktop".into(), p: [-24.5, 0.0], z: 12.0, facing: None, home: None, from: "interior:0/0/furniture:0".into(), state: String::new(), stock: 0.5, range: 0.0, cone: 0.0, at: None },
+            // Thing 1: outdoor home_bin on the 12 m plateau at [-22.0, 0.0]
+            Thing { kind: "home_bin".into(), p: [-22.0, 0.0], z: 12.0, facing: None, home: None, from: String::new(), state: String::new(), stock: 1.0, range: 0.0, cone: 0.0, at: None },
+        ];
+        let spec = Spec {
+            start: "2026-06-15 15:00:00".into(),
+            seed: 105,
+            player: Some(Spawn { kind: "brown_rat".into(), at: [-24.4, 0.0], age: 2.0, name: "rat".into(), goal: None, gait: None }),
+            ..Spec::default()
+        };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        let p = sim.player.unwrap();
+        assert_eq!(sim.things[0].indoor, Some(0), "interior worktop must be tagged indoor");
+        assert_eq!(sim.things[1].indoor, None, "home_bin must remain outdoor");
+        // Outdoor rat right next to indoor worktop cannot eat it through the wall, and finds the elevated outdoor home_bin instead
+        assert!(!crate::act::eat(&mut sim, p, 0), "outdoor animal must not eat indoor worktop through a wall");
+        assert_eq!(crate::act::find_food(&sim, p), Some(Target::Thing(1)), "climbing rat should find elevated outdoor home_bin");
+        // Moving beside the elevated outdoor home_bin lets the rat eat from it
+        sim.agents[p].body.p = [-22.0, 0.0];
+        assert!(crate::act::eat(&mut sim, p, 1), "climbing rat should reach outdoor home_bin on elevated terrain");
+    }
+
+    #[test]
+    fn diurnal_active_hours_routines_and_mixed_schedule_gathering() {
+        init_defs();
+        let map = Map {
+            meta: Meta { lat: 35.17472, lon: 128.56011, half_size: 80.0, label: "test".into(), ..Meta::default() },
+            ..Map::default()
+        };
+        let west = vec![vec![[-60.0, -60.0], [60.0, -60.0], [60.0, 60.0], [-60.0, 60.0], [-60.0, -60.0]]];
+        let layer = GameLayer {
+            dens: vec![
+                Den { species: "red_squirrel".into(), kind: "drey".into(), p: [-10.0, 0.0], z: 0.0, facing: [1.0, 0.0], entrance: [0.1, 0.1], sleeps: 2, nursery: true, latrine: None, holes: vec![], from: String::new() },
+                Den { species: "brown_rat".into(), kind: "burrow".into(), p: [-10.5, 0.0], z: 0.0, facing: [1.0, 0.0], entrance: [0.1, 0.1], sleeps: 2, nursery: false, latrine: None, holes: vec![], from: String::new() },
+            ],
+            animals: vec![
+                Animal { species: "red_squirrel".into(), sex: "female".into(), core: 0, dens: vec![0], kingdom: Some(0) },
+                Animal { species: "red_squirrel".into(), sex: "male".into(), core: 0, dens: vec![0], kingdom: Some(0) },
+                Animal { species: "brown_rat".into(), sex: "female".into(), core: 1, dens: vec![1], kingdom: Some(0) },
+                Animal { species: "brown_rat".into(), sex: "male".into(), core: 1, dens: vec![1], kingdom: Some(0) },
+            ],
+            kingdoms: vec![
+                Kingdom { name: "Mixed Ward".into(), rings: west, members: 4, makeup: BTreeMap::from([("red_squirrel".into(), 2), ("brown_rat".into(), 2)]), seat: Some(0) },
+            ],
+            ..GameLayer::default()
+        };
+        // Local solar noon in South Korea (~03:25 UTC -> ~12:00 local): diurnal squirrels gather & patrol, nocturnal rats shelter
+        let day_spec = Spec { start: "2026-06-15 03:28:00".into(), seed: 106, ..Spec::default() };
+        let mut day_sim = Sim::new(map.clone(), layer.clone(), day_spec).expect("day sim");
+        for a in &mut day_sim.agents {
+            a.vitals.hunger = 0.0;
+            a.vitals.thirst = 0.0;
+        }
+        for _ in 0..80 {
+            day_sim.step(&[]);
+        }
+        assert!(day_sim.agents[2].sheltered && day_sim.agents[3].sheltered, "nocturnal rats should shelter during midday");
+        assert!(!day_sim.agents[0].sheltered && !day_sim.agents[1].sheltered, "diurnal squirrels should be awake during midday");
+        assert!(day_sim.kingdoms[0].gatherings >= 1, "diurnal squirrels should hold midday gatherings via active_hours");
+
+        // Local midnight (~15:28 UTC): force diurnal squirrel as ruler (asleep) -> awake nocturnal rats STILL hold a gathering!
+        let night_spec = Spec { start: "2026-06-15 15:28:00".into(), seed: 107, ..Spec::default() };
+        let mut night_sim = Sim::new(map, layer, night_spec).expect("night sim");
+        for a in &mut night_sim.agents {
+            a.vitals.hunger = 0.0;
+            a.vitals.thirst = 0.0;
+        }
+        night_sim.agents[0].society_role = SocietyRole::Ruler;
+        night_sim.kingdoms[0].ruler = Some(night_sim.agents[0].id);
+        for _ in 0..80 {
+            night_sim.step(&[]);
+        }
+        assert!(night_sim.agents[0].sheltered, "diurnal ruler should be sheltered at midnight");
+        assert!(night_sim.kingdoms[0].gatherings >= 1, "awake nocturnal kin should still gather when diurnal ruler sleeps");
+    }
+
+    #[test]
+    fn mammalian_scent_home_ward_defence_tracks_and_impressions() {
+        init_defs();
+        let map = Map {
+            meta: Meta { lat: 35.72776, lon: 139.88384, half_size: 80.0, label: "test".into(), ..Meta::default() },
+            ..Map::default()
+        };
+        let west = vec![vec![[-60.0, -60.0], [0.0, -60.0], [0.0, 60.0], [-60.0, 60.0], [-60.0, -60.0]]];
+        let east = vec![vec![[0.0, -60.0], [60.0, -60.0], [60.0, 60.0], [0.0, 60.0], [0.0, -60.0]]];
+        let layer = GameLayer {
+            dens: vec![
+                Den { species: "brown_rat".into(), kind: "burrow".into(), p: [-20.0, 0.0], z: 0.0, facing: [1.0, 0.0], entrance: [0.1, 0.1], sleeps: 1, nursery: true, latrine: None, holes: vec![], from: String::new() },
+                Den { species: "brown_rat".into(), kind: "burrow".into(), p: [20.0, 0.0], z: 0.0, facing: [-1.0, 0.0], entrance: [0.1, 0.1], sleeps: 1, nursery: true, latrine: None, holes: vec![], from: String::new() },
+            ],
+            animals: vec![
+                Animal { species: "brown_rat".into(), sex: "male".into(), core: 0, dens: vec![0], kingdom: Some(0) },
+                Animal { species: "brown_rat".into(), sex: "female".into(), core: 1, dens: vec![1], kingdom: Some(1) },
+            ],
+            kingdoms: vec![
+                Kingdom { name: "West Ward".into(), rings: west, members: 1, makeup: BTreeMap::from([("brown_rat".into(), 1)]), seat: Some(0) },
+                Kingdom { name: "East Ward".into(), rings: east, members: 1, makeup: BTreeMap::from([("brown_rat".into(), 1)]), seat: Some(1) },
+            ],
+            ..GameLayer::default()
+        };
+        let spec = Spec { start: "2026-06-15 15:00:00".into(), seed: 108, ..Spec::default() };
+        let mut sim = Sim::new(map, layer, spec).expect("sim");
+        // Place East Ward rat inside West Ward facing away, 3.5 m from West Ward rat in total starlight darkness
+        sim.agents[0].body.t.mass = 0.4;
+        sim.agents[1].body.t.mass = 0.4;
+        sim.agents[0].body.p = [-10.0, 0.0];
+        sim.agents[0].body.yaw = std::f64::consts::PI; // facing away from intruder
+        sim.agents[1].body.p = [-6.5, 0.0];
+        // Even if intruder drops a scent mark right inside West Ward (flipping controller_at -> 1), West Ward still defends its home ward
+        assert!(deposit_mark(&mut sim, 1));
+        assert_eq!(controller_at(&sim, [-6.5, 0.0]), Some(1));
+        assert!(defends_at(&sim, 0, [-6.5, 0.0]), "kingdom must still defend its home ward after a rival overmarks it");
+        // Step 3 seconds: West Ward rat smells intruder in darkness and issues a border stand-off warning!
+        for _ in 0..60 {
+            sim.step(&[]);
+        }
+        let rat1_id = sim.agents[1].id;
+        assert!(sim.agents[0].mind.aware.get(&rat1_id).is_some_and(|&w| w >= 1.0), "low-acuity rat should smell nearby rival in darkness");
+        assert!(sim.kingdoms[0].standoffs >= 1, "defender should warn rival inside its home ward even after rival marked there");
+        // Unspoken body-language impression reflects border warning
+        sim.agents[0].mind.react = Some(crate::mind::Reaction { does: "warn".into(), at: rat1_id, until: sim.now() + 10.0 });
+        let imp = impression(&sim, 0, 1);
+        assert!(imp.contains("warning") && imp.contains("West Ward"), "unexpected impression: {imp}");
+        // Moving outdoors leaves fading paw-track traces
+        sim.agents[0].body.p = [-20.0, 0.0];
+        record_track(&mut sim, 0);
+        sim.agents[0].body.p = [-12.0, 0.0];
+        record_track(&mut sim, 0);
+        assert!(sim.tracks.len() >= 2, "outdoor travel should leave fading paw tracks");
     }
 }

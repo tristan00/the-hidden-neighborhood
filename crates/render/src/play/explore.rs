@@ -119,8 +119,10 @@ pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explore
     if let Some(p) = s.player.map(|i| s.agents[i].body.p) {
         explored.see(p, d.explore_m);
     }
+    // observers (no wild kingdom) see the full neighborhood cleanly on the big map without fog of war
+    let observer = s.player.is_none_or(|i| s.agents[i].kingdom.is_none());
     if explored.fit_dirty {
-        plan.fit = explored.bounds(d.explore_m);
+        plan.fit = if observer { None } else { explored.bounds(d.explore_m) };
         explored.fit_dirty = false;
     }
 }
@@ -141,8 +143,10 @@ pub fn follow(
     let s = &play.rec.sim;
     let [cx, cy, k, side] = plan.shown;
     let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
-    // fog of war is shown only on the expanded big map; GPU uploads defer until opened
-    if plan.big {
+    let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
+    let observer = my_kingdom.is_none();
+    // fog of war is shown only on the expanded big map for wild players; observers see all kingdoms clearly
+    if plan.big && !observer {
         let corner = at([-explored.half, explored.half]);
         let full = 2.0 * explored.half * k;
         let (fl, ft, fw) = (Val::Px(corner[0] as f32), Val::Px(corner[1] as f32), Val::Px(full as f32));
@@ -176,20 +180,38 @@ pub fn follow(
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
         marks.push((d.icon_follow.clone(), a.body.p, Color::srgb_u8(110, 210, 255), true));
     }
-    let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
     for k in 0..s.kingdoms.len() {
         if let Some(seat) = sim::kingdom::seat_of(&s.layer, k) {
             let contested = sim::kingdom::seat_contested(s, k).is_some();
             if my_kingdom == Some(k) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_seat, d.cue_seat_ally) };
                 marks.push((icon.clone(), seat, col(c), true));
-            } else if explored.is_seen(seat) {
+            } else if observer || explored.is_seen(seat) {
                 let (icon, c) = if contested { (&d.icon_contested, d.cue_seat_contested) } else { (&d.icon_rival_seat, d.cue_seat_rival) };
                 marks.push((icon.clone(), seat, col(c), contested));
             }
         }
     }
     if plan.big {
+        // show awake wild animals on the big kingdom overview map (colour-coded by kingdom)
+        const PALETTE: [[u8; 3]; 8] = [
+            [110, 214, 134],
+            [238, 178, 86],
+            [120, 192, 244],
+            [226, 118, 212],
+            [238, 116, 102],
+            [178, 224, 96],
+            [144, 152, 242],
+            [240, 216, 128],
+        ];
+        for a in s.agents.iter().filter(|a| a.present && !a.sheltered && a.den.is_some() && a.vitals.health > 0.0) {
+            if !observer && !explored.is_seen(a.body.p) {
+                continue;
+            }
+            let c = a.kingdom.map_or(defs.ui.text, |k| PALETTE[k % PALETTE.len()]);
+            let glyph = if a.society_role == sim::kingdom::SocietyRole::Ruler { "^" } else { "." };
+            marks.push((glyph.into(), a.body.p, col(c), false));
+        }
         if let Some(v) = &views {
             marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]], col(defs.ui.text), false)));
         }

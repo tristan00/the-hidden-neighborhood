@@ -261,6 +261,10 @@ impl Traits {
     pub fn active_at(&self, sun: f64) -> bool {
         sun >= self.active[0] && sun <= self.active[1]
     }
+    /// whether this species is daytime-active (diurnal: sun above horizon)
+    pub fn is_diurnal(&self) -> bool {
+        self.active[0] >= 0.0 && self.active[1] > 0.0
+    }
     /// take-off speed to lift the body from its hip to a top `h` over its feet
     pub fn take_off(&self, h: f64) -> f64 {
         (2.0 * body_def().gravity * (h - self.hip).max(self.step_up)).sqrt()

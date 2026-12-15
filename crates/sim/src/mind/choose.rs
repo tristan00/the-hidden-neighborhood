@@ -46,6 +46,10 @@ fn holds(sim: &Sim, i: usize, k: usize, a: &Activity) -> bool {
         "threat" => ag.mind.threat.is_some() || now < ag.mind.hide_until,
         "inactive" => !t.active_at(sim.clock.sun()),
         "hours" => a.hours.is_some_and(|w| in_hours(sim.clock.hour(), w)),
+        "active_hours" => a.hours.is_some_and(|w| {
+            let h = if t.is_diurnal() { (sim.clock.hour() - 12.0).rem_euclid(24.0) } else { sim.clock.hour() };
+            in_hours(h, w)
+        }),
         "need" => ag.vitals.need(&a.need) >= a.at,
         "cargo" => ag.cargo > 0 && ag.kingdom.is_some(),
         "rally" => ag.mind.rally.is_some_and(|(_, u)| now < u),
@@ -391,12 +395,32 @@ fn arrive(sim: &mut Sim, i: usize) {
                 }
                 let kin_here = kingdom::pack_allies(sim, i) >= 1;
                 let fresh = sim.kingdoms[k].last_gather_at.is_none_or(|t| now - t >= 1800.0);
-                if kin_here && fresh && (sim.agents[i].society_role == kingdom::SocietyRole::Ruler || kingdom::ruler_nearby(sim, i)) {
+                let ruler_awake = kingdom::ruler_of(sim, k).is_some_and(|r| r.present && !r.sheltered && !kingdom::is_asleep(sim, r.id as usize));
+                let led_here = !ruler_awake || sim.agents[i].society_role == kingdom::SocietyRole::Ruler || kingdom::ruler_nearby(sim, i);
+                if kin_here && fresh && led_here {
                     sim.kingdoms[k].gatherings += 1;
                     sim.kingdoms[k].last_gather_at = Some(now);
-                    let rname = kingdom::ruler_of(sim, k).map_or_else(|| sim.agents[i].name.clone(), |r| r.name.clone());
                     let kname = kingdom::name_of(&sim.layer, k).to_string();
-                    kingdom::chronicle(sim, "gather", format!("{rname} gathers {kname} at the seat"));
+                    if ruler_awake {
+                        let rname = kingdom::ruler_of(sim, k).map_or_else(|| sim.agents[i].name.clone(), |r| r.name.clone());
+                        kingdom::chronicle(sim, "gather", format!("{rname} gathers {kname} at the seat"));
+                    } else {
+                        let p2 = kingdom::def().pack_m * kingdom::def().pack_m;
+                        let p = sim.agents[i].body.p;
+                        let lead = sim
+                            .agents
+                            .iter()
+                            .filter(|o| {
+                                o.present
+                                    && !o.sheltered
+                                    && o.vitals.health > 0.0
+                                    && o.kingdom == Some(k)
+                                    && (o.body.p[0] - p[0]).powi(2) + (o.body.p[1] - p[1]).powi(2) <= p2
+                            })
+                            .max_by(|a, b| a.prestige.cmp(&b.prestige).then(b.id.cmp(&a.id)))
+                            .map_or_else(|| sim.agents[i].name.clone(), |o| o.name.clone());
+                        kingdom::chronicle(sim, "gather", format!("{lead} leads {kname}'s gathering at the seat"));
+                    }
                 }
             }
         }
@@ -479,8 +503,8 @@ fn react(sim: &mut Sim, i: usize, r: &Reaction, nav: &mut Nav, dt: f64) -> Optio
     }
     if r.does == "warn" {
         let kd = kingdom::def();
-        // stand-off ends peacefully if the rival steps off our turf
-        if sim.agents[i].kingdom.is_some() && kingdom::controller_at(sim, them) != sim.agents[i].kingdom {
+        // stand-off ends peacefully if the rival steps off our ward/claimed turf
+        if sim.agents[i].kingdom.is_some_and(|k| !kingdom::defends_at(sim, k, them)) {
             return None;
         }
         let dist = geom::len(to);

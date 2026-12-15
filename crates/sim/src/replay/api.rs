@@ -130,6 +130,7 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
                 "slots": slots,
                 "kingdoms": kingdoms,
                 "active_marks": sim.marks.len(),
+                "active_tracks": sim.tracks.len(),
                 "dropped_food": sim.drops.len(),
                 "sheltered_animals": sheltered,
                 "chronicle": chronicle,

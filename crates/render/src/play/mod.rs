@@ -331,7 +331,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
         .init_resource::<reach::Overlay>()
         .add_systems(Startup, (spawn_readout, overlay::spawn, reach::spawn))
         .add_systems(Update, (actions::keys, keys, click, explore::click, step, pulse, figures::draw, figures::traffic, figures::things, lights, readout, overlay::update).chain().after(crate::camera::controls::steer).before(crate::camera::controls::place))
-        .add_systems(Update, (explore::spawn, explore::update_fit.before(crate::ui::minimap::follow), explore::follow.after(crate::ui::minimap::follow), reach::keys, reach::draw, overlay::cues, below::draw));
+        .add_systems(Update, (explore::spawn, explore::update_fit.before(crate::ui::minimap::follow), explore::follow.after(crate::ui::minimap::follow), reach::keys, reach::draw, overlay::cues, overlay::kingdom_panel, below::draw));
     Ok(())
 }
 
@@ -736,11 +736,22 @@ fn readout(
         let who = if a.name.is_empty() { &a.body.t.kind } else { &a.name };
         let kg = a.kingdom.map(|k| format!(" [{} · {}]", sim::kingdom::name_of(&s.layer, k), a.society_role.name())).unwrap_or_default();
         let fed = ((1.0 - a.vitals.hunger) * 100.0).round() as u32;
-        lines.push(if act.is_empty() {
-            format!("following {who} ({}){kg} · fed {fed}%", a.body.t.kind)
-        } else {
-            format!("following {who} ({}){kg} · {act} · fed {fed}%", a.body.t.kind)
-        });
+        let hp = (a.vitals.health * 100.0).round() as u32;
+        let kd = sim::kingdom::def();
+        let friends = a.mind.memory.values().filter(|&&v| v >= kd.greet_trust).count();
+        let grudges = a.mind.memory.values().filter(|&&v| v <= kd.grudge_trust).count();
+        let mut social = String::new();
+        if friends > 0 {
+            social.push_str(&format!(" · {friends} bonds"));
+        }
+        if grudges > 0 {
+            social.push_str(&format!(" · {grudges} grudges"));
+        }
+        if a.cargo > 0 {
+            social.push_str(" · carrying food");
+        }
+        let status = if act.is_empty() { String::new() } else { format!(" · {act}") };
+        lines.push(format!("following {who} ({}, {}){kg}{status} · hp {hp}% · fed {fed}%{social}", a.body.t.kind, a.body.t.stage()));
     }
     if play.goal.is_some() {
         lines.push("walking to mark".into());
