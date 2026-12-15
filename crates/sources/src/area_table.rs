@@ -15,6 +15,10 @@ use sources_core::manifest::Manifest;
 use sources_core::{net, Got};
 use std::collections::BTreeMap;
 
+fn comma() -> char {
+    ','
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
@@ -24,11 +28,14 @@ struct Params {
     /// the column naming each row's category, and the column of its value
     key_column: String,
     value_column: String,
+    /// field separator (default ',')
+    #[serde(default = "comma")]
+    delimiter: char,
 }
 
 /// the table as one record: category -> value (a number where it reads as one)
-fn pivot(text: &str, key: &str, value: &str) -> Result<BTreeMap<String, Value>> {
-    let t = Table::new(text)?;
+fn pivot(text: &str, key: &str, value: &str, delim: char) -> Result<BTreeMap<String, Value>> {
+    let t = Table::with_delim(text, delim)?;
     let (k, v) = (t.need(key)?, t.need(value)?);
     Ok(t.map(|r| {
         let x = at(&r, v);
@@ -47,7 +54,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64) -> Result<Got> {
     };
     let url = fill(&p.url, &found);
     let (b, hit) = net::cached_bytes(&dir.join(format!("{}.csv", net::hash8(&url))), || net::get_opt_named(&url)?.with_context(|| format!("404 from {url}")))?;
-    let mut fields = pivot(&String::from_utf8_lossy(&b), &p.key_column, &p.value_column).with_context(|| format!("{}: the table at {url}", m.id))?;
+    let mut fields = pivot(&String::from_utf8_lossy(&b), &p.key_column, &p.value_column, p.delimiter).with_context(|| format!("{}: the table at {url}", m.id))?;
     if fields.is_empty() {
         return Ok(Got::Nothing(format!("an empty table for {found:?}")));
     }

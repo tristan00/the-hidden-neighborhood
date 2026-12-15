@@ -24,6 +24,9 @@ pub(crate) struct Lookup {
     url: String,
     /// JSON pointer to the value in the answer
     pointer: String,
+    /// strip leading ASCII '0' characters from the looked-up code (e.g. "0810" -> "810")
+    #[serde(default)]
+    trim_leading_zero: bool,
 }
 
 #[derive(Deserialize)]
@@ -66,7 +69,15 @@ pub(crate) fn resolve(lookups: &[Lookup], lat: f64, lon: f64, dir: &std::path::P
         let url = fill(&l.url.replace("{lat}", &f(lat)).replace("{lon}", &f(lon)), &found);
         let (v, _) = net::cached_json(&dir.join(format!("lookup_{}.json", net::hash8(&url))), || net::get_json_named(&url))?;
         match v.pointer(&l.pointer).and_then(|x| x.as_str().map(String::from).or_else(|| x.as_i64().map(|i| i.to_string()))) {
-            Some(x) => found.push((l.name.clone(), x)),
+            Some(mut x) => {
+                if l.trim_leading_zero {
+                    let trimmed = x.trim_start_matches('0');
+                    if !trimmed.is_empty() {
+                        x = trimmed.to_string();
+                    }
+                }
+                found.push((l.name.clone(), x));
+            }
             None => return Ok(Err(format!("no {} here ({} at {})", l.name, l.pointer, url))),
         }
     }

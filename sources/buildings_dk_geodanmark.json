@@ -1,0 +1,65 @@
+{
+ "id": "buildings_dk_geodanmark",
+ "name": "GeoDanmark national buildings (Denmark)",
+ "license": "Danish open public data (GeoDanmark / Klimadatastyrelsen, free data, attribution; served via Esri Denmark / Geoinfo Living Atlas)",
+ "notes": [
+  "National photogrammetric building outlines (GeoDanmark Spec 6.0, layer geodkv_bygning FeatureServer/0 on services-eu1.arcgis.com/ralETAUbDxi38gnU), GeoJSON in EPSG:4326.",
+  "status 'Anlagt' (built) and 'Under nedlæggelse' (being demolished) are standing structures; 'Projekt godkendt' / 'Under anlæg' are excluded. bygningstype 'Drivhus' maps to greenhouse; 'Husbåd', 'Tank', 'Silo' are skipped.",
+  "Priority 52: above OpenStreetMap (50) so national photogrammetric outlines fill in unmapped buildings, garages and sheds nationwide, and below buildings_dk_copenhagen (55) which carries BBR register attributes in Copenhagen."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 52,
+ "coverage": [
+  [
+   54.5,
+   8.0,
+   57.8,
+   15.2
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "sample": [
+  57.16173,
+  10.13965
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/ralETAUbDxi38gnU/arcgis/rest/services/geodkv_bygning/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,id_lokalId,bygningstype,status&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "Anlagt|Under nedlæggelse",
+    "bygningstype": "Drivhus"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "set": {
+    "type": "greenhouse"
+   },
+   "attrs": {
+    "register_id": "id_lokalId"
+   }
+  },
+  {
+   "match": {
+    "status": "Anlagt|Under nedlæggelse",
+    "bygningstype": "Bygning|Andet"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "id_lokalId"
+   }
+  }
+ ]
+}

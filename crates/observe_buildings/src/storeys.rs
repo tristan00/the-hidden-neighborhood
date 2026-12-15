@@ -85,7 +85,7 @@ pub fn run(w: &mut World) -> Result<()> {
         let guessed = |n: &str| b.b.inferred.iter().any(|x| x == n);
         // compute storeys from wall height (after roof rise has been subtracted) for every building
         // with a measured or neighbour-derived total height
-        if !guessed("levels") || (guessed("height") && b.claim.f("height").is_none()) {
+        if !guessed("levels") || (guessed("height") && b.claim.f("height").is_none() && b.claim.f("eave_height").is_none()) {
             continue;
         }
         let k = bd.class.get(&b.b.class).unwrap_or(&bd.class["other"]);

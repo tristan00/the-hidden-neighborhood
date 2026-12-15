@@ -121,14 +121,22 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
     b.b.levels = lv;
     b.b.base = c.f("min_height").unwrap_or(0.0);
     let valid = |x: &f64| *x >= d.height_valid[0] && *x <= d.height_valid[1];
-    let height_estimated = c.attrs.get("estimated").and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|x| x.as_str() == Some("height")));
+    let height_estimated = c
+        .attrs
+        .get("estimated")
+        .and_then(|v| v.as_array())
+        .is_some_and(|a| a.iter().any(|x| matches!(x.as_str(), Some("height" | "eave_height"))))
+        || c.s("height_source").is_some_and(|s| {
+            let l = s.to_ascii_lowercase();
+            l.contains("microsoft") || l.contains("google") || l.contains("ml")
+        });
     let eave = match (c.f("height").filter(valid), c.f("eave_height").filter(valid)) {
         // an estimated (modelled) height yields to a stated storey count, and stays marked inferred
-        (Some(_), None) if height_estimated && levels.is_some() => {
+        (Some(_), None) | (None, Some(_)) if height_estimated && levels.is_some() => {
             b.b.inferred.push("height".into());
             b.b.base + k.plinth + lv * k.floor_height
         }
-        (Some(h), _) if height_estimated => {
+        (Some(h), _) | (None, Some(h)) if height_estimated => {
             b.b.inferred.push("height".into());
             b.b.base + h
         }

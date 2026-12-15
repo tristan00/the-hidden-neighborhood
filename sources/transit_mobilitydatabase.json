@@ -28,6 +28,7 @@
    "status": "status",
    "provider": "provider",
    "mirror": "urls.latest",
+   "country": "location.country_code",
    "urls": [
     "urls.direct_download"
    ],

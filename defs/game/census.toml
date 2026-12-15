@@ -147,6 +147,38 @@ names = [
 dog_names = ["Luna", "Kira", "Nala", "Lola", "Coco", "Thor", "Toby", "Max"]
 cat_names = ["Luna", "Simba", "Nala", "Milo", "Lola", "Leo", "Coco", "Mia"]
 
+[country.DNK]
+# Danmarks Statistik StatBank 2025: FAM55N (2,857,302 households: 1p 40.4 %, 2p 32.8 %, 3p 11.2 %,
+# 4p 10.8 %, 5+ 4.8 %, mean 5+ = 5.4); FOLK1A 2025Q1 (5,992,734 persons: under 18 19.0 %, 65+
+# 20.9 %); FEDIAF European Facts & Figures 2022 (Denmark: dogs 20 %, cats 15 % of households);
+# Danmarks Statistik BIL800 2025 (3,213,141 families: no car 36.4 %, two or more 19.1 %);
+# Danmarks Statistik AKU / Eurostat LFS 2023 (employment rate 15-64 ~77 %, regular home work ~11 %,
+# shift/night work ~10 %); Undervisningsministeriet Folkeskolen (school day ~08:00-14:00);
+# Danmarks Statistik BOL106 2025 (multi-dwelling houses ANVENDELSE=140: mean 79.1 m2, overridden by
+# local municipality census_dk_dst_* when present)
+size = [0.404, 0.328, 0.112, 0.108, 0.048]
+size5 = 5.4
+children = 0.190
+seniors = 0.209
+dogs = 0.20
+cats = 0.15
+cars = [0.364, 0.191]
+roles = { commuter = 0.56, home_worker = 0.11, shift = 0.10, at_home = 0.23 }
+students = 0.50
+student_age = 25
+school = [8.0, 14.0]
+weekend = [6, 7]
+apartment_m2 = 79.1
+# Danmarks Statistik Navnebarometer (mest populære fornavne 1960'erne, 1990'erne, 2020'erne)
+names = [
+  { from = 1900, male = ["Peter", "Jens", "Michael", "Lars", "Henrik", "Søren", "Thomas", "Jan"], female = ["Anne", "Kirsten", "Mette", "Hanne", "Susanne", "Lene", "Pia", "Lone"] },
+  { from = 1980, male = ["Mikkel", "Kasper", "Mads", "Christian", "Rasmus", "Martin", "Thomas", "Anders"], female = ["Camilla", "Louise", "Cecilie", "Julie", "Emma", "Sofie", "Katrine", "Anne"] },
+  { from = 2010, male = ["William", "Oscar", "Carl", "Malthe", "Emil", "Valdemar", "Noah", "Aksel"], female = ["Emma", "Alma", "Clara", "Freja", "Sofia", "Ella", "Ida", "Nora"] },
+]
+# Dansk Hunderegister / Dansk Katteregister mest populære kæledyrsnavne
+dog_names = ["Bella", "Molly", "Luna", "Milo", "Charlie", "Buster", "Balder", "Freja"]
+cat_names = ["Mille", "Simba", "Luna", "Milo", "Findus", "Nala", "Lulu", "Felix"]
+
 # ages and bodies, the same everywhere
 [ages]
 # adults 18-64, seniors 65 up to `oldest`, children 0-17: drawn evenly within each band (the

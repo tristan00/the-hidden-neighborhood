@@ -1,8 +1,8 @@
 snap = 1.0
 width = { measure = "median", kind = "gate", attr = "width", where = { type = "gate" }, valid = [0.6, 2.0], min_samples = 10, default = 1.0 }
 vehicle_width = { measure = "median", kind = "gate", attr = "width", where = { type = "lift_gate|sliding_gate|swing_gate" }, valid = [2.0, 8.0], min_samples = 5, default = 3.5 }
-# kinds with openings where a drive or walk crosses them ("barrier": a mapped line no source types)
-gated = "fence|wall|chain|barrier"
+# kinds with openings where a drive, walk or front-door path crosses them ("barrier": a mapped line no source types; "hedge": a gap)
+gated = "fence|wall|chain|barrier|hedge"
 sample = 0.25
 # gate node types that open for vehicles (OSM wiki Key:barrier: lift_gate, swing_gate, sliding_gate)
 vehicle_types = "lift_gate|sliding_gate|swing_gate"

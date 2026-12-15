@@ -118,42 +118,114 @@ pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: L
     Ok(w)
 }
 
-/// Keep buildings reaching into the square, renumber them, and write the lots.
+/// Aggregate local census claims (finer `census_cell` first, else `census_area`) into
+/// `map.meta.rates` so households and traffic use real local demographics instead of national averages.
 fn census_rates(w: &mut World) {
-    let cells: Vec<&map::claims::Claim> = w.facts.get("census_cell").iter().chain(w.evidence.get("census_cell")).collect();
+    let mut cells: Vec<&map::claims::Claim> = w.facts.get("census_cell").iter().chain(w.evidence.get("census_cell")).collect();
+    if cells.is_empty() {
+        cells = w.facts.get("census_area").iter().chain(w.evidence.get("census_area")).collect();
+    }
     if cells.is_empty() {
         return;
     }
-    let src = cells[0].source.clone();
-    let wmean = |pick: &dyn Fn(&map::claims::Claim) -> Option<(f64, f64)>| -> Option<f64> {
+    let wmean = |pick: &dyn Fn(&map::claims::Claim) -> Option<(f64, f64)>| -> Option<(f64, String)> {
         let (mut num, mut den) = (0.0, 0.0);
+        let mut src = String::new();
         for c in &cells {
             if let Some((v, wt)) = pick(c) {
                 if v.is_finite() && wt.is_finite() && wt > 0.0 {
                     num += v * wt;
                     den += wt;
+                    if src.is_empty() {
+                        src = c.source.clone();
+                    }
                 }
             }
         }
-        (den > 0.0).then(|| num / den)
+        (den > 0.0).then(|| (num / den, src))
     };
+    let pos = |c: &map::claims::Claim, k: &str| c.f(k).filter(|x| *x >= 0.0);
     let pop = |c: &map::claims::Claim| c.f("population").filter(|x| *x > 0.0);
     let hh = |c: &map::claims::Claim| c.f("households").filter(|x| *x > 0.0).or_else(|| pop(c));
+    // mean household size from 1..8+ person household buckets when no direct mean is published
+    let hh_from_buckets = |c: &map::claims::Claim| -> Option<(f64, f64)> {
+        const BUCKETS: &[(&str, f64)] = &[
+            ("households_1_person", 1.0),
+            ("households_2_persons", 2.0),
+            ("households_3_persons", 3.0),
+            ("households_4_persons", 4.0),
+            ("households_5_persons", 5.0),
+            ("households_5_plus_persons", 5.4),
+            ("households_6_persons", 6.0),
+            ("households_6_plus_persons", 6.3),
+            ("households_7_persons", 7.0),
+            ("households_7_plus_persons", 7.3),
+            ("households_8_plus_persons", 8.5),
+        ];
+        let (mut people, mut total, mut hits) = (0.0, 0.0, 0usize);
+        for (k, mult) in BUCKETS {
+            if let Some(n) = pos(c, k) {
+                people += n * mult;
+                total += n;
+                hits += 1;
+            }
+        }
+        (hits >= 3 && total > 0.0).then(|| (people / total, total))
+    };
+    let owner_from_counts = |c: &map::claims::Claim| -> Option<(f64, f64)> {
+        let own = pos(c, "households_owner").or_else(|| Some(pos(c, "households_owned_outright")? + pos(c, "households_owned_mortgage")?))?;
+        let tot = c
+            .f("households")
+            .filter(|x| *x > 0.0)
+            .or_else(|| {
+                let rent = pos(c, "households_rented").unwrap_or(0.0) + pos(c, "households_social_rented").unwrap_or(0.0) + pos(c, "households_private_rented").unwrap_or(0.0);
+                (own + rent > 0.0).then_some(own + rent)
+            })?;
+        Some(((own / tot).clamp(0.0, 1.0), tot))
+    };
+    let no_car_from_counts = |c: &map::claims::Claim| -> Option<(f64, f64)> {
+        let z = pos(c, "households_0_vehicles")?;
+        let tot = c.f("households").filter(|x| *x > 0.0)?;
+        Some(((z / tot).clamp(0.0, 1.0), tot))
+    };
+    let two_cars_from_counts = |c: &map::claims::Claim| -> Option<(f64, f64)> {
+        let tot = c.f("households").filter(|x| *x > 0.0)?;
+        if let (Some(z), Some(one)) = (pos(c, "households_0_vehicles"), pos(c, "households_1_vehicle")) {
+            let unstated = pos(c, "households_vehicles_not_stated").unwrap_or(0.0);
+            let stated = tot - unstated;
+            if stated > 0.0 && stated >= z + one {
+                return Some((((stated - z - one) / stated).clamp(0.0, 1.0), stated));
+            }
+        }
+        let two_plus = pos(c, "households_2_vehicles")? + pos(c, "households_3_vehicles").unwrap_or(0.0) + pos(c, "households_3_plus_vehicles").unwrap_or(0.0) + pos(c, "households_4_plus_vehicles").unwrap_or(0.0);
+        Some(((two_plus / tot).clamp(0.0, 1.0), tot))
+    };
     let mut added = 0usize;
     for (key, val) in [
-        ("household_size", wmean(&|c| c.f("household_size").filter(|x| *x > 0.0).map(|v| (v, hh(c).unwrap_or(1.0))).or_else(|| Some((pop(c)? / c.f("households").filter(|x| *x > 0.0)?, c.f("households")?))))),
-        ("children_share", wmean(&|c| Some((c.f("share_age_0_17")?.clamp(0.0, 1.0), pop(c)?)))),
-        ("seniors_share", wmean(&|c| Some((c.f("share_age_65_plus")?.clamp(0.0, 1.0), pop(c)?)))),
-        ("owner_share", wmean(&|c| c.f("owner_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| Some(((c.f("households_owner")? / c.f("households").filter(|x| *x > 0.0)?).clamp(0.0, 1.0), c.f("households")?))))),
+        (
+            "household_size",
+            wmean(&|c| {
+                c.f("household_size")
+                    .filter(|x| *x > 0.0)
+                    .map(|v| (v, hh(c).unwrap_or(1.0)))
+                    .or_else(|| Some((pop(c)? / c.f("households").filter(|x| *x > 0.0)?, c.f("households")?)))
+                    .or_else(|| hh_from_buckets(c))
+            }),
+        ),
+        ("children_share", wmean(&|c| Some((c.f("share_age_0_17")?.clamp(0.0, 1.0), pop(c).unwrap_or(1.0))))),
+        ("seniors_share", wmean(&|c| Some((c.f("share_age_65_plus")?.clamp(0.0, 1.0), pop(c).unwrap_or(1.0))))),
+        ("owner_share", wmean(&|c| c.f("owner_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| owner_from_counts(c)))),
         ("dwelling_m2", wmean(&|c| Some((c.f("dwelling_m2").filter(|x| *x > 0.0)?, hh(c).unwrap_or(1.0))))),
+        ("no_car_share", wmean(&|c| c.f("no_car_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| no_car_from_counts(c)))),
+        ("two_cars_share", wmean(&|c| c.f("two_cars_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| two_cars_from_counts(c)))),
     ] {
-        if let Some(v) = val {
-            w.map.meta.rates.insert(key.to_string(), (v, src.clone()));
+        if let Some((v, src)) = val {
+            w.map.meta.rates.insert(key.to_string(), (v, src));
             added += 1;
         }
     }
-    w.ledger.observe("census grid cells aggregated into local demographic rates", cells.len());
-    w.ledger.observe("local demographic rates from census grid cells", added);
+    w.ledger.observe("census claims aggregated into local demographic rates", cells.len());
+    w.ledger.observe("local demographic rates from census claims", added);
 }
 
 fn finish(w: &mut World) {

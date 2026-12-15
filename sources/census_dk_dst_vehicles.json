@@ -1,0 +1,57 @@
+{
+ "id": "census_dk_dst_vehicles",
+ "name": "Danmarks Statistik BIL800 family car ownership, by municipality (Denmark)",
+ "license": "CC BY 4.0 (Danmarks Statistik StatBank API); DAGI municipality lookup via Klimadatastyrelsen / Geoinfo Living Atlas",
+ "notes": [
+  "StatBank Denmark table BIL800 (keyless CSV GET, semicolon-delimited, 2025): families total (10000), without cars (10200), with 1 car (10220), and with 2 cars (10260)."
+ ],
+ "role": "evidence",
+ "adapter": "area_table",
+ "priority": 0,
+ "coverage": [
+  [
+   54.5,
+   8.0,
+   57.8,
+   15.2
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "sample": [
+  57.16173,
+  10.13965
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "kommune",
+    "url": "https://services-eu1.arcgis.com/ralETAUbDxi38gnU/arcgis/rest/services/dagi_kommuneinddeling/FeatureServer/8/query?geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=kommunekode&returnGeometry=false&f=json",
+    "pointer": "/features/0/attributes/kommunekode",
+    "trim_leading_zero": true
+   }
+  ],
+  "url": "https://api.statbank.dk/v1/data/BIL800/CSV?lang=en&OMR%C3%85DE={kommune}&RAADMOENS=10000,10200,10220,10260&Tid=2025",
+  "key_column": "RAADMOENS",
+  "value_column": "INDHOLD",
+  "delimiter": ";"
+ },
+ "rules": [
+  {
+   "match": {
+    "kommune": "*"
+   },
+   "kind": "census_area",
+   "geom": "point",
+   "attrs": {
+    "area_id": "kommune",
+    "households": "Families, total",
+    "households_0_vehicles": "Families without cars, total",
+    "households_1_vehicle": "Families with 1 car, total",
+    "households_2_vehicles": "Families with 2 cars, total"
+   }
+  }
+ ]
+}

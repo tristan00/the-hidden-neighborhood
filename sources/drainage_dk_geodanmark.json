@@ -1,0 +1,49 @@
+{
+ "id": "drainage_dk_geodanmark",
+ "name": "GeoDanmark storm drain inlets (Denmark, nedløbsrist)",
+ "license": "Danish open public data (GeoDanmark / Klimadatastyrelsen, free data, attribution; served via Esri Denmark / Geoinfo Living Atlas)",
+ "notes": [
+  "National photogrammetric gutter/road storm-drain grates (GeoDanmark Spec 6.0, layer geodkv_nedloebsrist FeatureServer/14 on services-eu1.arcgis.com/ralETAUbDxi38gnU), GeoJSON in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   54.5,
+   8.0,
+   57.8,
+   15.2
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "sample": [
+  57.16173,
+  10.13965
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/ralETAUbDxi38gnU/arcgis/rest/services/geodkv_nedloebsrist/FeatureServer/14/query?where=status%3D%27Anlagt%27&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,status&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "Anlagt"
+   },
+   "kind": "storm_inlet",
+   "geom": "point",
+   "set": {
+    "type": "grate"
+   }
+  }
+ ],
+ "complete": [
+  "storm_inlet"
+ ]
+}

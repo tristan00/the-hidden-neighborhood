@@ -35,9 +35,19 @@ struct Def {
     brand_kind: String,
 }
 
-/// a name reduced to its letters and digits, lower case
+/// a name reduced to its letters and digits, lower case, dropping a trailing corporate legal suffix
+/// so records like "Smart Group ApS" and "SmartGroup" deduplicate cleanly
 fn norm(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    const SUFFIXES: &[&str] = &["aps", "as", "gmbh", "llc", "ltd", "inc", "sarl", "sas", "bv", "ab", "oy", "sl", "sa", "plc", "corp", "co"];
+    let mut words: Vec<String> = s
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.chars().flat_map(char::to_lowercase).collect())
+        .collect();
+    if words.len() > 1 && words.last().is_some_and(|w| SUFFIXES.contains(&w.as_str())) {
+        words.pop();
+    }
+    words.concat()
 }
 
 struct Biz {
@@ -176,4 +186,16 @@ pub fn run(w: &mut World) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::norm;
+
+    #[test]
+    fn norm_strips_corporate_suffixes_for_dedupe() {
+        assert_eq!(norm("Smart Group Aps"), norm("SmartGroup"));
+        assert_eq!(norm("Acme Baking LLC"), norm("Acme Baking"));
+        assert_eq!(norm("AS"), "as");
+    }
 }

@@ -6,6 +6,7 @@ member of a zip), so a national GeoPackage costs only the pages its spatial inde
 is carried into the file's own coordinate system (corners and edge midpoints), the features whose
 bounds meet it are read (pyogrio), and each is written back in lon/lat (EPSG:4326) as GeoJSON."""
 import json
+import math
 import os
 import sys
 
@@ -54,6 +55,48 @@ def misnamed_rtree(path, layer):
     return table, fid, idx[0]
 
 
+def clean_val(v):
+    if v is None:
+        return None
+    if hasattr(v, "item"):
+        v = v.item()
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    return v
+
+
+def read_misnamed_rtree(path, rtree, box):
+    table, fid, idx = rtree
+    _, _, _, ids = pyogrio.raw.read(
+        path,
+        sql=f'SELECT id FROM "{idx}" WHERE maxx >= {box[0]!r} AND minx <= {box[2]!r} AND maxy >= {box[1]!r} AND miny <= {box[3]!r}',
+        read_geometry=False,
+    )
+    id_list = [int(x) for x in ids[0]]
+    if not id_list:
+        return {"fields": []}, [], [], []
+    all_fids, all_geoms, all_fields = [], [], None
+    names = []
+    # Fetch matched rows in batches by primary key: avoids SQLite/GDAL scanning the full table on IN (SELECT ...)
+    for start in range(0, len(id_list), 500):
+        id_csv = ",".join(str(x) for x in id_list[start : start + 500])
+        meta, fids, geoms, fields = pyogrio.raw.read(
+            path,
+            sql=f'SELECT * FROM "{table}" WHERE "{fid}" IN ({id_csv})',
+            return_fids=True,
+            datetime_as_string=True,
+        )
+        names = list(meta["fields"])
+        all_fids.extend(fids)
+        all_geoms.extend(geoms)
+        if all_fields is None:
+            all_fields = [list(col) for col in fields]
+        else:
+            for acc, col in zip(all_fields, fields):
+                acc.extend(col)
+    return {"fields": names}, all_fids, all_geoms, all_fields or []
+
+
 def main(arg, out):
     a = json.loads(arg)
     w, s, e, n = a["box"]
@@ -68,10 +111,7 @@ def main(arg, out):
     box = (min(X), min(Y), max(X), max(Y))
     rtree = misnamed_rtree(a["path"], layer)
     if rtree:
-        table, fid = rtree[0], rtree[1]
-        sql = (f'SELECT * FROM "{table}" WHERE "{fid}" IN (SELECT id FROM "{rtree[2]}" '
-               f"WHERE maxx >= {box[0]!r} AND minx <= {box[2]!r} AND maxy >= {box[1]!r} AND miny <= {box[3]!r})")
-        meta, fids, geoms, fields = pyogrio.raw.read(a["path"], sql=sql, return_fids=True, datetime_as_string=True)
+        meta, fids, geoms, fields = read_misnamed_rtree(a["path"], rtree, box)
     else:
         meta, fids, geoms, fields = pyogrio.raw.read(a["path"], layer=layer, bbox=box, return_fids=True, datetime_as_string=True)
     names = list(meta["fields"])
@@ -80,10 +120,10 @@ def main(arg, out):
         if wkb is None:
             continue
         g = shapely.transform(shapely.from_wkb(wkb), lambda c: __import__("numpy").column_stack(back.transform(c[:, 0], c[:, 1])))
-        props = {k: (None if v is None else v.item() if hasattr(v, "item") else v) for k, v in zip(names, (col[i] for col in fields))}
+        props = {k: clean_val(v) for k, v in zip(names, (col[i] for col in fields))}
         feats.append({"type": "Feature", "id": int(fids[i]), "geometry": shapely.geometry.mapping(g), "properties": props})
     with open(out, "w", encoding="utf-8") as fh:
-        json.dump(feats, fh, default=str)
+        json.dump(feats, fh, default=str, allow_nan=False)
     print(len(feats))
 
 
