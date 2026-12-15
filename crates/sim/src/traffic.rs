@@ -60,6 +60,16 @@ pub struct Traffic {
     route_len: Vec<f64>,
 }
 
+/// interaction between a moving vehicle and an outdoor body
+#[derive(Clone, Copy, Debug)]
+pub struct TrafficEvent {
+    pub agent: usize,
+    /// lateral unit push off the lane
+    pub push: Pt,
+    /// true when the moving vehicle actually struck the body; false when it startled it ahead
+    pub struck: bool,
+}
+
 impl Traffic {
     pub fn new(routes: &[Route]) -> Traffic {
         let route_bb = routes
@@ -73,6 +83,34 @@ impl Traffic {
         Traffic { routes: routes.to_vec(), vehicles: vec![], next_id: 0, next: vec![0.0; routes.len()], route_bb, route_len }
     }
 
+    /// build traffic from scenario routes plus (when not bare) the busiest in-bounds game-layer flows
+    pub fn from_layer(half_size: f64, layer: &map::game::GameLayer, extra: &[Route], bare: bool) -> Traffic {
+        let mut routes = extra.to_vec();
+        if !bare {
+            let kinds = &def().kind;
+            let mut cands: Vec<(f64, Route)> = layer
+                .flows
+                .iter()
+                .filter(|f| f.headway > 0.0 && f.path.len() >= 2 && kinds.contains_key(&f.kind))
+                .filter(|f| f.path.iter().any(|p| p[0].abs() < half_size && p[1].abs() < half_size))
+                .filter_map(|f| {
+                    let len = geom::line_length(&f.path);
+                    if len < 15.0 {
+                        return None;
+                    }
+                    let rate = crate::clock::Clock::hour_secs() / f.headway;
+                    let per_hour: Vec<f64> = (0..24)
+                        .map(|h| if crate::mind::choose::in_hours(h as f64 + 0.5, f.active) { rate } else { 0.0 })
+                        .collect();
+                    Some((len, Route { kind: f.kind.clone(), line: f.path.clone(), per_hour }))
+                })
+                .collect();
+            cands.sort_by(|a, b| b.0.total_cmp(&a.0));
+            routes.extend(cands.into_iter().take(24).map(|(_, r)| r));
+        }
+        Self::new(&routes)
+    }
+
     fn kind(&self, r: usize) -> &'static Kind {
         def().kind.get(&self.routes[r].kind).unwrap_or_else(|| panic!("vehicle kind {} is not in defs/sim/traffic.toml", self.routes[r].kind))
     }
@@ -82,10 +120,11 @@ impl Traffic {
         geom::along(&self.routes[v.route].line, v.s)
     }
 
-    /// one tick at local solar `hour`, `now` seconds into the run
-    pub fn step(&mut self, solids: &mut Solids, agents: &[Agent], hour: f64, dt: f64, now: f64) {
+    /// one tick at local solar `hour`, `now` seconds into the run; returns startle / strike events
+    pub fn step(&mut self, solids: &mut Solids, agents: &[Agent], hour: f64, dt: f64, now: f64) -> Vec<TrafficEvent> {
+        let mut events = vec![];
         if self.routes.is_empty() && self.vehicles.is_empty() {
-            return;
+            return events;
         }
         let d = def();
         // spawn on the headway's boundaries
@@ -103,7 +142,7 @@ impl Traffic {
             }
             self.next[r] = now + crate::clock::Clock::hour_secs() / rate;
         }
-        // the Intelligent Driver Model, behind the next vehicle on the route or a body in the way
+        // the Intelligent Driver Model, behind the next vehicle on the route or a large body / person
         let n = self.vehicles.len();
         let mut acc = vec![0.0; n];
         for (i, a) in acc.iter_mut().enumerate() {
@@ -123,7 +162,10 @@ impl Traffic {
             let line = &self.routes[v.route].line;
             let bb = self.route_bb[v.route];
             let half_w = k.size[1] * 0.5;
-            for b in agents.iter().filter(|b| b.present && b.body.indoor.is_none()) {
+            for (bi, b) in agents.iter().enumerate() {
+                if !b.present || b.sheltered || b.vitals.health <= 0.0 || b.body.indoor.is_some() {
+                    continue;
+                }
                 let pad = half_w + b.body.t.radius;
                 let bp = b.body.p;
                 if bp[0] < bb[0] - pad || bp[0] > bb[2] + pad || bp[1] < bb[1] - pad || bp[1] > bb[3] + pad {
@@ -135,9 +177,21 @@ impl Traffic {
                 }
                 let s = s_along(line, bp);
                 let g = s - v.s - b.body.t.radius;
-                if g > 0.0 && g < d.look_m.max(gap.min(d.look_m)) && g < gap {
-                    gap = g;
-                    dv = v.v;
+                // drivers brake cleanly for people and large animals (dogs, badgers); smaller wild
+                // animals darting into traffic are startled and risk being clipped
+                if b.body.t.person || b.body.t.mass >= 10.0 {
+                    if g > 0.0 && g < d.look_m && g < gap {
+                        gap = g;
+                        dv = v.v;
+                    }
+                }
+                let struck = v.v >= 2.5 && g <= 0.0 && g >= -(k.size[0] + b.body.t.radius);
+                let startled = !struck && !b.body.t.person && b.body.t.mass < 10.0 && v.v >= 2.0 && g > 0.0 && g < d.look_m;
+                if struck || startled {
+                    let (_, dir) = self.place(v);
+                    let side = geom::perp(dir);
+                    let sign = if geom::dot(geom::sub(bp, q), side) >= 0.0 { 1.0 } else { -1.0 };
+                    events.push(TrafficEvent { agent: bi, push: geom::mul(side, sign), struck });
                 }
             }
             let want = d.gap_m + v.v * d.headway_s + v.v * dv / (2.0 * (k.accel * k.brake).sqrt());
@@ -165,6 +219,7 @@ impl Traffic {
             let bb = crate::body::solids::form_bb(&form);
             solids.dynamic.push(Solid { form, bb, base: z, top: z + k.size[2], ridge: z + k.size[2], grip: "none", gap: 0.0, width: k.size[1], perch: 0.0, doors: vec![], owner: Owner::Vehicle(i), see_through: 0.0 });
         }
+        events
     }
 
     pub fn hash(&self, h: &mut Hasher) {

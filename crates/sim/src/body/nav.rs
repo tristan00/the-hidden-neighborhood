@@ -269,9 +269,6 @@ impl Nav {
             return t.swim.then_some(d.swim as f32);
         }
         if f & BUILDING != 0 {
-            if t.person && f & DOOR != 0 {
-                return Some(1.0);
-            }
             return can_grip.then_some(d.roof as f32 + d.climb_per_m as f32 * cell.top);
         }
         let top = cell.top as f64;
@@ -686,7 +683,7 @@ impl Walker {
         }
         if self.sidestep > 0.0 {
             self.sidestep -= dt;
-            return Some(Intent { dir: self.side, gait: Some(self.gait), jump: false, drop: false });
+            return Some(Intent { dir: self.side, gait: Some(self.gait), jump: false, drop: false, enter: false });
         }
         let reach = nd().cell_m;
         while self.next + 1 < self.path.len() && geom::dist(b.p, self.path[self.next]) < reach {
@@ -695,6 +692,7 @@ impl Walker {
         let to = *self.path.get(self.next)?;
         let dir = geom::norm(geom::sub(to, b.p));
         let jump = nav.cell_at(to).is_some_and(|c| nav.obstacle(b, c));
-        Some(Intent { dir, gait: Some(self.gait), jump, drop: false })
+        let enter = b.t.person && nav.cell_at(self.goal).is_some_and(|c| nav.cells[c].flags & BUILDING != 0);
+        Some(Intent { dir, gait: Some(self.gait), jump, drop: false, enter })
     }
 }

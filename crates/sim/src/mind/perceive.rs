@@ -422,10 +422,17 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
             {
                 return false;
             }
+            if r.does == "look" && geom::dist(me.body.p, o.body.p) > 12.0 {
+                return false;
+            }
             if r.own_turf && !me.kingdom.is_some_and(|k| kingdom::defends_at(sim, k, o.body.p)) {
                 return false;
             }
             if matches!(r.does.as_str(), "warn" | "chase") && r.relation.as_deref() == Some("rival_kingdom") {
+                // do not interrupt eating a dropped peace offering/bait with a fresh border warning
+                if r.does == "warn" && matches!(me.mind.target, Some(Target::Drop(_))) {
+                    return false;
+                }
                 // do not farm a rival who is already beaten/fleeing, sheltering in its own den, or dead
                 if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
                     return false;
@@ -459,14 +466,18 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
             }
             true
         })?;
-        let dur = if row.does == "warn" { kd.warn_s } else { th.react_s };
+        let dur = match row.does.as_str() {
+            "warn" => kd.warn_s,
+            "look" => 5.0,
+            _ => th.react_s,
+        };
         Some(Reaction { does: row.does.clone(), at: *id, until: now + dur })
     });
     if let Some(r) = &pick {
         let changed = me.mind.react.as_ref().is_none_or(|x| x.at != r.at || x.does != r.does);
         if changed {
             if r.does == "warn" {
-                sim.agents[i].mind.warned = Some((r.at, now + kd.warn_s * 3.0));
+                sim.agents[i].mind.warned = Some((r.at, now + kd.warn_s * 12.0));
                 if let Some(k) = sim.agents[i].kingdom.filter(|&k| k < sim.kingdoms.len()) {
                     sim.kingdoms[k].standoffs += 1;
                 }

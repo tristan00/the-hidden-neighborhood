@@ -6,8 +6,8 @@ use super::solids::{Form, Owner, Probe, Solids};
 use super::{def, Body, Event, Gait, Intent, Mode};
 use crate::geom::{self, Pt};
 
-fn probe(b: &Body, z: f64) -> Probe {
-    Probe { r: b.t.radius, z0: z + b.t.step_up, z1: z + b.t.height, squeeze: b.t.squeeze, opens: b.t.person, indoor: b.indoor }
+fn probe(b: &Body, z: f64, enter: bool) -> Probe {
+    Probe { r: b.t.radius, z0: z + b.t.step_up, z1: z + b.t.height, squeeze: b.t.squeeze, opens: b.t.person, enter: b.t.person && (enter || b.indoor.is_some()), indoor: b.indoor }
 }
 
 /// whether the body can stand on top of solid i (a roof, a perch, a top wide enough to walk)
@@ -24,7 +24,7 @@ fn slide(b: &mut Body, d: Pt, w: &Solids, intent: &Intent, ev: &mut Vec<Event>) 
     let mut d = d;
     for _ in 0..2 {
         let to = geom::add(b.p, d);
-        match w.hit(to, &probe(b, b.z)) {
+        match w.hit(to, &probe(b, b.z, intent.enter)) {
             None => {
                 door_cross(b, to, w, ev);
                 b.p = to;
@@ -50,7 +50,7 @@ fn slide(b: &mut Body, d: Pt, w: &Solids, intent: &Intent, ev: &mut Vec<Event>) 
                 // a run at something low: vault over it to the far side if that is clear
                 if b.mode == Mode::Ground && pressing && b.gait == Gait::Run && b.indoor.is_none() && h.top - b.z <= def().vault_share * b.t.height {
                     let over = geom::add(b.p, geom::mul(h.normal, -(b.t.radius * 2.0 + s.width + def().substep_m)));
-                    if w.hit(over, &probe(b, b.z)).is_none() {
+                    if w.hit(over, &probe(b, b.z, false)).is_none() {
                         b.p = over;
                         ev.push(Event::Topped { solid: h.solid });
                         return;
@@ -211,7 +211,7 @@ pub fn step(b: &mut Body, intent: &Intent, w: &Solids, dt: f64) -> Vec<Event> {
             for _ in 0..n {
                 let step = geom::mul(v, dt / n as f64);
                 let to = geom::add(b.p, step);
-                match w.hit(to, &probe(b, b.z)) {
+                match w.hit(to, &probe(b, b.z, intent.enter)) {
                     None => b.p = to,
                     Some(h) => {
                         let into = geom::dot(step, h.normal);

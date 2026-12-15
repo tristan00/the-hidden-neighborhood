@@ -251,10 +251,22 @@ fn fence(map: &Arc<Map>, layer: &Arc<GameLayer>, lines: &mut Vec<String>) -> Res
     let sc = &def().scenario;
     let fox = Traits::of("red_fox", def().course.age, 1.0)?;
     let person = Traits::of("person", def().course.person_age, 1.0)?;
+    let edge = map.meta.half_size - fox.length * 4.0;
     let bi = map
         .barriers
         .iter()
-        .position(|b| b.gates.is_empty() && b.height > person.step_up && b.height <= fox.reach_top && b.line.len() >= 2 && geom::line_length(&b.line) > sc.sneak_m * 2.0 && crate::body::def().gap.get(&b.form).is_none_or(|g| *g < fox.squeeze))
+        .position(|b| {
+            b.gates.is_empty()
+                && b.height > person.step_up
+                && b.height <= fox.reach_top
+                && b.line.len() >= 2
+                && geom::line_length(&b.line) > sc.sneak_m * 2.0
+                && crate::body::def().gap.get(&b.form).is_none_or(|g| *g < fox.squeeze)
+                && {
+                    let (mid, _) = geom::along(&b.line, geom::line_length(&b.line) * 0.5);
+                    mid[0].abs() < edge && mid[1].abs() < edge
+                }
+        })
         .context("no barrier a fox can jump and a person cannot step over")?;
     let br = &map.barriers[bi];
     let (mid, dir) = geom::along(&br.line, geom::line_length(&br.line) * 0.5);

@@ -9,6 +9,9 @@ reach_m = 0.6
 # cross-border competition alive rather than refilling every source to full overnight)
 restock_hour = 18.0
 restock_share = 0.35
+# share of abundant ground-forage patches (shrubs, garden beds) carrying active stock at once,
+# keeping food scarce enough to drive cross-border foraging and competition
+ground_forage_share = 0.25
 # a raid on a thing counts against the home whose thing it is (v13 defence.rs: attributed within
 # 2.5 m of the home's thing; here the thing's own home)
 # a body at least this heavy (kg) tips a wheeled bin over by pushing it: an empty 240 l bin weighs
@@ -19,9 +22,9 @@ tip_kg = 5.0
 # counts the raid when one of its people comes within 20 m of the mess (v13 humans/defence.rs mess
 # found within 20 m)
 mess_m = 20.0
-# a body eats a portion at most every 60 s (a bite, chewed and swallowed: game design, the
-# remote's survival cooldowns)
-eat_cooldown_s = 60.0
+# a body eats a portion at most every 25 s (matches the eat activity duration so foraging flows
+# naturally without stalling)
+eat_cooldown_s = 25.0
 # a body carries at most this many portions in its mouth or hands (a fox caches one item at a
 # time: Macdonald 1976, food caching by red foxes; a person carries a bag of them: game design)
 cargo = { person = 6, default = 1 }
@@ -103,6 +106,15 @@ radius = 0.5
 height = 0.0
 food = "fruit"
 portions = 4
+kcal = 60.0
+lid = 0
+tips = false
+# fallen seeds, nuts, acorns and cones beneath mature trees (feeds squirrels, rats, raccoons)
+[thing.tree_mast]
+radius = 0.6
+height = 0.0
+food = "seeds"
+portions = 3
 kcal = 60.0
 lid = 0
 tips = false

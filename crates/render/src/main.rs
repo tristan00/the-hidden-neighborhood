@@ -73,6 +73,29 @@ fn main() -> Result<()> {
     };
     drop(map_text);
     let mut layer = game_loaded.map(|(g, _)| g);
+    let boot = if a.shots.is_none() && layer.is_some() { Some(play::boot::Boot::parse(&argv)?) } else { None };
+    let explicit_cam = argv.iter().any(|x| x == "--cam" || x == "--top");
+    let explicit_time = a.when.hour.is_some() || a.when.utc.is_some();
+    // when launching directly as a wild animal without explicit --hour/--cam, start during its
+    // active shift beside a friendly den in its home band
+    let mut start_third = false;
+    if let (Some(b), Some(l)) = (boot.as_ref(), layer.as_ref()) {
+        let kind = b.kind.as_deref().unwrap_or(defs.play.player_kind.as_str());
+        if kind != sim::mind::traits::PERSON {
+            if !explicit_time {
+                if let Ok(tr) = sim::mind::traits::Traits::of(kind, defs.play.player_animal_age, 1.0) {
+                    a.when.hour = Some(if tr.is_diurnal() { 10.5 } else { 22.5 });
+                }
+            }
+            if !explicit_cam {
+                if let Some(p) = play::wild_spawn_spot(l, kind) {
+                    a.cam.x = p[0];
+                    a.cam.y = p[1];
+                    start_third = true;
+                }
+            }
+        }
+    }
     let ground = |c: &mut Cam| c.ground = map.terrain.as_ref().map_or(0.0, |t| t.at([c.x, c.y]));
     let sheet = &defs.materials.sheet;
     let conditions = light::conditions(&defs, &map.meta, a.when.day, a.when.hour, a.when.utc.as_deref(), a.when.weather.as_deref())?;
@@ -152,8 +175,12 @@ fn main() -> Result<()> {
             let solid: Vec<&render_kit::Mesh> = pieces.iter().filter(|p| defs.materials.row(&p.material).is_ok_and(|(_, r)| r.solid)).map(|p| &p.mesh).collect();
             let walls = Solids::new(&solid, 8.0);
             drop(pieces);
+            let mut view = View::new(c, &defs.camera);
+            if start_third {
+                view.mode = camera::Mode::Third;
+            }
             app.insert_resource(Walls(walls))
-                .insert_resource(View::new(c, &defs.camera))
+                .insert_resource(view)
                 .insert_resource(ui::marks::MapDir(a.map.parent().map(PathBuf::from).unwrap_or_default()))
                 .insert_resource(Detail { tiers: true })
                 .insert_resource(settings);
@@ -197,8 +224,7 @@ fn main() -> Result<()> {
                 ),
             );
             // the game's sim, live, where the map has a game layer
-            if let (Some(layer), Some(files)) = (layer.take(), files_hash) {
-                let boot = play::boot::Boot::parse(&argv)?;
+            if let (Some(layer), Some(files), Some(boot)) = (layer.take(), files_hash, boot) {
                 let saves = a.map.parent().unwrap_or(std::path::Path::new(".")).join(&defs.play.saves);
                 play::start(&mut app, Arc::clone(&map), layer, files, &saves, &boot, &conditions, &c, &defs.play)?;
             }

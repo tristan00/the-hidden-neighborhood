@@ -276,6 +276,26 @@ pose = "sniff"
 secs = [20.0, 90.0]
 
 [[activity]]
+name = "off_shift"
+who = ["visitor"]
+when = "hours"
+hours = [20.0, 8.0]
+target = "here"
+gait = "walk"
+pose = ""
+secs = [3600.0, 3600.0]
+away = true
+
+[[activity]]
+name = "stroll"
+who = ["visitor"]
+when = "any"
+target = "walkway"
+gait = "walk"
+pose = "stand"
+secs = [20.0, 90.0]
+
+[[activity]]
 name = "home"
 who = ["person", "dog"]
 when = "any"

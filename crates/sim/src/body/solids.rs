@@ -77,8 +77,10 @@ pub struct Probe {
     pub z0: f64,
     pub z1: f64,
     pub squeeze: f64,
-    /// opens doors and gates (people)
+    /// opens gates (people)
     pub opens: bool,
+    /// passes through building doors (entering/exiting intentionally)
+    pub enter: bool,
     /// the building it is inside
     pub indoor: Option<usize>,
 }
@@ -278,7 +280,16 @@ impl Solids {
             }
         }
         for (i, &(p, r, h)) in things.iter().enumerate() {
-            let z = g(p) + layer.things.get(i).map_or(0.0, |t| t.z);
+            if h <= 0.0 || r <= 0.0 {
+                continue;
+            }
+            if let Some(t) = layer.things.get(i) {
+                if matches!(t.kind.as_str(), "door" | "garage_door" | "gate" | "inner_door" | "water_edge" | "drain_inlet" | "shrub_forage" | "fruit_tree" | "tree_mast") {
+                    continue;
+                }
+            }
+            // layer.things[i].z is already absolute elevation from things.rs (do not double-add g(p))
+            let z = layer.things.get(i).map_or_else(|| g(p), |t| t.z);
             let mut s = solid(Form::Disc { c: p, r }, z, z + h, "none", Owner::Thing(i));
             s.width = r * 2.0;
             list.push(s);
@@ -426,7 +437,7 @@ impl Solids {
             if pen <= 0.0 {
                 return;
             }
-            if matches!(s.owner, Owner::Building(_)) && b.opens && Self::at_door(s, p) {
+            if matches!(s.owner, Owner::Building(_)) && b.enter && Self::at_door(s, p) {
                 return;
             }
             let normal = if is_home { geom::mul(normal, -1.0) } else { normal };
