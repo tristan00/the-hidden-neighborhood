@@ -1,5 +1,5 @@
-//! The season plants are in at the place, from its climate normals (evidence of kind `climate`:
-//! monthly mean temperature `tmean` in degrees Celsius and precipitation `precip` in millimetres,
+//! The season plants are in at the place, from its climate normals (facts of kind `climate`:
+//! twelve monthly mean temperatures in degrees Celsius and precipitation totals in millimetres,
 //! January first), never from where the place is:
 //! - leaf-out and leaf fall: the days the mean daily temperature (the monthly normals read as the
 //!   values of mid-month and joined linearly around the year) crosses the growing-season base up and
@@ -20,8 +20,11 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Def {
-    /// evidence kind holding the climate normals
+    /// fact kind holding the climate normals
     kind: String,
+    /// attribute names for the twelve monthly mean temperatures (C) and precipitation totals (mm)
+    temp_attr: String,
+    precip_attr: String,
     /// mean daily temperature (C) above which plants grow
     growing_base: f64,
     /// mean daily temperature (C) below which deciduous leaves start to colour
@@ -90,9 +93,9 @@ fn twelve(v: Option<&serde_json::Value>) -> Option<Vec<f64>> {
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("season")?;
-    let normals = w.evidence.get(&d.kind).iter().find_map(|c| Some((twelve(c.attrs.get("tmean"))?, twelve(c.attrs.get("precip"))?, c.source.clone())));
+    let normals = w.facts.get(&d.kind).iter().find_map(|c| Some((twelve(c.attrs.get(&d.temp_attr))?, twelve(c.attrs.get(&d.precip_attr))?, c.source.clone())));
     let Some((t, p, source)) = normals else {
-        w.ledger.gap("season", format!("no climate normals (evidence of kind {}) here: no leaf calendar or dry months", d.kind));
+        w.ledger.gap("season", format!("no climate normals (facts of kind {}) here: no leaf calendar or dry months", d.kind));
         return Ok(());
     };
     let mut s = calendar_of(&t, &p, d.growing_base, d.active_base, d.dry_factor);
@@ -105,4 +108,41 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.param("season.calendar", serde_json::json!({"leaf_out": s.leaf_out, "colour": s.colour, "leaf_fall": s.leaf_fall, "dry_months": s.dry_months, "precip_mm": s.precip_mm, "freezing_months": s.freezing_months}), true, t.len());
     w.map.season = Some(s);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::{Claim, Geom};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn reads_nasa_power_climate_facts() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let mut attrs = BTreeMap::new();
+        // temperate oceanic climate (Netherlands-like monthly normals)
+        attrs.insert("t_mean_monthly_c".into(), json!([2.5, 3.0, 6.0, 9.5, 13.5, 16.5, 18.5, 18.0, 14.5, 10.5, 6.0, 3.5]));
+        attrs.insert("precip_monthly_mm".into(), json!([70.0, 55.0, 60.0, 45.0, 60.0, 70.0, 80.0, 75.0, 65.0, 70.0, 75.0, 80.0]));
+        let mut facts = map::claims::ByKind::default();
+        facts.push(Claim {
+            source: "climate_nasa_power".into(),
+            unit: "climate_nasa_power".into(),
+            fid: "climate".into(),
+            kind: "climate".into(),
+            geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }),
+            attrs,
+            priority: 0,
+            attrs_only: false,
+        });
+        let mut w = World::new(observe::world::Place { lat: 52.0, lon: 5.9, half: 250.0, label: "test".into() }, facts, vec![], map::ledger::Ledger::default());
+        run(&mut w).unwrap();
+        let s = w.map.season.as_ref().expect("season populated from climate facts");
+        assert_eq!(s.source, "climate_nasa_power");
+        assert!(s.leaf_out.is_some());
+        assert!(s.leaf_fall.is_some());
+        assert_eq!(s.temp_c.len(), 12);
+        assert!(s.precip_mm.unwrap() > 700.0);
+    }
 }

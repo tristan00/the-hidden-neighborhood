@@ -95,9 +95,9 @@ pub fn read(l: &Lidar, poly: &geo::MultiPolygon, roof: &sample::Roof, d: &Def) -
     let corners: Vec<P> = poly.0.iter().flat_map(|p| p.exterior().0.iter().copied()).collect();
     let summary = |sides: usize| d.summary[sides.min(d.summary.len() - 1)].clone();
     if f.fitted >= d.planes.fitted_share {
-        if let Some(t) = shape::tell(&f.planes, &roof.pts, &corners, &d.shape) {
+        if let Some(t) = shape::tell(&f.planes, &roof.pts, &corners, d.sample.inset, d.planes.tol, &d.shape) {
             let flat = t.shape == "flat";
-            let faces = faces::faces(&roof.pts, &f, poly, d.sample.step, &d.faces);
+            let faces = faces::faces(&roof.pts, &f, poly, d.sample.step, d.sample.inset, d.planes.tol, &d.faces);
             let major: Vec<&planes::Pl> = f.planes.iter().filter(|p| p.share >= d.shape.major_share && (flat || p.slope >= d.shape.level_deg)).collect();
             let objects = objects::objects(&roof.pts, &major, flat, poly, d.sample.step, &d.objects);
             let parapet = if flat {

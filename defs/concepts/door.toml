@@ -1,5 +1,7 @@
 snap = 1.5
 touch = 1.0
+# manoeuvring clearance in front of an inferred door: ADA 2010 Standards 404.2.4.1 (60 in = 1.525 m)
+clearance = 1.525
 max_garage = 6.0
 shop_reach = 40.0
 # a business in a building of these classes is run from home: no shop front

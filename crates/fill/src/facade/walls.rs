@@ -67,7 +67,7 @@ pub fn closest(p: Pt, a: Pt, c: Pt) -> (Pt, f64) {
 }
 
 /// where segments p-q and a-c cross, as shares along each
-fn crossing(p: Pt, q: Pt, a: Pt, c: Pt) -> Option<(f64, f64)> {
+pub(super) fn crossing(p: Pt, q: Pt, a: Pt, c: Pt) -> Option<(f64, f64)> {
     let (r, s) = (sub(q, p), sub(c, a));
     let den = cross(r, s);
     if den == 0.0 {

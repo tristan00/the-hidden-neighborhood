@@ -22,6 +22,8 @@ run_turn = 30.0
 # different mappers or sources leave gaps and overlaps of this order (orthophoto tracing at about
 # half a metre; BD TOPO's metric planimetric accuracy class)
 party = 0.5
+# manoeuvring clearance (m) in front of an added door: ADA 2010 Standards 404.2.4.1 (60 in = 1.525 m)
+door_clearance = 1.525
 
 [storey]
 # a storey is measured: (eave - base - floor) / levels. Under this height the stated levels do not

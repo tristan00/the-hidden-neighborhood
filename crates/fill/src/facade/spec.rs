@@ -13,6 +13,7 @@ pub type Rgb = [u8; 3];
 #[serde(deny_unknown_fields)]
 pub struct Neighbour {
     pub party: f64,
+    pub door_clearance: f64,
 }
 
 #[derive(Deserialize)]
