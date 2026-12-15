@@ -242,10 +242,14 @@ pub fn patch(map: &Map, index: &Index, d: &GrassDef, at: [f64; 2], density: f64,
 }
 
 /// the patches shown: by patch cell, the ring they were drawn for, whether trampled, their entity
+/// (`None` for empty patches with no blades so empty ECS entities are never spawned)
 #[derive(Resource, Default)]
 pub struct Sward {
-    pub shown: BTreeMap<(i64, i64), (usize, Option<[i64; 2]>, Entity)>,
+    pub shown: BTreeMap<(i64, i64), (usize, Option<[i64; 2]>, Option<Entity>)>,
+    last_state: Option<([i64; 2], Option<[i64; 2]>, Option<[i64; 2]>, bool)>,
 }
+
+const MAX_PATCHES_PER_FRAME: usize = 12;
 
 #[allow(clippy::too_many_arguments)]
 pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<TheMap>, table: Res<Table>, play: Option<Res<crate::play::Play>>, mut meshes: ResMut<Assets<Mesh>>, mut sward: Local<Sward>, mut index: Local<Option<Index>>) {
@@ -261,10 +265,18 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
     let player = play.as_ref().and_then(|p| p.player_at());
     // the hole over a body below the ground (play/below.rs) grows no grass
     let hole = play.as_ref().and_then(|p| crate::play::below::below(p, &defs.below)).filter(|b| b.2).map(|b| (b.0, defs.below.hole));
+    let cam_q = [(cam[0] / d.trample_step).round() as i64, (cam[1] / d.trample_step).round() as i64];
+    let player_q = player.map(|q| [(q[0] / d.trample_step).round() as i64, (q[1] / d.trample_step).round() as i64]);
+    let hole_q = hole.map(|(q, _)| [(q[0] / d.trample_step).round() as i64, (q[1] / d.trample_step).round() as i64]);
+    let state = (cam_q, player_q, hole_q, true);
+    if sward.last_state == Some(state) {
+        return;
+    }
     let outer = d.rings.last().map_or(0.0, |r| r[0]);
     let n = (outer / d.patch).ceil() as i64;
     let (ci, cj) = ((cam[0] / d.patch).floor() as i64, (cam[1] / d.patch).floor() as i64);
     let mut keep = HashSet::new();
+    let mut dirty: Vec<(f64, i64, i64, usize, Option<[i64; 2]>, Option<[f64; 2]>, Option<([f64; 2], f64)>)> = Vec::new();
     for j in cj - n..=cj + n {
         for i in ci - n..=ci + n {
             let at = [i as f64 * d.patch, j as f64 * d.patch];
@@ -281,23 +293,36 @@ pub fn grow(mut commands: Commands, view: Res<View>, defs: Res<Defs>, map: Res<T
                     continue;
                 }
             }
-            if let Some((_, _, e)) = sward.shown.remove(&(i, j)) {
-                commands.entity(e).despawn();
-            }
-            let [_, density, wide] = d.rings[ring];
-            let (m, sky) = patch(map, index, d, at, density, wide, near, dug);
-            let e = if m.positions.is_empty() {
-                commands.spawn_empty().id()
-            } else {
-                commands.spawn((Mesh3d(meshes.add(crate::stream::mesh(&m, Some(&sky)))), MeshMaterial3d(material.clone()), Transform::default())).id()
-            };
-            sward.shown.insert((i, j), (ring, tramp, e));
+            dirty.push((r, i, j, ring, tramp, near, dug));
         }
     }
+    // evict out-of-range patches first so memory stays bounded immediately
     let gone: Vec<(i64, i64)> = sward.shown.keys().filter(|k| !keep.contains(k)).copied().collect();
     for k in gone {
-        if let Some((_, _, e)) = sward.shown.remove(&k) {
+        if let Some((_, _, Some(e))) = sward.shown.remove(&k) {
             commands.entity(e).despawn();
         }
     }
+    // build nearest dirty patches first within a per-frame budget to eliminate frame hitches
+    dirty.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut built = 0usize;
+    for (_, i, j, ring, tramp, near, dug) in dirty {
+        if built >= MAX_PATCHES_PER_FRAME {
+            break;
+        }
+        if let Some((_, _, Some(e))) = sward.shown.remove(&(i, j)) {
+            commands.entity(e).despawn();
+        }
+        let at = [i as f64 * d.patch, j as f64 * d.patch];
+        let [_, density, wide] = d.rings[ring];
+        let (m, sky) = patch(map, index, d, at, density, wide, near, dug);
+        let e = if m.positions.is_empty() {
+            None
+        } else {
+            built += 1;
+            Some(commands.spawn((Mesh3d(meshes.add(crate::stream::dynamic_mesh(&m, Some(&sky)))), MeshMaterial3d(material.clone()), Transform::default())).id())
+        };
+        sward.shown.insert((i, j), (ring, tramp, e));
+    }
+    sward.last_state = (built < MAX_PATCHES_PER_FRAME).then_some(state);
 }

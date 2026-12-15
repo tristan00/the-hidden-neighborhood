@@ -121,9 +121,10 @@ impl Row {
 pub fn run(c: &mut Ctx) -> Result<()> {
     let d: Def = defs::load("fill/place")?;
     let mut check = Check::new(c.map);
+    let crowns = crate::lot::Crowns::new(c.map);
     let mut placed: BTreeMap<String, Vec<Site>> = BTreeMap::new();
     for row in &d.row {
-        let got = place_row(c, row, &mut check, &placed)?;
+        let got = place_row(c, row, &mut check, Some(&crowns), &placed)?;
         placed.entry(row.name.clone()).or_default().extend(got);
     }
     Ok(())
@@ -156,15 +157,15 @@ fn sites_of(c: &Ctx, row: &Row, step: f64, placed: &BTreeMap<String, Vec<Site>>)
     Ok(s)
 }
 
-pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTreeMap<String, Vec<Site>>) -> Result<Vec<Site>> {
+pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: Option<&crate::lot::Crowns>, placed: &BTreeMap<String, Vec<Site>>) -> Result<Vec<Site>> {
     let label = format!("fill/place {}", row.name);
     if let Some((k, by)) = row.known_by.iter().find_map(|k| c.map.meta.known.get(k).map(|b| (k, b))) {
         c.ledger.observe(&format!("{label}: none filled, {k} mapped completely by {}", by.join(", ")), 1);
         return Ok(vec![]);
     }
     let blind = row.seen_by.as_ref().is_none_or(|s| s.gaps.iter().any(|g| c.ledger.gaps.contains_key(g)));
-    let crowns = row.seen_by.as_ref().is_some_and(|s| s.crowns).then(|| crate::lot::Crowns::new(c.map));
-    let unseen = |q: gx::P| blind || crowns.as_ref().is_some_and(|k| k.hides(q));
+    let use_crowns = row.seen_by.as_ref().is_some_and(|s| s.crowns);
+    let unseen = |q: gx::P| blind || (use_crowns && map_crowns.is_some_and(|k| k.hides(q)));
     let kinds = row.observed_kinds();
     let have = emit::existing(c.map, &row.emit, &kinds);
     let mut seen = Near::new(row.reach);
@@ -188,15 +189,14 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTre
         size[1] = side;
     }
     // measure on the probe sites
-    let mut probe = sites_of(c, row, row.probe, placed)?;
-    if row.seen_by.is_some() && !blind {
-        probe.list.retain(|s| !unseen(s.p));
-    }
+    let probe_all = sites_of(c, row, row.probe, placed)?;
+    let filter_probe = row.seen_by.is_some() && !blind;
+    let probe_list: Vec<&Site> = if filter_probe { probe_all.list.iter().filter(|s| !unseen(s.p)).collect() } else { probe_all.list.iter().collect() };
     let mut site_at = Near::new(row.reach);
-    for s in &probe.list {
+    for s in &probe_list {
         site_at.add(s.p);
     }
-    let mut with_obs = vec![false; probe.list.len()];
+    let mut with_obs = vec![false; probe_list.len()];
     let mut n_obs = 0;
     for q in &seen.pts {
         if let Some(&i) = site_at.within(*q, row.reach).first() {
@@ -204,19 +204,19 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTre
             n_obs += 1;
         }
     }
-    let groups_with: std::collections::BTreeSet<usize> = probe.list.iter().zip(&with_obs).filter(|(_, o)| **o).map(|(s, _)| s.group).collect();
-    let (measured, group_share) = match probe.shape {
+    let groups_with: std::collections::BTreeSet<usize> = probe_list.iter().zip(&with_obs).filter(|(_, o)| **o).map(|(s, _)| s.group).collect();
+    let (measured, group_share) = match probe_all.shape {
         Shape::Point => {
-            let n = probe.list.len();
+            let n = probe_list.len();
             ((n > 0).then(|| with_obs.iter().filter(|x| **x).count() as f64 / n as f64), 1.0)
         }
         _ => {
-            let w_with: f64 = probe.list.iter().filter(|s| groups_with.contains(&s.group)).map(|s| s.w).sum();
-            let w_all: f64 = probe.list.iter().map(|s| s.w).sum();
+            let w_with: f64 = probe_list.iter().filter(|s| groups_with.contains(&s.group)).map(|s| s.w).sum();
+            let w_all: f64 = probe_list.iter().map(|s| s.w).sum();
             ((n_obs > 0).then(|| w_with / n_obs as f64), if w_all > 0.0 { w_with / w_all } else { 0.0 })
         }
     };
-    let what = match probe.shape {
+    let what = match probe_all.shape {
         Shape::Line => "spacing",
         Shape::Area => "area_per",
         Shape::Point => "share",
@@ -228,10 +228,10 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, placed: &BTre
     let is_measured = n_obs >= row.min_samples;
     // a default speaks for every site the row selects; a measure for the share of groups observed
     let group_share = if is_measured { group_share } else { 1.0 };
-    let (sites, spacing) = match probe.shape {
+    let (sites, spacing) = match probe_all.shape {
         Shape::Line => (sites_of(c, row, rate, placed)?, rate),
         Shape::Area => (sites_of(c, row, rate.sqrt(), placed)?, rate.sqrt()),
-        Shape::Point => (sites_of(c, row, row.probe, placed)?, 0.0),
+        Shape::Point => (probe_all, 0.0),
     };
     // which groups get any
     let mut groups: BTreeMap<usize, bool> = BTreeMap::new();

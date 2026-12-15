@@ -44,8 +44,13 @@ pub fn run(w: &mut World) -> Result<()> {
     let uses: Uses = w.def("ground")?;
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
     // a claim takes the first rule it matches; later areas do not draw over earlier ones (nor over
-    // water and woods, laid before)
-    let mut taken = w.mapped.clone();
+    // water and woods, laid before). Keep taken parts with bounding boxes so each claim only
+    // subtracts overlapping earlier areas instead of growing a monolithic union every step.
+    use geo::BoundingRect;
+    let mut taken_parts: Vec<(geo::Rect, MultiPolygon)> = vec![];
+    if let Some(bb) = w.mapped.bounding_rect() {
+        taken_parts.push((bb, w.mapped.clone()));
+    }
     let mut n: BTreeMap<String, usize> = BTreeMap::new();
     let mut claims: Vec<(usize, MultiPolygon, String, String, String)> = vec![];
     for (kind, cs) in w.facts.kinds() {
@@ -63,8 +68,15 @@ pub fn run(w: &mut World) -> Result<()> {
     claims.sort_by_key(|c| c.0);
     let (mut covered, mut slivers) = (0, 0);
     for (_, a, surf, source, area_use) in claims {
-        let whole = gx::minus(&a, &blds).unsigned_area();
-        let a = gx::clean(gx::minus(&gx::minus(&a, &blds), &taken));
+        let no_bld = gx::minus(&a, &blds);
+        let whole = no_bld.unsigned_area();
+        let mut a = no_bld;
+        if let Some(abb) = a.bounding_rect() {
+            let over: Vec<MultiPolygon> = taken_parts.iter().filter(|(bb, _)| bb.intersects(&abb)).map(|(_, m)| m.clone()).collect();
+            if !over.is_empty() {
+                a = gx::minus(&a, &gx::union_all(&over));
+            }
+        }
         let n_parts = a.0.len();
         let a = MultiPolygon(a.0.into_iter().filter(|p| p.unsigned_area() >= uses.min_area).collect());
         slivers += n_parts - a.0.len();
@@ -76,7 +88,9 @@ pub fn run(w: &mut World) -> Result<()> {
             covered += 1;
             continue;
         }
-        taken = gx::union_all(&[taken, a.clone()]);
+        if let Some(bb) = a.bounding_rect() {
+            taken_parts.push((bb, a.clone()));
+        }
         *n.entry(surf.clone()).or_default() += 1;
         super::surface_of_use(w, &surf, &a, None, false, "mapped area", &area_use);
     }
@@ -85,6 +99,6 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe("mapped areas mostly under areas drawn before them (not drawn)", covered);
     w.ledger.observe("slivers of mapped areas left between areas drawn before them (dropped)", slivers);
-    w.mapped = taken;
+    w.mapped = gx::union_all(&taken_parts.into_iter().map(|(_, m)| m).collect::<Vec<_>>());
     Ok(())
 }

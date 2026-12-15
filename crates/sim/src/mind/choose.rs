@@ -81,10 +81,10 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
         "here" => Some(Target::Point(ag.body.p)),
         "yard" => {
             let h = home?;
-            let ring = h.share.first().map(|x| geom::open_ring(x));
+            let ring = h.share.first().map(|x| geom::open_ring_slice(x));
             (0..r.yard_m as usize + 1).find_map(|_| {
                 let p = geom::add(h.door, [rng.range(-r.yard_m, r.yard_m), rng.range(-r.yard_m, r.yard_m)]);
-                ring.as_ref().is_none_or(|ring| geom::inside(p, ring)).then_some(Target::Point(p))
+                ring.is_none_or(|ring| geom::inside(p, ring)).then_some(Target::Point(p))
             })
         }
         "roam" => {
@@ -108,7 +108,7 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 return Some(Target::Point(p));
             }
             let k = sim.layer.kingdoms.get(ag.kingdom?)?;
-            let ring = geom::open_ring(k.rings.first()?);
+            let ring = geom::open_ring_slice(k.rings.first()?);
             (!ring.is_empty()).then(|| Target::Point(ring[rng.below(ring.len())]))
         }
         "food" => act::find_food(sim, i),
@@ -145,13 +145,19 @@ fn door_of(sim: &Sim, b: usize) -> Option<(Pt, Pt)> {
 /// on, others at the free spot of a room nearest the door; either reached from the door over the
 /// ground storey's floor (crates/sim/src/body/indoor.rs). None when the building has no interior or
 /// nothing is reachable.
-fn spot_inside(sim: &Sim, i: usize, b: usize, door: Pt) -> Option<Pt> {
-    let level = sim.map.interiors.iter().find(|x| x.building == b)?.levels.iter().filter(|l| l.z >= 0.0).min_by(|x, y| x.z.total_cmp(&y.z))?;
-    let t = &sim.agents[i].body.t;
-    let floor = crate::body::indoor::Floor::new(level, t.radius, t.height)?;
+fn spot_inside(sim: &mut Sim, i: usize, b: usize, door: Pt) -> Option<Pt> {
+    let radius = sim.agents[i].body.t.radius;
+    let height = sim.agents[i].body.t.height;
+    let key = (b, (radius * 1000.0).round() as u32, (height * 1000.0).round() as u32);
+    if !sim.floor_cache.contains_key(&key) {
+        let built = sim.interior_level(b).and_then(|level| crate::body::indoor::Floor::new(level, radius, height));
+        sim.floor_cache.insert(key, built);
+    }
+    let level = sim.interior_level(b)?;
+    let floor = sim.floor_cache.get(&key)?.as_ref()?;
     let reach = crate::body::def().nav.snap_m;
     let from = floor.snap(door, reach)?;
-    let taken = |p: Pt| sim.agents.iter().enumerate().any(|(j, a)| j != i && a.body.indoor == Some(b) && geom::dist(a.body.p, p) <= a.body.t.radius + t.radius);
+    let taken = |p: Pt| sim.agents.iter().enumerate().any(|(j, a)| j != i && a.body.indoor == Some(b) && geom::dist(a.body.p, p) <= a.body.t.radius + radius);
     let sleeping = sim.agents[i].mind.activity().is_some_and(|a| a.target == "bed");
     let mut spots: Vec<Pt> = if sleeping { level.furniture.iter().filter(|f| f.kind == "bed").map(|f| f.p).collect() } else { vec![] };
     spots.sort_by(|x, y| geom::dist(*x, door).total_cmp(&geom::dist(*y, door)));
@@ -162,7 +168,7 @@ fn spot_inside(sim: &Sim, i: usize, b: usize, door: Pt) -> Option<Pt> {
         }
     }
     let mut rooms: Vec<Pt> = level.rooms.iter().filter_map(|r| r.rings.first()).map(|r| {
-        let ring = geom::open_ring(r);
+        let ring = geom::open_ring_slice(r);
         let n = ring.len().max(1) as f64;
         ring.iter().fold([0.0, 0.0], |s, q| geom::add(s, geom::mul(*q, 1.0 / n)))
     }).collect();

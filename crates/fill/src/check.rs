@@ -172,14 +172,18 @@ impl Check {
     pub fn on_carriageway(&self, q: P, r: f64) -> bool {
         let d = def();
         let reach = self.max_half + r + d.margin;
-        self.road.tags_near(q, reach).into_iter().any(|i| {
-            self.lines[i].windows(2).any(|w| {
-                let (a, b) = (w[0], w[1]);
-                let (c, _) = gx::seg_closest(q, a, b);
-                let side = if gx::cross(gx::sub(b, a), gx::sub(q, a)) > 0.0 { 0 } else { 1 };
-                gx::dist(q, c) < self.half[i][side] + r + d.margin
-            })
-        })
+        let mut hit = false;
+        self.road.for_each_near(q, reach, |a, b, i| {
+            if hit {
+                return;
+            }
+            let (c, _) = gx::seg_closest(q, a, b);
+            let side = if gx::cross(gx::sub(b, a), gx::sub(q, a)) > 0.0 { 0 } else { 1 };
+            if gx::dist(q, c) < self.half[i][side] + r + d.margin {
+                hit = true;
+            }
+        });
+        hit
     }
 
     /// the first rule a spot of radius r breaks, if any

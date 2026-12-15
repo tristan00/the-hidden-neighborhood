@@ -71,10 +71,11 @@ pub fn keys(
     }
     play.sneaking = play.sneak_toggled || held("sneak");
     if let Some(i) = play.rec.sim.player {
-        let offered = sim::act::actions(&play.rec.sim, i);
+        let mut offered = None;
         for slot in ["use", "knock", "carry", "scent", "call", "swipe", "greet"] {
             if pressed(slot) {
-                match slot_command(&offered, slot) {
+                let list = offered.get_or_insert_with(|| sim::act::actions(&play.rec.sim, i));
+                match slot_command(list, slot) {
                     Some(c) => {
                         if let Some(cue) = action_sound(&c) {
                             sound.write(audio::Play::world(cue, 0.85));
@@ -127,6 +128,7 @@ pub fn load(play: &mut Play, explored: &mut Explored, folder: &std::path::Path, 
     play.rec.sim.watch = true;
     explored.load(&path.with_extension(fog_ext));
     play.goal = None;
+    play.last_steer = None;
     play.noise_at = -1.0;
     play.step_clock = 0.0;
     Ok(slot)

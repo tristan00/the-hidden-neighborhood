@@ -129,8 +129,11 @@ pub fn update(
     }
     play.last_health = a.vitals.health;
     let alpha = play.hurt_at.map_or(0.0, |t| (1.0 - (now - t) / d.flash_s).max(0.0) * d.flash_alpha);
+    let flash_col = Color::srgba_u8(d.flash_colour[0], d.flash_colour[1], d.flash_colour[2], (alpha * u8::MAX as f64) as u8);
     for mut b in &mut flash {
-        b.0 = Color::srgba_u8(d.flash_colour[0], d.flash_colour[1], d.flash_colour[2], (alpha * u8::MAX as f64) as u8);
+        if b.0 != flash_col {
+            b.0 = flash_col;
+        }
     }
     let modal = settings.open || help.is_some_and(|h| h.0) || plan.is_some_and(|p| p.big);
     let dead = a.vitals.health <= 0.0;
@@ -157,19 +160,21 @@ pub fn update(
             }
         }
     }
-    // the feed: what the journal said about the player or the player's kingdom
+    // the feed: drain the sim's journal so it stays bounded during long play sessions
     let me = if a.name.is_empty() { a.body.t.kind.clone() } else { a.name.clone() };
-    let my_kingdom = a.kingdom.map(|k| sim::kingdom::name_of(&s.layer, k));
-    let fresh: Vec<String> = s.journal[play.journal_read.min(s.journal.len())..]
-        .iter()
-        .filter(|l| l.contains(&me) || my_kingdom.is_some_and(|kn| l.contains(kn)))
-        .cloned()
-        .collect();
-    play.journal_read = s.journal.len();
-    play.feed.extend(fresh.into_iter().map(|l| (now, l)));
+    let my_kingdom = a.kingdom.map(|k| sim::kingdom::name_of(&s.layer, k).to_string());
+    let mut fresh = Vec::new();
+    for l in play.rec.sim.drain_journal() {
+        if l.contains(&me) || my_kingdom.as_deref().is_some_and(|kn| l.contains(kn)) {
+            fresh.push((now, l));
+        }
+    }
+    play.feed.extend(fresh);
     play.feed.retain(|(t, _)| now - *t < d.feed_s);
     let keep = play.feed.len().saturating_sub(d.feed_lines);
     play.feed.drain(..keep);
+    let s = &play.rec.sim;
+    let a = &s.agents[i];
     let mut out: Vec<String> = sim::act::actions(s, i).into_iter().map(|(slot, _, hint)| format!("[{}] {hint}", settings.label(slot))).collect();
     // who has noticed the player, and what they do about it
     for o in s.agents.iter().filter(|o| o.present && o.id != a.id && o.mind.aware.get(&a.id).is_some_and(|w| *w >= d.noticed)) {

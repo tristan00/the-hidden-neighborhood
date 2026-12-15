@@ -128,13 +128,32 @@ pub fn follow(
         explored.see(p, d.explore_m);
     }
     plan.fit = if plan.big { explored.bounds(d.explore_m) } else { None };
+    // when the big map is closed, hide fog/icons once and defer fog texture GPU uploads until opened
+    if !plan.big {
+        for (mut n, _) in &mut fog {
+            if n.display != Display::None {
+                n.display = Display::None;
+            }
+        }
+        for (mut n, _, _) in &mut icons {
+            if n.display != Display::None {
+                n.display = Display::None;
+            }
+        }
+        return;
+    }
     let [cx, cy, k, side] = plan.shown;
     let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
     let corner = at([-explored.half, explored.half]);
     let full = 2.0 * explored.half * k;
+    let (fl, ft, fw) = (Val::Px(corner[0] as f32), Val::Px(corner[1] as f32), Val::Px(full as f32));
     for (mut n, img) in &mut fog {
-        n.display = if plan.big { Display::Flex } else { Display::None };
-        (n.left, n.top, n.width, n.height) = (Val::Px(corner[0] as f32), Val::Px(corner[1] as f32), Val::Px(full as f32), Val::Px(full as f32));
+        if n.display != Display::Flex {
+            n.display = Display::Flex;
+        }
+        if n.left != fl || n.top != ft || n.width != fw || n.height != fw {
+            (n.left, n.top, n.width, n.height) = (fl, ft, fw, fw);
+        }
         if explored.changed {
             let _ = images.insert(img.image.id(), explored.image(d.fog_grey));
         }
@@ -162,13 +181,22 @@ pub fn follow(
         marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]])));
     }
     for (mut n, mut t, Icon(i)) in &mut icons {
-        match marks.get(*i).filter(|_| plan.big) {
+        match marks.get(*i) {
             Some((glyph, p)) => {
                 let q = at(*p);
-                (n.display, n.left, n.top) = (Display::Flex, Val::Px(q[0] as f32), Val::Px(q[1] as f32));
-                t.0 = glyph.clone();
+                let (ql, qt) = (Val::Px(q[0] as f32), Val::Px(q[1] as f32));
+                if n.display != Display::Flex || n.left != ql || n.top != qt {
+                    (n.display, n.left, n.top) = (Display::Flex, ql, qt);
+                }
+                if t.0 != *glyph {
+                    t.0 = glyph.clone();
+                }
             }
-            None => n.display = Display::None,
+            None => {
+                if n.display != Display::None {
+                    n.display = Display::None;
+                }
+            }
         }
     }
 }

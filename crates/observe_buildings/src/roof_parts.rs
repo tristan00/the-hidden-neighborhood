@@ -82,7 +82,8 @@ pub fn run(w: &mut World) -> Result<()> {
         if !b.b.parts.is_empty() || b.b.open {
             continue;
         }
-        let Some(roof) = l.roof(&b.poly, &rd.sample) else { continue };
+        let Some((g, obs)) = l.ground_of(&b.poly, &rd.sample) else { continue };
+        let Some(roof) = l.roof(&b.poly, &rd.sample, g, obs) else { continue };
         let z = zones(&roof.pts, step, d.step_m);
         let mut by: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
         for (i, r) in z.iter().enumerate() {
@@ -152,7 +153,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 continue;
             }
             placed = gx::union_all(&[placed, shape.clone()]);
-            let read = l.roof(&shape, &rd.sample).and_then(|r| roof_lidar::read(&l, &shape, &r, &rd).ok());
+            let read = l.ground_of(&shape, &rd.sample).and_then(|(g, obs)| l.roof(&shape, &rd.sample, g, obs)).and_then(|r| roof_lidar::read(&l, &shape, &r, &rd).ok());
             let top = median(&big[z]);
             let (roof, rise, dir, top) = match &read {
                 Some(r) => (r.m.shape.clone(), r.m.rise, Some(r.m.dir), r.m.top.unwrap_or(top + r.m.rise / 2.0)),

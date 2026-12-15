@@ -32,38 +32,54 @@ struct Body {
     swam: Option<f64>,
     /// frame stamp for zero-alloc eviction of gone or distant bodies
     seen_frame: u64,
-    /// an entity and its mesh per piece
-    parts: Vec<(Entity, Handle<Mesh>)>,
+    /// last static state skinned so stationary bodies skip redundant re-skinning and GPU uploads
+    last_static: Option<([f64; 3], f64, String, String)>,
+    /// an entity, its mesh, and its active material handle per piece
+    parts: Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>,
 }
 
 #[derive(Resource, Default)]
 pub struct Shown {
     frame: u64,
+    /// shared terrain height grid (built once, reused by traffic and things without duplicating DEM RAM)
+    grid: Option<render_kit::Grid>,
     bodies: BTreeMap<u32, Body>,
-    traffic: Vec<(Entity, Handle<Mesh>)>,
+    traffic: Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>,
     /// each live game thing drawn (by its index): the state it was drawn in, its entities
-    things: BTreeMap<usize, (Option<(bool, bool)>, Vec<(Entity, Handle<Mesh>)>)>,
+    things: BTreeMap<usize, (Option<(bool, bool)>, Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>)>,
 }
 
-/// the pieces handed to entities: an entity per piece kept from frame to frame, its mesh replaced;
-/// spare entities removed
-fn show(commands: &mut Commands, meshes: &mut Assets<Mesh>, table: &Table, defs: &crate::defs::Defs, parts: &mut Vec<(Entity, Handle<Mesh>)>, pieces: &[render_kit::Piece]) {
+impl Shown {
+    fn terrain_grid(&mut self, map: &map::schema::Map) -> Option<&render_kit::Grid> {
+        if self.grid.is_none() {
+            self.grid = map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) });
+        }
+        self.grid.as_ref()
+    }
+}
+
+/// the pieces handed to entities: an entity per piece kept from frame to frame, its mesh replaced
+/// without vertex-dedup hashing or compression; material only re-inserted when it actually changes
+fn show(commands: &mut Commands, meshes: &mut Assets<Mesh>, table: &Table, defs: &crate::defs::Defs, parts: &mut Vec<(Entity, Handle<Mesh>, Handle<crate::material::World>)>, pieces: &[render_kit::Piece]) {
     let mut k = 0;
     for p in pieces {
         let Ok((row, _)) = defs.materials.row(&p.material) else { continue };
         let Some(material) = table.handles.get(row) else { continue };
-        let mesh = stream::mesh(&p.mesh, None);
-        if let Some((e, h)) = parts.get(k) {
+        let mesh = stream::dynamic_mesh(&p.mesh, None);
+        if let Some((e, h, cur_mat)) = parts.get_mut(k) {
             let _ = meshes.insert(h.id(), mesh);
-            commands.entity(*e).insert(MeshMaterial3d(material.clone()));
+            if *cur_mat != *material {
+                *cur_mat = material.clone();
+                commands.entity(*e).insert(MeshMaterial3d(material.clone()));
+            }
         } else {
             let h = meshes.add(mesh);
             let e = commands.spawn((Mesh3d(h.clone()), MeshMaterial3d(material.clone()), Transform::default())).id();
-            parts.push((e, h));
+            parts.push((e, h, material.clone()));
         }
         k += 1;
     }
-    for (e, _) in parts.drain(k..) {
+    for (e, _, _) in parts.drain(k..) {
         commands.entity(e).despawn();
     }
 }
@@ -150,16 +166,27 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
             let Ok(fig) = Figure::new(&m.spec(), &play.weather, level) else { continue };
             let old = shown.bodies.remove(&a.id);
             let (anim, track, parts) = old.map_or_else(|| (Animator::default(), Track::default(), vec![]), |b| (b.anim, b.track, b.parts));
-            shown.bodies.insert(a.id, Body { fig, reach: level.distance, anim, track, posed: f64::MIN, swam: None, seen_frame: frame, parts });
+            shown.bodies.insert(a.id, Body { fig, reach: level.distance, anim, track, posed: f64::MIN, swam: None, seen_frame: frame, last_static: None, parts });
         }
         let Some(b) = shown.bodies.get_mut(&a.id) else { continue };
         b.seen_frame = frame;
         let (at, yaw) = b.track.follow(pos, ab.yaw, dt);
         (m.position, m.yaw) = (at, yaw);
         b.posed = now;
+        let swimming = ab.mode == sim::body::Mode::Swim;
+        let is_still = ab.speed == 0.0 && !swimming && !rebuild && ab.mode == sim::body::Mode::Ground;
+        if is_still {
+            let key = (at, yaw, m.pose.clone(), m.prop.clone());
+            if b.last_static.as_ref() == Some(&key) {
+                continue;
+            }
+            b.last_static = Some(key);
+        } else {
+            b.last_static = None;
+        }
         let Ok(pose) = b.anim.step(&b.fig, &m, &ground) else { continue };
         let Ok(mut pieces) = b.fig.draw(&pose) else { continue };
-        b.swam = if ab.mode == sim::body::Mode::Swim { Some(b.swam.unwrap_or(now)) } else { None };
+        b.swam = if swimming { Some(b.swam.unwrap_or(now)) } else { None };
         if let Some(entered) = b.swam {
             pieces.extend(rings(at, entered, now, &defs.play));
         }
@@ -168,7 +195,7 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
     shown.bodies.retain(|_, b| {
         let keep = b.seen_frame == frame;
         if !keep {
-            for (e, _) in b.parts.drain(..) {
+            for (e, _, _) in b.parts.drain(..) {
                 commands.entity(e).despawn();
             }
         }
@@ -178,7 +205,7 @@ pub fn draw(mut commands: Commands, play: Res<Play>, view: Res<View>, time: Res<
 
 /// the traffic's vehicles where the sim has them, redrawn when sim time advances
 #[allow(clippy::too_many_arguments)]
-pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut shown: ResMut<Shown>, mut vd: Local<Option<render_things::vehicle::Def>>, mut grid: Local<Option<render_kit::Grid>>, mut last_t: Local<Option<f64>>) {
+pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::Defs>, table: Res<Table>, mut meshes: ResMut<Assets<Mesh>>, mut shown: ResMut<Shown>, mut vd: Local<Option<render_things::vehicle::Def>>, mut last_t: Local<Option<f64>>) {
     let now = play.rec.sim.now();
     if *last_t == Some(now) {
         return;
@@ -208,13 +235,11 @@ pub fn traffic(mut commands: Commands, play: Res<Play>, defs: Res<crate::defs::D
             Some(d.of([front[0] - dir[0] * half, front[1] - dir[1] * half], dir[0].atan2(dir[1]), kind.size))
         })
         .collect();
-    if grid.is_none() {
-        *grid = play.rec.sim.map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) });
-    }
-    let mut b = render_kit::Builder::new(grid.clone());
+    let shown = &mut *shown;
+    let grid = shown.terrain_grid(&play.rec.sim.map).cloned();
+    let mut b = render_kit::Builder::new(grid);
     render_things::vehicle::draw(&mut b, &list, d);
     let pieces = b.finish();
-    let shown = &mut *shown;
     show(&mut commands, &mut meshes, &table, &defs, &mut shown.traffic, &pieces);
     *last_t = Some(now);
 }
@@ -231,7 +256,6 @@ pub fn things(
     mut meshes: ResMut<Assets<Mesh>>,
     mut shown: ResMut<Shown>,
     mut kit: Local<Option<render_things::Kit>>,
-    mut grid: Local<Option<render_kit::Grid>>,
     mut watch: Local<Option<Vec<(usize, Option<usize>, Option<String>)>>>,
 ) {
     if kit.is_none() {
@@ -245,9 +269,6 @@ pub fn things(
     }
     let Some(k) = kit.as_ref() else { return };
     let map = &play.rec.sim.map;
-    if grid.is_none() {
-        *grid = map.terrain.as_ref().map(|t| render_kit::Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) });
-    }
     let watch = watch.get_or_insert_with(|| {
         play.rec
             .sim
@@ -266,6 +287,7 @@ pub fn things(
     let spawn2 = THING_SPAWN_M * THING_SPAWN_M;
     let keep2 = THING_KEEP_M * THING_KEEP_M;
     let shown = &mut *shown;
+    let grid = shown.terrain_grid(map).cloned();
     for (n, prop, row) in watch.iter() {
         let Some(t) = play.rec.sim.layer.things.get(*n) else { continue };
         let Some(state) = play.rec.sim.things.get(*n) else { continue };
@@ -276,7 +298,7 @@ pub fn things(
         if live {
             if d2 > keep2 {
                 if let Some((_, mut parts)) = shown.things.remove(n) {
-                    for (e, _) in parts.drain(..) {
+                    for (e, _, _) in parts.drain(..) {
                         commands.entity(e).despawn();
                     }
                 }

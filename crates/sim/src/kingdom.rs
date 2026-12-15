@@ -118,10 +118,10 @@ pub struct DroppedFood {
 /// whether point `p` lies inside any polygon ring set (outer ring with optional holes)
 pub fn in_rings(p: Pt, rings: &[Vec<Pt>]) -> bool {
     let Some(outer) = rings.first() else { return false };
-    if !geom::inside(p, &geom::open_ring(outer)) {
+    if !geom::inside(p, geom::open_ring_slice(outer)) {
         return false;
     }
-    !rings.iter().skip(1).any(|hole| geom::inside(p, &geom::open_ring(hole)))
+    !rings.iter().skip(1).any(|hole| geom::inside(p, geom::open_ring_slice(hole)))
 }
 
 /// the kingdom whose base ward polygon contains `p`, if any
@@ -172,13 +172,47 @@ pub fn pack_factor(sim: &Sim, i: usize) -> f64 {
     let Some(k) = sim.agents[i].kingdom else { return 1.0 };
     let d = def();
     let me = &sim.agents[i];
+    let p2 = d.pack_m * d.pack_m;
     let allies = sim
         .agents
         .iter()
         .enumerate()
-        .filter(|(j, o)| *j != i && o.present && o.body.indoor == me.body.indoor && o.kingdom == Some(k) && geom::dist(me.body.p, o.body.p) <= d.pack_m)
+        .filter(|(j, o)| {
+            *j != i
+                && o.present
+                && o.body.indoor == me.body.indoor
+                && o.kingdom == Some(k)
+                && {
+                    let dx = me.body.p[0] - o.body.p[0];
+                    let dy = me.body.p[1] - o.body.p[1];
+                    dx * dx + dy * dy <= p2
+                }
+        })
         .count()
         .min(d.pack_max);
+    1.0 + d.pack_bonus * allies as f64
+}
+
+/// effective mass multiplier from nearby same-kingdom kin using the spatial `AgentIndex`
+pub fn pack_factor_indexed(sim: &Sim, i: usize, idx: &crate::mind::perceive::AgentIndex) -> f64 {
+    let Some(k) = sim.agents[i].kingdom else { return 1.0 };
+    let d = def();
+    let me = &sim.agents[i];
+    let p2 = d.pack_m * d.pack_m;
+    let mut allies = 0usize;
+    idx.for_each_near(me.body.p, me.body.indoor, |j| {
+        if j == i || allies >= d.pack_max {
+            return;
+        }
+        let o = &sim.agents[j];
+        if o.present && o.body.indoor == me.body.indoor && o.kingdom == Some(k) {
+            let dx = me.body.p[0] - o.body.p[0];
+            let dy = me.body.p[1] - o.body.p[1];
+            if dx * dx + dy * dy <= p2 {
+                allies += 1;
+            }
+        }
+    });
     1.0 + d.pack_bonus * allies as f64
 }
 
@@ -196,7 +230,7 @@ pub fn seat_of(layer: &GameLayer, k: usize) -> Option<Pt> {
     if let Some(d) = layer.dens.iter().find(|d| in_rings(d.p, &kg.rings)) {
         return Some(d.p);
     }
-    let ring = geom::open_ring(kg.rings.first()?);
+    let ring = geom::open_ring_slice(kg.rings.first()?);
     let n = ring.len().max(1) as f64;
     Some(ring.iter().fold([0.0, 0.0], |s, p| geom::add(s, geom::mul(*p, 1.0 / n))))
 }

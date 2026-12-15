@@ -492,19 +492,23 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         idx
     };
-    let mut curbs = vec![];
     let level = gx::minus(&street_level, &islands);
     let clip = gx::inter(&level, &w.bounds);
-    let (mut from_line, mut low_n, mut low_inferred) = (0, 0, 0);
     // (lowered, height, lowering inferred, height stated by a mapped kerb)
     type State = (bool, f64, bool, bool);
     let eps_sq = gx::gd().eps_len.sqrt();
     let islands_bb = geo::BoundingRect::bounding_rect(&islands);
+    let island_polys: Vec<(Option<geo::Rect>, &geo::Polygon)> = islands.0.iter().map(|p| (geo::BoundingRect::bounding_rect(p), p)).collect();
     let raised_bb = geo::BoundingRect::bounding_rect(&raised_at);
     let drop_bbs: Vec<Option<geo::Rect>> = drops.iter().map(|x| geo::BoundingRect::bounding_rect(&x.0)).collect();
     let in_bb = |bb: Option<geo::Rect>, p: P, pad: f64| bb.is_some_and(|r| p.x >= r.min().x - pad && p.x <= r.max().x + pad && p.y >= r.min().y - pad && p.y <= r.max().y + pad);
-    for p in &clip.0 {
-        for ring in std::iter::once(p.exterior()).chain(p.interiors()) {
+    use rayon::prelude::*;
+    let rings: Vec<&geo::LineString> = clip.0.iter().flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors())).collect();
+    let per_ring: Vec<(Vec<Curb>, usize, usize, usize)> = rings
+        .par_iter()
+        .map(|ring| {
+            use geo::{Distance, Euclidean};
+            let (mut curbs, mut from_line, mut low_n, mut low_inferred) = (vec![], 0, 0, 0);
             let mut pts: Vec<P> = vec![];
             for s in ring.0.windows(2) {
                 let n = (gx::dist(s[0], s[1]) / d.curb_step).ceil().max(1.0) as usize;
@@ -531,7 +535,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 let mp = geo::Point(m);
                 // the map edge is not a curb
                 let on_edge = (m.x.abs() - w.half).abs() < eps_sq || (m.y.abs() - w.half).abs() < eps_sq;
-                let near_island = in_bb(islands_bb, m, eps_sq) && islands.intersects(&geo::Buffer::buffer(&mp, eps_sq));
+                let near_island = in_bb(islands_bb, m, eps_sq) && island_polys.iter().any(|(bb, p)| in_bb(*bb, m, eps_sq) && Euclidean.distance(&mp, *p) <= eps_sq);
                 let curbed = !on_edge && (near_island || edge_idx.near(m, d.curb_reach).is_some_and(|(_, _, ei)| w.net.edges[ei].curbed));
                 if !curbed {
                     flush(&mut cur, cur_st, &mut curbs);
@@ -560,7 +564,15 @@ pub fn run(w: &mut World) -> Result<()> {
                 }
             }
             flush(&mut cur, cur_st, &mut curbs);
-        }
+            (curbs, from_line, low_n, low_inferred)
+        })
+        .collect();
+    let (mut curbs, mut from_line, mut low_n, mut low_inferred) = (vec![], 0, 0, 0);
+    for (cs, fl, ln, li) in per_ring {
+        curbs.extend(cs);
+        from_line += fl;
+        low_n += ln;
+        low_inferred += li;
     }
     w.ledger.observe("curb pieces along curbed streets", curbs.len());
     w.ledger.observe("curb pieces lowered", low_n);

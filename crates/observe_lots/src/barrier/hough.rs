@@ -60,10 +60,10 @@ impl Buckets {
 /// what the detector needs besides its points: the surface height over the ground at a point, and
 /// the survey's returns per square metre
 pub(super) struct Ctx<'a> {
-    pub ndsm: &'a dyn Fn(P) -> Option<f64>,
+    pub ndsm: &'a (dyn Fn(P) -> Option<f64> + Sync),
     pub density: f64,
     /// the survey classifies vegetation: the classified share along a line, else None
-    pub classed_veg: &'a dyn Fn(P, P) -> Option<f64>,
+    pub classed_veg: &'a (dyn Fn(P, P) -> Option<f64> + Sync),
 }
 
 fn quantile(v: &mut [f64], q: f64) -> f64 {
@@ -343,14 +343,17 @@ pub(super) fn detect(d: &Lines, pts: &[Bp], bounds: (P, P), cx: &Ctx) -> Vec<Seg
     let (lo, hi) = bounds;
     let ntx = ((hi.x - lo.x - d.tile) / d.stride).ceil().max(0.0) as usize + 1;
     let nty = ((hi.y - lo.y - d.tile) / d.stride).ceil().max(0.0) as usize + 1;
-    let mut segs = vec![];
-    for tj in 0..nty {
-        for ti in 0..ntx {
+    use rayon::prelude::*;
+    let tiles: Vec<(usize, usize)> = (0..nty).flat_map(|tj| (0..ntx).map(move |ti| (tj, ti))).collect();
+    tiles
+        .par_iter()
+        .flat_map(|&(tj, ti)| {
+            let mut segs = vec![];
             let (x0, y0) = (lo.x + ti as f64 * d.stride, lo.y + tj as f64 * d.stride);
             let ctr = P { x: x0 + d.tile / 2.0, y: y0 + d.tile / 2.0 };
             let mut local: Vec<usize> = bk.in_box(x0, y0, x0 + d.tile, y0 + d.tile).into_iter().filter(|&k| pts[k].p.x >= x0 && pts[k].p.x < x0 + d.tile && pts[k].p.y >= y0 && pts[k].p.y < y0 + d.tile).collect();
             if local.iter().map(|&k| pts[k].w).sum::<f64>() < min_votes {
-                continue;
+                return segs;
             }
             let mut acc = vec![0.0f64; nth * nr];
             let vote = |acc: &mut Vec<f64>, k: usize, sign: f64| {
@@ -416,9 +419,9 @@ pub(super) fn detect(d: &Lines, pts: &[Bp], bounds: (P, P), cx: &Ctx) -> Vec<Seg
                 }
                 local.retain(|k| gone.binary_search(k).is_err());
             }
-        }
-    }
-    segs
+            segs
+        })
+        .collect()
 }
 
 /// the lines kept: merged, each once, hedges over fences on the same line, eaves out

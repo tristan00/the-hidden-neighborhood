@@ -66,16 +66,31 @@ pub fn pieces(map: &Map, game: Option<&map::game::GameLayer>, defs: &Defs, w: &D
     let Draw { season, dry, wet, year, live, trees } = *w;
     let ground = map.terrain.as_ref().map(|t| Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) });
     let g = ground.as_ref();
-    let mut all = render_ground::pieces_in(map, g, dry)?;
-    all.extend(render_buildings::pieces_in(map, g, Some(year))?);
-    all.extend(if trees { render_plants::pieces_in_season(map, g, season)? } else { render_plants::shrub_pieces(map, g, season)? });
     let mut skip: std::collections::BTreeSet<usize> = game.filter(|_| live).map(|l| l.things.iter().filter_map(|t| render_things::prop_of(&t.from)).collect()).unwrap_or_default();
     if !wet {
         skip.extend(map.props.iter().enumerate().filter(|(_, p)| defs.stream.wet_only.contains(&p.kind)).map(|(i, _)| i));
     }
-    all.extend(render_things::pieces_except(map, g, &skip)?);
-    if let Some(game) = game {
-        all.extend(render_things::game_pieces(game, g)?);
+    let skip_ref = &skip;
+    let (ground_res, buildings_res, plants_res, things_res, game_res) = std::thread::scope(|s| {
+        let tg = s.spawn(move || render_ground::pieces_in(map, g, dry));
+        let tb = s.spawn(move || render_buildings::pieces_in(map, g, Some(year)));
+        let tp = s.spawn(move || if trees { render_plants::pieces_in_season(map, g, season) } else { render_plants::shrub_pieces(map, g, season) });
+        let tt = s.spawn(move || render_things::pieces_except(map, g, skip_ref));
+        let tgm = game.map(|game| s.spawn(move || render_things::game_pieces(game, g)));
+        (
+            tg.join().expect("render_ground thread panicked"),
+            tb.join().expect("render_buildings thread panicked"),
+            tp.join().expect("render_plants thread panicked"),
+            tt.join().expect("render_things thread panicked"),
+            tgm.map(|h| h.join().expect("game_pieces thread panicked")),
+        )
+    });
+    let mut all = ground_res?;
+    all.extend(buildings_res?);
+    all.extend(plants_res?);
+    all.extend(things_res?);
+    if let Some(res) = game_res {
+        all.extend(res?);
     }
     for p in &all {
         defs.materials.row(&p.material)?;
@@ -178,18 +193,27 @@ fn tangents(m: &Tris) -> Vec<[f32; 4]> {
     out
 }
 
-/// a chunk's triangles as an engine mesh: positions and vectors in the engine's axes, the colour
-/// linear with the sky seen in its alpha (`None` treats every vertex's sky as 1.0), a wall's wear
-/// and foot in the second uv set; packed for the GPU (pack.rs). The CPU copy is dropped once
-/// uploaded (RENDER_WORLD only)
-pub fn mesh(m: &Tris, sky: Option<&[f32]>) -> Mesh {
+fn vertices(m: &Tris, sky: Option<&[f32]>) -> pack::Vertices {
     let at = |v: &[f32; 3]| to_bevy([v[0] as f64, v[1] as f64, v[2] as f64]).to_array();
     let colours: Vec<[f32; 4]> = match sky {
         Some(s) => m.colours.iter().zip(s).map(|(c, a)| LinearRgba::from(Color::srgb_u8(c[0], c[1], c[2])).with_alpha(*a).to_f32_array()).collect(),
         None => m.colours.iter().map(|c| LinearRgba::from(Color::srgb_u8(c[0], c[1], c[2])).with_alpha(1.0).to_f32_array()).collect(),
     };
-    let v = pack::Vertices { positions: m.positions.iter().map(at).collect(), normals: m.normals.iter().map(at).collect(), uvs: m.uvs.clone(), tangents: tangents(m), colours, wear: m.wear.clone() };
-    pack::indexed(&v).compressed()
+    pack::Vertices { positions: m.positions.iter().map(at).collect(), normals: m.normals.iter().map(at).collect(), uvs: m.uvs.clone(), tangents: tangents(m), colours, wear: m.wear.clone() }
+}
+
+/// a chunk's triangles as an engine mesh: positions and vectors in the engine's axes, the colour
+/// linear with the sky seen in its alpha (`None` treats every vertex's sky as 1.0), a wall's wear
+/// and foot in the second uv set; packed for the GPU (pack.rs). The CPU copy is dropped once
+/// uploaded (RENDER_WORLD only)
+pub fn mesh(m: &Tris, sky: Option<&[f32]>) -> Mesh {
+    pack::indexed(&vertices(m, sky)).compressed()
+}
+
+/// fast GPU mesh for dynamic / frequently rebuilt geometry (animated figures, traffic, grass
+/// patches, below-ground cutouts): avoids per-frame vertex-dedup hashing and mesh compression
+pub fn dynamic_mesh(m: &Tris, sky: Option<&[f32]>) -> Mesh {
+    pack::dynamic(vertices(m, sky))
 }
 
 /// the chunks built before the engine starts

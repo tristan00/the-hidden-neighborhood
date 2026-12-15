@@ -6,6 +6,7 @@
 use render_kit::Mesh;
 
 type V = [f64; 3];
+type V32 = [f32; 3];
 
 pub struct Solids {
     cell: f64,
@@ -14,7 +15,8 @@ pub struct Solids {
     nx: usize,
     ny: usize,
     bins: Vec<Vec<u32>>,
-    tris: Vec<[V; 3]>,
+    /// stored in f32 (36 bytes/tri vs 72 bytes/tri) to halve permanent play-time RAM
+    tris: Vec<[V32; 3]>,
 }
 
 fn sub(a: V, b: V) -> V {
@@ -84,12 +86,12 @@ fn hit(o: V, d: V, [a, b, c]: [V; 3]) -> Option<f64> {
 
 impl Solids {
     pub fn new(meshes: &[&Mesh], cell: f64) -> Solids {
-        let tris: Vec<[V; 3]> = meshes.iter().flat_map(|m| m.positions.chunks(3).map(|t| [t[0], t[1], t[2]].map(|p| p.map(|v| v as f64)))).collect();
+        let tris: Vec<[V32; 3]> = meshes.iter().flat_map(|m| m.positions.chunks_exact(3).map(|t| [t[0], t[1], t[2]])).collect();
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
         for t in &tris {
             for p in t {
-                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
-                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+                lo = [lo[0].min(p[0] as f64), lo[1].min(p[1] as f64)];
+                hi = [hi[0].max(p[0] as f64), hi[1].max(p[1] as f64)];
             }
         }
         if tris.is_empty() {
@@ -98,7 +100,10 @@ impl Solids {
         let (nx, ny) = (((hi[0] - lo[0]) / cell).floor() as usize + 1, ((hi[1] - lo[1]) / cell).floor() as usize + 1);
         let mut s = Solids { cell, x0: lo[0], y0: lo[1], nx, ny, bins: vec![vec![]; nx * ny], tris };
         for (k, t) in s.tris.iter().enumerate() {
-            let (a, b) = (t.iter().fold([f64::MAX; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]), t.iter().fold([f64::MIN; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]));
+            let (a, b) = (
+                [t[0][0].min(t[1][0]).min(t[2][0]) as f64, t[0][1].min(t[1][1]).min(t[2][1]) as f64],
+                [t[0][0].max(t[1][0]).max(t[2][0]) as f64, t[0][1].max(t[1][1]).max(t[2][1]) as f64],
+            );
             let (i0, j0, i1, j1) = (s.index(a[0], s.x0), s.index(a[1], s.y0), s.index(b[0], s.x0), s.index(b[1], s.y0));
             for j in j0..=j1.min(ny - 1) {
                 for i in i0..=i1.min(nx - 1) {
@@ -109,53 +114,94 @@ impl Solids {
         s
     }
 
+    #[inline]
     fn index(&self, v: f64, origin: f64) -> usize {
         ((v - origin) / self.cell).floor().max(0.0) as usize
     }
 
-    /// the triangles in the bins a box from lo to hi (x, y) touches
-    fn near(&self, lo: [f64; 2], hi: [f64; 2]) -> Vec<u32> {
+    #[inline]
+    fn tri64(t: [V32; 3]) -> [V; 3] {
+        [
+            [t[0][0] as f64, t[0][1] as f64, t[0][2] as f64],
+            [t[1][0] as f64, t[1][1] as f64, t[1][2] as f64],
+            [t[2][0] as f64, t[2][1] as f64, t[2][2] as f64],
+        ]
+    }
+
+    /// visit every triangle in bins touching `[lo, hi]` without allocating or sorting
+    #[inline]
+    fn for_each_near(&self, lo: [f64; 2], hi: [f64; 2], mut f: impl FnMut([V32; 3])) {
         if hi[0] < self.x0 || hi[1] < self.y0 {
-            return vec![];
+            return;
         }
         let (i0, j0) = (self.index(lo[0], self.x0), self.index(lo[1], self.y0));
         let (i1, j1) = (self.index(hi[0], self.x0).min(self.nx - 1), self.index(hi[1], self.y0).min(self.ny - 1));
-        let mut out = vec![];
         for j in j0..=j1 {
+            let row = j * self.nx;
             for i in i0..=i1 {
-                if let Some(b) = self.bins.get(j * self.nx + i) {
-                    out.extend(b);
+                if let Some(b) = self.bins.get(row + i) {
+                    for &k in b {
+                        f(self.tris[k as usize]);
+                    }
                 }
             }
         }
-        out.sort_unstable();
-        out.dedup();
-        out
     }
 
     /// a sphere at p of radius r moved out of every solid it overlaps; `level` keeps the push
     /// horizontal (a walker slides along walls, never up them)
     pub fn push_out(&self, mut p: V, r: f64, level: bool) -> V {
-        for k in self.near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r]) {
-            let q = closest(p, self.tris[k as usize]);
+        let rf = r as f32;
+        self.for_each_near([p[0] - r, p[1] - r], [p[0] + r, p[1] + r], |t| {
+            let (px, py, pz) = (p[0] as f32, p[1] as f32, p[2] as f32);
+            if px + rf < t[0][0].min(t[1][0]).min(t[2][0])
+                || px - rf > t[0][0].max(t[1][0]).max(t[2][0])
+                || py + rf < t[0][1].min(t[1][1]).min(t[2][1])
+                || py - rf > t[0][1].max(t[1][1]).max(t[2][1])
+                || pz + rf < t[0][2].min(t[1][2]).min(t[2][2])
+                || pz - rf > t[0][2].max(t[1][2]).max(t[2][2])
+            {
+                return;
+            }
+            let q = closest(p, Self::tri64(t));
             let mut d = sub(p, q);
             if level {
                 d[2] = 0.0;
             }
-            let l = dot(d, d).sqrt();
-            if l < r && l > f64::EPSILON {
+            let l2 = dot(d, d);
+            if l2 < r * r && l2 > f64::EPSILON * f64::EPSILON {
+                let l = l2.sqrt();
                 p = add(p, mul(d, (r - l) / l));
             }
-        }
+        });
         p
     }
 
     /// the share (0..1) of the way from `from` to `to` at which the segment first meets a solid
     pub fn ray(&self, from: V, to: V) -> Option<f64> {
         let d = sub(to, from);
-        self.near([from[0].min(to[0]), from[1].min(to[1])], [from[0].max(to[0]), from[1].max(to[1])])
-            .into_iter()
-            .filter_map(|k| hit(from, d, self.tris[k as usize]))
-            .min_by(f64::total_cmp)
+        let lo = [from[0].min(to[0]), from[1].min(to[1])];
+        let hi = [from[0].max(to[0]), from[1].max(to[1])];
+        let z0 = from[2].min(to[2]) as f32;
+        let z1 = from[2].max(to[2]) as f32;
+        let (x0, y0, x1, y1) = (lo[0] as f32, lo[1] as f32, hi[0] as f32, hi[1] as f32);
+        let mut best: Option<f64> = None;
+        self.for_each_near(lo, hi, |t| {
+            if x1 < t[0][0].min(t[1][0]).min(t[2][0])
+                || x0 > t[0][0].max(t[1][0]).max(t[2][0])
+                || y1 < t[0][1].min(t[1][1]).min(t[2][1])
+                || y0 > t[0][1].max(t[1][1]).max(t[2][1])
+                || z1 < t[0][2].min(t[1][2]).min(t[2][2])
+                || z0 > t[0][2].max(t[1][2]).max(t[2][2])
+            {
+                return;
+            }
+            if let Some(u) = hit(from, d, Self::tri64(t)) {
+                if best.is_none_or(|b| u < b) {
+                    best = Some(u);
+                }
+            }
+        });
+        best
     }
 }

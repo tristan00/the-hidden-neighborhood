@@ -5,7 +5,7 @@
 use sources_core::Got;
 use map::claims::{Claim, Geom};
 use sources_core::manifest::Manifest;
-use sources_core::net;
+use sources_core::net::{self, NetMap};
 use sources_core::reproject::{self, Runner};
 use map::proj::Proj;
 use anyhow::{bail, Context, Result};
@@ -184,11 +184,12 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         None => boxes,
     };
     let cache = net::cache_root().join(&m.id);
+    let fetched: Vec<Result<(Value, bool)>> = boxes.net_map(|&b| fetch_box(&p, b, &cache));
     let mut all: Vec<Value> = vec![];
     let mut seen = std::collections::BTreeSet::new();
     let mut hit = true;
-    for b in boxes {
-        let (got, h) = fetch_box(&p, b, &cache)?;
+    for res in fetched {
+        let (got, h) = res?;
         hit &= h;
         for f in got.as_array().cloned().unwrap_or_default() {
             // a feature crossing tiles comes once per tile

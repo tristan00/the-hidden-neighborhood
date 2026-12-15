@@ -387,9 +387,19 @@ fn assist(sim: &Sim, i: usize, dir: Pt) -> Pt {
     if l == 0.0 || b.mode != Mode::Ground {
         return dir;
     }
-    let doors = sim.map.buildings.iter().flat_map(|x| x.doors.iter().map(|d| d.p));
-    let gates = sim.map.barriers.iter().flat_map(|x| x.gates.iter().map(|g| geom::along(&x.line, (g.from + g.to) * 0.5).0));
-    let best = doors.chain(gates).map(|p| (p, geom::sub(p, b.p))).filter(|(_, v)| geom::len(*v) <= c.assist_m && geom::len(*v) > b.t.radius && geom::angle_gap(geom::yaw_of(*v), geom::yaw_of(dir)).abs() <= c.assist_deg.to_radians()).min_by(|x, y| geom::len(x.1).total_cmp(&geom::len(y.1)));
+    let max2 = c.assist_m * c.assist_m;
+    let min2 = b.t.radius * b.t.radius;
+    let dir_yaw = geom::yaw_of(dir);
+    let max_ang = c.assist_deg.to_radians();
+    let best = sim
+        .assist_pts
+        .iter()
+        .filter_map(|&p| {
+            let v = geom::sub(p, b.p);
+            let d2 = v[0] * v[0] + v[1] * v[1];
+            (d2 <= max2 && d2 > min2 && geom::angle_gap(geom::yaw_of(v), dir_yaw).abs() <= max_ang).then_some((d2, v))
+        })
+        .min_by(|x, y| x.0.total_cmp(&y.0));
     best.map_or(dir, |(_, v)| geom::mul(geom::norm(v), l))
 }
 

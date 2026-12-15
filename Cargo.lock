@@ -2999,6 +2999,7 @@ dependencies = [
  "anyhow",
  "geo",
  "map",
+ "rayon",
  "serde",
  "serde_json",
  "sources",
@@ -4009,6 +4010,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "geo",
+ "rayon",
  "serde",
  "serde_json",
  "toml 0.8.23",
@@ -4702,6 +4704,7 @@ dependencies = [
  "map",
  "observe",
  "observe_buildings",
+ "rayon",
  "serde",
  "serde_json",
 ]

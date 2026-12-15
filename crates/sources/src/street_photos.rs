@@ -16,7 +16,7 @@ use map::proj::Proj;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sources_core::manifest::Manifest;
-use sources_core::{net, Got};
+use sources_core::{net::{self, NetMap}, Got};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
@@ -117,8 +117,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             todo.push((img, read));
         }
     }
-    for (pic, _) in kept.iter() {
-        net::download(&pic.url, &cache.join(format!("{}.jpg", net::hash8(&pic.id))))?;
+    for res in kept.net_map(|(pic, _)| net::download(&pic.url, &cache.join(format!("{}.jpg", net::hash8(&pic.id))))) {
+        res?;
     }
     if !todo.is_empty() {
         sources_core::python::ensure(&p.python, &p.packages)?;

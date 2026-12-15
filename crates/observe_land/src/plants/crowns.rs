@@ -75,16 +75,18 @@ pub fn find(r: &Raster, band: usize, d: &CrownDef, w: &World) -> Vec<Crown> {
     // tops and crowns are found on the canopy smoothed by a disc of `smooth` metres (a single
     // crown's surface is rough at fine cells), or on the distance to a tree mask's edge where the
     // canopy has one; heights are the unsmoothed highest in each crown
+    use rayon::prelude::*;
     let dist = r.band("distance");
     let sr = (d.smooth / pm).round() as i64;
     let mut sm = vec![0.0f64; (nx * ny) as usize];
-    for y in 0..ny {
+    sm.par_chunks_mut(nx as usize).enumerate().for_each(|(y, row)| {
+        let y = y as i64;
         for x in 0..nx {
             if raw(x, y) <= 0.0 {
                 continue;
             }
             if let Some(db) = dist {
-                sm[(y * nx + x) as usize] = r.get(db, x as usize, y as usize) as f64;
+                row[x as usize] = r.get(db, x as usize, y as usize) as f64;
                 continue;
             }
             let (mut t, mut c) = (0.0, 0.0);
@@ -96,46 +98,50 @@ pub fn find(r: &Raster, band: usize, d: &CrownDef, w: &World) -> Vec<Crown> {
                     }
                 }
             }
-            sm[(y * nx + x) as usize] = t / c;
+            row[x as usize] = t / c;
         }
-    }
+    });
     let h = |x: i64, y: i64| if x < 0 || y < 0 || x >= nx || y >= ny { 0.0 } else { sm[(y * nx + x) as usize] };
     let canopy = |x: i64, y: i64| raw(x, y) >= d.min_height;
     let maxr = (d.max_crown / 2.0 / pm).ceil() as i64;
     let mut owner = vec![usize::MAX; (nx * ny) as usize];
     let mut tops: Vec<(i64, i64, f64)> = vec![];
-    let free = |x: i64, y: i64, owner: &Vec<usize>| x >= 0 && y >= 0 && x < nx && y < ny && owner[(y * nx + x) as usize] == usize::MAX && canopy(x, y);
+    let free = |x: i64, y: i64, owner: &[usize]| x >= 0 && y >= 0 && x < nx && y < ny && owner[(y * nx + x) as usize] == usize::MAX && canopy(x, y);
     loop {
-        let mut new: Vec<(i64, i64, f64)> = vec![];
-        for y in 0..ny {
-            for x in 0..nx {
-                if !free(x, y, &owner) {
-                    continue;
-                }
-                let v = h(x, y);
-                // a top is the highest within a radius growing with its height (a tall tree's
-                // crown is wide and has several bumps)
-                let tall = if dist.is_some() { raw(x, y) } else { v };
-                let rad = rad.max((d.spacing_per_height * tall / pm).round() as i64);
-                let mut is_max = true;
-                'n: for dy in -rad..=rad {
-                    for dx in -rad..=rad {
-                        if (dx, dy) == (0, 0) || dx * dx + dy * dy > rad * rad || !free(x + dx, y + dy, &owner) {
-                            continue;
-                        }
-                        let u = h(x + dx, y + dy);
-                        // ties: the first in scan order wins
-                        if u > v || (u == v && (dy < 0 || (dy == 0 && dx < 0))) {
-                            is_max = false;
-                            break 'n;
+        let new: Vec<(i64, i64, f64)> = (0..ny)
+            .into_par_iter()
+            .flat_map(|y| {
+                let mut row_peaks = vec![];
+                for x in 0..nx {
+                    if !free(x, y, &owner) {
+                        continue;
+                    }
+                    let v = h(x, y);
+                    // a top is the highest within a radius growing with its height (a tall tree's
+                    // crown is wide and has several bumps)
+                    let tall = if dist.is_some() { raw(x, y) } else { v };
+                    let rad = rad.max((d.spacing_per_height * tall / pm).round() as i64);
+                    let mut is_max = true;
+                    'n: for dy in -rad..=rad {
+                        for dx in -rad..=rad {
+                            if (dx, dy) == (0, 0) || dx * dx + dy * dy > rad * rad || !free(x + dx, y + dy, &owner) {
+                                continue;
+                            }
+                            let u = h(x + dx, y + dy);
+                            // ties: the first in scan order wins
+                            if u > v || (u == v && (dy < 0 || (dy == 0 && dx < 0))) {
+                                is_max = false;
+                                break 'n;
+                            }
                         }
                     }
+                    if is_max {
+                        row_peaks.push((x, y, v));
+                    }
                 }
-                if is_max {
-                    new.push((x, y, v));
-                }
-            }
-        }
+                row_peaks
+            })
+            .collect();
         if new.is_empty() {
             break;
         }

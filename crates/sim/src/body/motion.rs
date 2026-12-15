@@ -74,21 +74,21 @@ fn door_cross(b: &mut Body, to: Pt, w: &Solids, ev: &mut Vec<Event>) {
     if !b.t.person {
         return;
     }
-    for i in w.near(to, b.t.radius) {
+    w.for_each_near(to, b.t.radius, |i| {
         let s = w.get(i);
         if let (Owner::Building(k), Form::Ring { ring, .. }) = (s.owner, &s.form) {
             let (was, now) = (geom::inside(b.p, ring), geom::inside(to, ring));
             if was != now {
-                if now {
+                if now && b.indoor != Some(k) {
                     b.indoor = Some(k);
                     ev.push(Event::Entered { building: k });
-                } else if b.indoor == Some(k) {
+                } else if !now && b.indoor == Some(k) {
                     b.indoor = None;
                     ev.push(Event::Left { building: k });
                 }
             }
         }
-    }
+    });
 }
 
 /// put the body on what is under it; start a fall (or a climb down) when the floor drops away

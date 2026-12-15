@@ -319,30 +319,6 @@ impl Solids {
         }
     }
 
-    /// indices of solids whose cells meet the box around p of half-side r (dynamic ones after the
-    /// static, offset by the static count)
-    pub fn near(&self, p: Pt, r: f64) -> Vec<usize> {
-        let (i0, j0) = self.cell_of([p[0] - r, p[1] - r]);
-        let (i1, j1) = self.cell_of([p[0] + r, p[1] + r]);
-        if i0 == i1 && j0 == j1 {
-            let cell = &self.cells[j0 * self.n[0] + i0];
-            let mut v = Vec::with_capacity(cell.len() + self.dynamic.len());
-            v.extend(cell.iter().map(|&x| x as usize));
-            v.extend((0..self.dynamic.len()).map(|k| self.list.len() + k));
-            return v;
-        }
-        let mut v: Vec<usize> = vec![];
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                v.extend(self.cells[j * self.n[0] + i].iter().map(|x| *x as usize));
-            }
-        }
-        v.sort_unstable();
-        v.dedup();
-        v.extend((0..self.dynamic.len()).map(|k| self.list.len() + k));
-        v
-    }
-
     pub fn get(&self, i: usize) -> &Solid {
         if i < self.list.len() {
             &self.list[i]
@@ -460,14 +436,14 @@ impl Solids {
 
     /// whether the straight line from a to b at heights za..zb passes no solid that blocks sight
     /// (buildings always; barriers and things that light does not pass); returns the share of the
-    /// view left (1 clear, 0 blocked)
+    /// view left (1 clear, 0 blocked). Uses DDA grid traversal with early exit on opaque hits.
     pub fn clear(&self, a: Pt, za: f64, b: Pt, zb: f64, ignore: Option<usize>) -> f64 {
-        let mid = geom::lerp(a, b, 0.5);
         let mut left = 1.0;
-        for i in self.near(mid, geom::dist(a, b) * 0.5) {
+        let mut seen_partial: Vec<usize> = Vec::new();
+        let test = |i: usize, left: &mut f64, seen_partial: &mut Vec<usize>| -> bool {
             let s = self.get(i);
             if Some(i) == ignore || s.see_through >= 1.0 {
-                continue;
+                return false;
             }
             let cross = match &s.form {
                 Form::Ring { ring, .. } => {
@@ -484,8 +460,81 @@ impl Solids {
                 let z = za + (zb - za) * t;
                 let top = if matches!(s.owner, Owner::Building(_)) { s.ridge } else { s.top };
                 if z < top && z > s.base {
-                    left *= s.see_through;
+                    if s.see_through <= 0.0 {
+                        *left = 0.0;
+                        return true;
+                    }
+                    if !seen_partial.contains(&i) {
+                        seen_partial.push(i);
+                        *left *= s.see_through;
+                    }
                 }
+            }
+            false
+        };
+        // check dynamic solids (usually 0..a few vehicles) first
+        let base = self.list.len();
+        for k in 0..self.dynamic.len() {
+            if test(base + k, &mut left, &mut seen_partial) {
+                return 0.0;
+            }
+        }
+        // 2D DDA across the static grid from a to b
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let (sx, sy) = self.cell_of(a);
+        let (ex, ey) = self.cell_of(b);
+        let (mut gx, mut gy) = (sx as i64, sy as i64);
+        let (tex, tey) = (ex as i64, ey as i64);
+        let step_x: i64 = if dx > 0.0 { 1 } else if dx < 0.0 { -1 } else { 0 };
+        let step_y: i64 = if dy > 0.0 { 1 } else if dy < 0.0 { -1 } else { 0 };
+        let mut t_max_x = if step_x > 0 {
+            ((self.origin[0] + (gx + 1) as f64 * self.cell) - a[0]) / dx
+        } else if step_x < 0 {
+            ((self.origin[0] + gx as f64 * self.cell) - a[0]) / dx
+        } else {
+            f64::INFINITY
+        };
+        let mut t_max_y = if step_y > 0 {
+            ((self.origin[1] + (gy + 1) as f64 * self.cell) - a[1]) / dy
+        } else if step_y < 0 {
+            ((self.origin[1] + gy as f64 * self.cell) - a[1]) / dy
+        } else {
+            f64::INFINITY
+        };
+        let t_delta_x = if step_x != 0 { (self.cell / dx).abs() } else { f64::INFINITY };
+        let t_delta_y = if step_y != 0 { (self.cell / dy).abs() } else { f64::INFINITY };
+        let max_steps = ((tex - gx).abs() + (tey - gy).abs()) as usize + 2;
+        for _ in 0..max_steps {
+            if gx >= 0 && gy >= 0 && (gx as usize) < self.n[0] && (gy as usize) < self.n[1] {
+                for &idx in &self.cells[gy as usize * self.n[0] + gx as usize] {
+                    if test(idx as usize, &mut left, &mut seen_partial) {
+                        return 0.0;
+                    }
+                }
+            }
+            if gx == tex && gy == tey {
+                break;
+            }
+            if t_max_x < t_max_y {
+                t_max_x += t_delta_x;
+                gx += step_x;
+            } else if t_max_y < t_max_x {
+                t_max_y += t_delta_y;
+                gy += step_y;
+            } else {
+                for &(cx, cy) in &[(gx + step_x, gy), (gx, gy + step_y)] {
+                    if cx >= 0 && cy >= 0 && (cx as usize) < self.n[0] && (cy as usize) < self.n[1] {
+                        for &idx in &self.cells[cy as usize * self.n[0] + cx as usize] {
+                            if test(idx as usize, &mut left, &mut seen_partial) {
+                                return 0.0;
+                            }
+                        }
+                    }
+                }
+                t_max_x += t_delta_x;
+                t_max_y += t_delta_y;
+                gx += step_x;
+                gy += step_y;
             }
         }
         left

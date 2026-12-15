@@ -155,6 +155,9 @@ pub struct Play {
     follow: Option<u32>,
     weather: render_figures::Weather,
     marker: Option<Entity>,
+    marker_mesh: Option<Handle<Mesh>>,
+    /// last Steer command sent to the sim so unchanged frames don't bloat the replay log
+    last_steer: Option<([f64; 2], Gait)>,
     /// commands the action keys gave, for the next tick
     pending: Vec<Command>,
     pub paused: bool,
@@ -162,7 +165,6 @@ pub struct Play {
     sneak_toggled: bool,
     last_health: f64,
     hurt_at: Option<f64>,
-    journal_read: usize,
     feed: Vec<(f64, String)>,
     /// last sim time whose world noises were played as audio
     noise_at: f64,
@@ -228,7 +230,10 @@ pub(super) fn set_goal(
     }
     let z = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
     let hit = to_bevy([p[0], p[1], z]);
-    let ring = meshes.add(Annulus::new((defs.play.ring * defs.play.ring_inner) as f32, defs.play.ring as f32));
+    let ring = play
+        .marker_mesh
+        .get_or_insert_with(|| meshes.add(Annulus::new((defs.play.ring * defs.play.ring_inner) as f32, defs.play.ring as f32)))
+        .clone();
     if let Some(m) = table.handles.get("marking") {
         let e = commands.spawn((Mesh3d(ring), MeshMaterial3d(m.clone()), Transform::from_translation(hit + Vec3::Y * defs.play.ring_lift as f32).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)))).id();
         play.marker = Some(e);
@@ -254,7 +259,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     let mut rec = Recorder::of(map, layer, files.clone(), spec)?;
     rec.sim.watch = true;
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
-    let mut play = Play { rec, files, speed: d.start_speed, owed: 0.0, goal: None, follow: None, weather, marker: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, journal_read: 0, feed: vec![], noise_at: -1.0, step_clock: 0.0 };
+    let mut play = Play { rec, files, speed: d.start_speed, owed: 0.0, goal: None, follow: None, weather, marker: None, marker_mesh: None, last_steer: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, feed: vec![], noise_at: -1.0, step_clock: 0.0 };
     if let Some(slot) = &boot.load {
         actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;
     }
@@ -387,7 +392,14 @@ fn step(mut commands: Commands, time: Res<Time<Real>>, defs: Res<Defs>, mut view
             (view.wish, view.want_run)
         };
         let gait = if dir == [0.0, 0.0] { Gait::Still } else if play.sneaking { Gait::Sneak } else if fast { Gait::Run } else { Gait::Walk };
-        cmds.push(Command::Steer { dir, gait });
+        let steer = (dir, gait);
+        if play.last_steer != Some(steer) {
+            play.last_steer = Some(steer);
+            cmds.push(Command::Steer { dir, gait });
+        }
+    } else if play.last_steer.is_some_and(|(d, _)| d != [0.0, 0.0]) {
+        play.last_steer = Some(([0.0, 0.0], Gait::Still));
+        cmds.push(Command::Steer { dir: [0.0, 0.0], gait: Gait::Still });
     }
     cmds.append(&mut play.pending);
     if play.paused {
@@ -485,8 +497,21 @@ fn lights(play: Res<Play>, defs: Res<Defs>, table: Res<Table>, mut images: ResMu
 }
 
 /// the clock, the speed, the player's place and what the followed body is doing
-fn readout(play: Res<Play>, defs: Res<Defs>, plan: Option<Res<Plan>>, mut q: Query<(&mut Node, &mut Text), With<Readout>>) {
+#[allow(clippy::type_complexity)]
+fn readout(
+    play: Res<Play>,
+    defs: Res<Defs>,
+    plan: Option<Res<Plan>>,
+    mut q: Query<(&mut Node, &mut Text), With<Readout>>,
+    mut last: Local<Option<(u64, usize, bool, bool, Option<u32>, bool, bool)>>,
+) {
     let s = &play.rec.sim;
+    let big = plan.is_some_and(|p| p.big);
+    let key = (s.clock.tick, play.speed, play.paused, play.sneaking, play.follow, play.goal.is_some(), big);
+    if *last == Some(key) {
+        return;
+    }
+    *last = Some(key);
     let hour = s.clock.hour();
     let speed = defs.play.speeds.get(play.speed).copied().unwrap_or(0.0);
     let pace = if play.paused || speed == 0.0 { "paused".to_string() } else { format!("x{speed}") };
@@ -515,7 +540,6 @@ fn readout(play: Res<Play>, defs: Res<Defs>, plan: Option<Res<Plan>>, mut q: Que
     if play.goal.is_some() {
         lines.push("walking to mark".into());
     }
-    let big = plan.is_some_and(|p| p.big);
     let want = if big { Display::None } else { Display::Flex };
     let next = lines.join("\n");
     for (mut n, mut t) in &mut q {

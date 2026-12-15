@@ -1,9 +1,10 @@
 //! Geometry helpers shared by the concepts. Tolerances come from `defs/geometry.toml`.
 
 use crate::defs;
-use geo::{Area, BooleanOps, Buffer, Coord, LineString, MultiPolygon, Polygon};
+use geo::{Area, BooleanOps, BoundingRect, Buffer, Contains, Coord, Intersects, LineString, MultiPolygon, Polygon};
+use rayon::prelude::*;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -152,7 +153,11 @@ pub fn union_all(v: &[MultiPolygon]) -> MultiPolygon {
         return empty();
     }
     while level.len() > 1 {
-        level = level.chunks(2).map(|c| if c.len() == 2 { c[0].union(&c[1]) } else { c[0].clone() }).collect();
+        level = if level.len() >= 16 {
+            level.par_chunks(2).map(|c| if c.len() == 2 { c[0].union(&c[1]) } else { c[0].clone() }).collect()
+        } else {
+            level.chunks(2).map(|c| if c.len() == 2 { c[0].union(&c[1]) } else { c[0].clone() }).collect()
+        };
     }
     level.pop().unwrap()
 }
@@ -295,7 +300,7 @@ pub fn obb(m: &MultiPolygon) -> Option<(P, P, f64, f64)> {
 /// Segments indexed on a grid, for nearest and ray queries.
 pub struct SegIndex {
     pub segs: Vec<(P, P, usize)>,
-    grid: BTreeMap<(i64, i64), Vec<usize>>,
+    grid: HashMap<(i64, i64), Vec<usize>>,
     cell: f64,
 }
 
@@ -307,8 +312,9 @@ impl Default for SegIndex {
 
 impl SegIndex {
     pub fn new() -> Self {
-        SegIndex { segs: vec![], grid: BTreeMap::new(), cell: gd().index_cell }
+        SegIndex { segs: vec![], grid: HashMap::new(), cell: gd().index_cell }
     }
+    #[inline]
     fn key(&self, p: P) -> (i64, i64) {
         ((p.x / self.cell).floor() as i64, (p.y / self.cell).floor() as i64)
     }
@@ -335,116 +341,427 @@ impl SegIndex {
             }
         }
     }
-    fn around(&self, p: P, r: f64) -> Vec<usize> {
+    /// visit every indexed segment whose grid cell lies within `r` of `p` (a segment spanning
+    /// multiple cells may be visited more than once; zero allocations)
+    #[inline]
+    pub fn for_each_near(&self, p: P, r: f64, mut f: impl FnMut(P, P, usize)) {
         let (k0, k1) = (self.key(P { x: p.x - r, y: p.y - r }), self.key(P { x: p.x + r, y: p.y + r }));
-        let mut v = vec![];
         for gx in k0.0..=k1.0 {
             for gy in k0.1..=k1.1 {
                 if let Some(s) = self.grid.get(&(gx, gy)) {
-                    v.extend(s);
+                    for &i in s {
+                        let (a, b, t) = self.segs[i];
+                        f(a, b, t);
+                    }
                 }
             }
         }
-        v.sort();
-        v.dedup();
-        v
     }
     /// tags of segments within r of p, each once
     pub fn tags_near(&self, p: P, r: f64) -> Vec<usize> {
-        let mut t: Vec<usize> = self.around(p, r).into_iter().filter(|&i| { let (a, b, _) = self.segs[i]; seg_dist(p, a, b) <= r }).map(|i| self.segs[i].2).collect();
-        t.sort();
+        let mut t = vec![];
+        self.for_each_near(p, r, |a, b, tag| {
+            if seg_dist(p, a, b) <= r {
+                t.push(tag);
+            }
+        });
+        t.sort_unstable();
         t.dedup();
         t
     }
     /// nearest segment point within r: (point, distance, tag)
     pub fn near(&self, p: P, r: f64) -> Option<(P, f64, usize)> {
-        self.around(p, r)
-            .into_iter()
-            .map(|i| {
-                let (a, b, t) = self.segs[i];
-                let (q, _) = seg_closest(p, a, b);
-                (q, dist(p, q), t)
-            })
-            .filter(|x| x.1 <= r)
-            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.cmp(&b.2)))
+        let mut best: Option<(P, f64, usize)> = None;
+        let mut best_d = r;
+        self.for_each_near(p, r, |a, b, t| {
+            // fast AABB reject before projecting onto the segment
+            if p.x < a.x.min(b.x) - best_d || p.x > a.x.max(b.x) + best_d || p.y < a.y.min(b.y) - best_d || p.y > a.y.max(b.y) + best_d {
+                return;
+            }
+            let (q, _) = seg_closest(p, a, b);
+            let d = dist(p, q);
+            if d <= best_d && best.is_none_or(|(_, bd, bt)| d.total_cmp(&bd).then(t.cmp(&bt)).is_lt()) {
+                best = Some((q, d, t));
+                best_d = d;
+            }
+        });
+        best
     }
     /// first hit of the ray p + t·dir, t in (0, max]: (t, tag)
     pub fn ray(&self, p: P, dir: P, max: f64) -> Option<(f64, usize)> {
-        let q = add(p, mul(dir, max));
-        let steps = (max / self.cell).ceil() as usize + 1;
-        let mut ids: Vec<usize> = vec![];
-        for k in 0..=steps {
-            let c = lerp(p, q, k as f64 / steps as f64);
-            ids.extend(self.around(c, self.cell));
+        let eps = gd().eps_len;
+        if max <= eps {
+            return None;
         }
-        ids.sort();
-        ids.dedup();
-        ids.into_iter()
-            .filter_map(|i| {
-                let (a, b, t) = self.segs[i];
-                seg_cross(p, q, a, b).map(|(u, _)| (u * max, t))
-            })
-            .filter(|x| x.0 > gd().eps_len)
-            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        let q = add(p, mul(dir, max));
+        let (dx, dy) = (q.x - p.x, q.y - p.y);
+        let (mut gx, mut gy) = self.key(p);
+        let (ex, ey) = self.key(q);
+        let step_x: i64 = if dx > 0.0 { 1 } else if dx < 0.0 { -1 } else { 0 };
+        let step_y: i64 = if dy > 0.0 { 1 } else if dy < 0.0 { -1 } else { 0 };
+        let mut t_max_x = if step_x > 0 {
+            (((gx + 1) as f64 * self.cell) - p.x) / dx
+        } else if step_x < 0 {
+            ((gx as f64 * self.cell) - p.x) / dx
+        } else {
+            f64::INFINITY
+        };
+        let mut t_max_y = if step_y > 0 {
+            (((gy + 1) as f64 * self.cell) - p.y) / dy
+        } else if step_y < 0 {
+            ((gy as f64 * self.cell) - p.y) / dy
+        } else {
+            f64::INFINITY
+        };
+        let t_delta_x = if step_x != 0 { (self.cell / dx).abs() } else { f64::INFINITY };
+        let t_delta_y = if step_y != 0 { (self.cell / dy).abs() } else { f64::INFINITY };
+        let mut best: Option<(f64, usize)> = None;
+        let mut t_enter = 0.0f64;
+        let max_steps = ((ex - gx).abs() + (ey - gy).abs()) as usize + 2;
+        for _ in 0..max_steps {
+            if best.is_some_and(|(bt, _)| t_enter * max > bt) {
+                break;
+            }
+            if let Some(s) = self.grid.get(&(gx, gy)) {
+                for &i in s {
+                    let (a, b, t) = self.segs[i];
+                    if let Some((u, _)) = seg_cross(p, q, a, b) {
+                        let hit = u * max;
+                        if hit > eps && best.is_none_or(|(bh, bt)| hit.total_cmp(&bh).then(t.cmp(&bt)).is_lt()) {
+                            best = Some((hit, t));
+                        }
+                    }
+                }
+            }
+            if gx == ex && gy == ey {
+                break;
+            }
+            if t_max_x < t_max_y {
+                t_enter = t_max_x;
+                t_max_x += t_delta_x;
+                gx += step_x;
+            } else if t_max_y < t_max_x {
+                t_enter = t_max_y;
+                t_max_y += t_delta_y;
+                gy += step_y;
+            } else {
+                // ray crosses a grid corner: check both adjacent cells so no corner-touching segment is missed
+                for &(cx, cy) in &[(gx + step_x, gy), (gx, gy + step_y)] {
+                    if let Some(s) = self.grid.get(&(cx, cy)) {
+                        for &i in s {
+                            let (a, b, t) = self.segs[i];
+                            if let Some((u, _)) = seg_cross(p, q, a, b) {
+                                let hit = u * max;
+                                if hit > eps && best.is_none_or(|(bh, bt)| hit.total_cmp(&bh).then(t.cmp(&bt)).is_lt()) {
+                                    best = Some((hit, t));
+                                }
+                            }
+                        }
+                    }
+                }
+                t_enter = t_max_x;
+                t_max_x += t_delta_x;
+                t_max_y += t_delta_y;
+                gx += step_x;
+                gy += step_y;
+            }
+        }
+        best
     }
 }
 
-/// the area of a multipolygon minus another, cleaned
+/// the area of a multipolygon minus another, cleaned (bbox-prefiltered so disjoint parts skip BooleanOps)
 pub fn minus(a: &MultiPolygon, b: &MultiPolygon) -> MultiPolygon {
+    if a.0.is_empty() {
+        return empty();
+    }
     if b.0.is_empty() {
         return a.clone();
     }
-    clean(a.difference(b))
+    let (Some(ra), Some(rb)) = (a.bounding_rect(), b.bounding_rect()) else { return clean(a.clone()) };
+    if !ra.intersects(&rb) {
+        return clean(a.clone());
+    }
+    let b_near: Vec<Polygon> = if b.0.len() == 1 {
+        b.0.clone()
+    } else {
+        b.0.iter().filter(|p| p.bounding_rect().is_some_and(|r| r.intersects(&ra))).cloned().collect()
+    };
+    if b_near.is_empty() {
+        return clean(a.clone());
+    }
+    let b_mp = MultiPolygon(b_near);
+    if a.0.len() == 1 {
+        return clean(a.difference(&b_mp));
+    }
+    let Some(rb_near) = b_mp.bounding_rect() else { return clean(a.clone()) };
+    let mut keep = vec![];
+    let mut cut = vec![];
+    for p in &a.0 {
+        if p.bounding_rect().is_some_and(|r| r.intersects(&rb_near)) {
+            cut.push(p.clone());
+        } else {
+            keep.push(p.clone());
+        }
+    }
+    if !cut.is_empty() {
+        keep.extend(MultiPolygon(cut).difference(&b_mp).0);
+    }
+    clean(MultiPolygon(keep))
 }
 
 pub fn inter(a: &MultiPolygon, b: &MultiPolygon) -> MultiPolygon {
-    clean(a.intersection(b))
+    if a.0.is_empty() || b.0.is_empty() {
+        return empty();
+    }
+    let (Some(ra), Some(rb)) = (a.bounding_rect(), b.bounding_rect()) else { return empty() };
+    if !ra.intersects(&rb) {
+        return empty();
+    }
+    let a_near = if a.0.len() == 1 {
+        a.clone()
+    } else {
+        MultiPolygon(a.0.iter().filter(|p| p.bounding_rect().is_some_and(|r| r.intersects(&rb))).cloned().collect())
+    };
+    let Some(ra_near) = a_near.bounding_rect() else { return empty() };
+    let b_near = if b.0.len() == 1 {
+        b.clone()
+    } else {
+        MultiPolygon(b.0.iter().filter(|p| p.bounding_rect().is_some_and(|r| r.intersects(&ra_near))).cloned().collect())
+    };
+    if b_near.0.is_empty() {
+        return empty();
+    }
+    clean(a_near.intersection(&b_near))
 }
 
-/// The region of grid cells where `inside(i, j)` holds, as polygons: row runs merged into
-/// rectangles, then unioned. Cell (i, j) spans x0 + i·cell .. x0 + (i+1)·cell, likewise y.
+/// The region of grid cells where `inside(i, j)` holds, as polygons via exact O(nx·ny) rectilinear
+/// contour tracing. Cell (i, j) spans x0 + i·cell .. x0 + (i+1)·cell, likewise y.
 pub fn grid_region(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: impl Fn(usize, usize) -> bool) -> MultiPolygon {
-    // vertical merging of identical runs keeps the rectangle count low
-    let mut open: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new(); // (i0, i1) -> (j0, j1)
-    let mut rects: Vec<Polygon> = vec![];
-    for j in 0..=ny {
-        let mut runs = vec![];
-        if j < ny {
-            let mut i = 0;
-            while i < nx {
-                if inside(i, j) {
-                    let s = i;
-                    while i < nx && inside(i, j) {
-                        i += 1;
-                    }
-                    runs.push((s, i));
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        let mut next: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
-        for r in &runs {
-            match open.remove(r) {
-                Some((j0, _)) => {
-                    next.insert(*r, (j0, j + 1));
-                }
-                None => {
-                    next.insert(*r, (j, j + 1));
-                }
-            }
-        }
-        for ((i0, i1), (j0, j1)) in std::mem::take(&mut open) {
-            rects.push(rect_poly(x0 + i0 as f64 * cell, y0 + j0 as f64 * cell, x0 + i1 as f64 * cell, y0 + j1 as f64 * cell));
-        }
-        open = next;
+    if nx == 0 || ny == 0 {
+        return empty();
     }
-    union_polys(&rects)
+    let mut grid = vec![false; nx * ny];
+    let mut any = false;
+    for j in 0..ny {
+        let row = j * nx;
+        for i in 0..nx {
+            if inside(i, j) {
+                grid[row + i] = true;
+                any = true;
+            }
+        }
+    }
+    if !any {
+        return empty();
+    }
+    // 4-bit mask of outgoing directed boundary edges at each grid vertex (vx, vy):
+    // bit 0 = East (+x), 1 = North (+y), 2 = West (-x), 3 = South (-y); interior is on the left.
+    let stride = nx + 1;
+    let mut out = vec![0u8; stride * (ny + 1)];
+    for j in 0..ny {
+        let row = j * nx;
+        for i in 0..nx {
+            if !grid[row + i] {
+                continue;
+            }
+            if j == 0 || !grid[row - nx + i] {
+                out[j * stride + i] |= 1 << 0; // (i, j) -> (i+1, j)
+            }
+            if i + 1 == nx || !grid[row + i + 1] {
+                out[j * stride + (i + 1)] |= 1 << 1; // (i+1, j) -> (i+1, j+1)
+            }
+            if j + 1 == ny || !grid[row + nx + i] {
+                out[(j + 1) * stride + (i + 1)] |= 1 << 2; // (i+1, j+1) -> (i, j+1)
+            }
+            if i == 0 || !grid[row + i - 1] {
+                out[(j + 1) * stride + i] |= 1 << 3; // (i, j+1) -> (i, j)
+            }
+        }
+    }
+    const DX: [isize; 4] = [1, 0, -1, 0];
+    const DY: [isize; 4] = [0, 1, 0, -1];
+    // exterior rings: (area2, bbox in grid units, exterior LineString, holes)
+    let mut exteriors: Vec<(i64, [usize; 4], LineString, Vec<LineString>)> = vec![];
+    // hole rings: (sample point strictly inside the hole cell, bbox, hole LineString)
+    let mut holes: Vec<(P, [usize; 4], LineString)> = vec![];
+    for sy in 0..=ny {
+        for sx in 0..=nx {
+            for sd in 0..4usize {
+                let sv = sy * stride + sx;
+                if out[sv] & (1 << sd) == 0 {
+                    continue;
+                }
+                let mut vx = sx;
+                let mut vy = sy;
+                let mut d = sd;
+                let mut verts: Vec<(usize, usize)> = vec![];
+                let first_edge = (sx, sy, sd);
+                loop {
+                    let vi = vy * stride + vx;
+                    out[vi] &= !(1 << d);
+                    vx = (vx as isize + DX[d]) as usize;
+                    vy = (vy as isize + DY[d]) as usize;
+                    if vx == sx && vy == sy && out[sv] & (1 << sd) == 0 {
+                        // check if another edge still leaves (sx, sy) via a saddle
+                        let mask = out[sv];
+                        if mask == 0 {
+                            if sd != d {
+                                verts.push((vx, vy));
+                            }
+                            break;
+                        }
+                        // at a saddle starting vertex, close the loop if left-turn picks sd (already cleared -> done)
+                        let left = (d + 1) & 3;
+                        if left == sd {
+                            if sd != d {
+                                verts.push((vx, vy));
+                            }
+                            break;
+                        }
+                    }
+                    let mask = out[vy * stride + vx];
+                    // at a saddle (2 outgoing bits), turning left keeps diagonally-touching solids
+                    // and holes as separate simple rings without self-intersections
+                    let next_d = if mask.count_ones() > 1 && mask & (1 << ((d + 1) & 3)) != 0 {
+                        (d + 1) & 3
+                    } else if mask & (1 << d) != 0 {
+                        d
+                    } else {
+                        mask.trailing_zeros() as usize
+                    };
+                    if next_d != d {
+                        verts.push((vx, vy));
+                    }
+                    d = next_d;
+                    if vx == sx && vy == sy && d == sd {
+                        break;
+                    }
+                }
+                if verts.len() < 3 {
+                    continue;
+                }
+                let mut area2: i64 = 0;
+                let mut bb = [usize::MAX, usize::MAX, 0usize, 0usize];
+                for k in 0..verts.len() {
+                    let (ax, ay) = verts[k];
+                    let (bx, by) = verts[(k + 1) % verts.len()];
+                    area2 += ax as i64 * by as i64 - bx as i64 * ay as i64;
+                    bb[0] = bb[0].min(ax);
+                    bb[1] = bb[1].min(ay);
+                    bb[2] = bb[2].max(ax);
+                    bb[3] = bb[3].max(ay);
+                }
+                let mut coords: Vec<Coord> = Vec::with_capacity(verts.len() + 1);
+                for &(ix, iy) in &verts {
+                    coords.push(P { x: x0 + ix as f64 * cell, y: y0 + iy as f64 * cell });
+                }
+                coords.push(coords[0]);
+                let ls = LineString::new(coords);
+                if area2 > 0 {
+                    exteriors.push((area2, bb, ls, vec![]));
+                } else if area2 < 0 {
+                    // centre of the empty cell strictly to the right of the first boundary edge
+                    let (ex, ey, ed) = first_edge;
+                    let (cx, cy) = match ed {
+                        0 => (ex as f64 + 0.5, ey as f64 - 0.5),
+                        1 => (ex as f64 + 0.5, ey as f64 + 0.5),
+                        2 => (ex as f64 - 0.5, ey as f64 + 0.5),
+                        _ => (ex as f64 - 0.5, ey as f64 - 0.5),
+                    };
+                    holes.push((P { x: x0 + cx * cell, y: y0 + cy * cell }, bb, ls));
+                }
+            }
+        }
+    }
+    if !holes.is_empty() {
+        // sort exteriors by ascending area so the first enclosing exterior is the tightest parent
+        let mut order: Vec<usize> = (0..exteriors.len()).collect();
+        order.sort_by_key(|&i| exteriors[i].0);
+        let ext_polys: Vec<Polygon> = exteriors.iter().map(|e| Polygon::new(e.2.clone(), vec![])).collect();
+        for (probe, hbb, hls) in holes {
+            for &ei in &order {
+                let ebb = exteriors[ei].1;
+                if hbb[0] >= ebb[0] && hbb[1] >= ebb[1] && hbb[2] <= ebb[2] && hbb[3] <= ebb[3] && ext_polys[ei].contains(&probe) {
+                    exteriors[ei].3.push(hls);
+                    break;
+                }
+            }
+        }
+    }
+    MultiPolygon(exteriors.into_iter().map(|(_, _, ext, hs)| Polygon::new(ext, hs)).collect())
 }
 
 /// the parts of `m` whose bounding boxes meet the bounding box of `near` (to keep booleans local)
 pub fn parts_near(m: &MultiPolygon, near: &MultiPolygon) -> MultiPolygon {
-    use geo::{BoundingRect, Intersects};
     let Some(r) = near.bounding_rect() else { return empty() };
     MultiPolygon(m.0.iter().filter(|p| p.bounding_rect().is_some_and(|b| b.intersects(&r))).cloned().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid_region_ref(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: impl Fn(usize, usize) -> bool) -> MultiPolygon {
+        let mut rects = vec![];
+        for j in 0..ny {
+            for i in 0..nx {
+                if inside(i, j) {
+                    rects.push(rect_poly(x0 + i as f64 * cell, y0 + j as f64 * cell, x0 + (i + 1) as f64 * cell, y0 + (j + 1) as f64 * cell));
+                }
+            }
+        }
+        union_polys(&rects)
+    }
+
+    fn assert_same_region(nx: usize, ny: usize, mask: &[bool]) {
+        let got = grid_region(nx, ny, -10.0, 5.0, 0.5, |i, j| mask[j * nx + i]);
+        let want = grid_region_ref(nx, ny, -10.0, 5.0, 0.5, |i, j| mask[j * nx + i]);
+        let xor_area = got.xor(&want).unsigned_area();
+        assert!(xor_area < 1e-9, "mismatch xor area {xor_area}: got {} polys, want {} polys", got.0.len(), want.0.len());
+    }
+
+    #[test]
+    fn grid_region_matches_union_on_holes_islands_and_saddles() {
+        // 1) hollow square with island in centre
+        let mut m = vec![false; 7 * 7];
+        for j in 0..7 {
+            for i in 0..7 {
+                if i == 0 || i == 6 || j == 0 || j == 6 || (i == 3 && j == 3) {
+                    m[j * 7 + i] = true;
+                }
+            }
+        }
+        assert_same_region(7, 7, &m);
+        // 2) solid checkerboard saddle
+        assert_same_region(2, 2, &[true, false, false, true]);
+        // 3) hole checkerboard saddle inside solid frame
+        let mut h = vec![true; 6 * 6];
+        h[2 * 6 + 2] = false;
+        h[3 * 6 + 3] = false;
+        assert_same_region(6, 6, &h);
+        // 4) pseudo-random noisy grid with multiple saddles, holes, and islands
+        let mut state: u64 = 0x9e3779b97f4a7c15;
+        let mut rnd = vec![false; 24 * 24];
+        for v in &mut rnd {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *v = (state >> 32) % 100 < 52;
+        }
+        assert_same_region(24, 24, &rnd);
+    }
+
+    #[test]
+    fn seg_index_near_and_ray_match_brute_force() {
+        crate::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let mut idx = SegIndex { segs: vec![], grid: HashMap::new(), cell: 5.0 };
+        idx.add(P { x: 2.0, y: -3.0 }, P { x: 2.0, y: 8.0 }, 1);
+        idx.add(P { x: -4.0, y: 5.0 }, P { x: 12.0, y: 5.0 }, 2);
+        idx.add(P { x: 10.0, y: 0.0 }, P { x: 15.0, y: 15.0 }, 3);
+        let hit = idx.ray(P { x: -1.0, y: 1.0 }, P { x: 1.0, y: 0.0 }, 20.0);
+        assert_eq!(hit.map(|(t, tag)| (t.round() as i64, tag)), Some((3, 1)));
+        let hit2 = idx.ray(P { x: 0.0, y: 0.0 }, norm(P { x: 1.0, y: 1.0 }), 25.0);
+        assert_eq!(hit2.map(|(_, tag)| tag), Some(1));
+        let near = idx.near(P { x: 2.5, y: 2.0 }, 2.0);
+        assert_eq!(near.map(|(_, _, tag)| tag), Some(1));
+    }
 }

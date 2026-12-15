@@ -79,13 +79,19 @@ pub struct Builder {
     pub ready: std::sync::Mutex<Receiver<Model>>,
 }
 
-/// build these (tree, key, detail) on worker threads in the background
+static TREE_DEF: std::sync::OnceLock<Option<TreeDef>> = std::sync::OnceLock::new();
+
+fn tree_def() -> Option<&'static TreeDef> {
+    TREE_DEF.get_or_init(|| TreeDef::load().ok()).as_ref()
+}
+
+/// build these (tree, key, detail) on the shared rayon worker pool in the background
 pub fn spawn(defs: Defs, fd: FloraDef, season: Season, jobs: Vec<(Tree, Key, Detail)>) -> Builder {
     let (tx, rx) = channel();
-    std::thread::spawn(move || {
-        let Ok(td) = TreeDef::load() else { return };
+    rayon::spawn(move || {
+        let Some(td) = tree_def() else { return };
         jobs.par_iter().for_each_with(tx, |tx, (t, k, detail)| {
-            let _ = tx.send(build(&defs, &td, &fd, t, k, season, *detail));
+            let _ = tx.send(build(&defs, td, &fd, t, k, season, *detail));
         });
     });
     Builder { ready: std::sync::Mutex::new(rx) }

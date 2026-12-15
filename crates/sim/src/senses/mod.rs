@@ -189,7 +189,9 @@ pub struct Senses {
     pub lamps: Vec<Light>,
     lamp_grid: LightGrid,
     pub surfaces: Surfaces,
-    shrubs: Vec<(Vec<Pt>, f64)>,
+    shrubs: Vec<(Vec<Pt>, [f64; 4], f64)>,
+    shrub_cell: f64,
+    shrub_grid: HashMap<(i64, i64), Vec<usize>>,
 }
 
 /// horizontal illuminance (lux) of the sun and sky at this sun elevation
@@ -211,8 +213,27 @@ impl Senses {
             .map(|p| Light::Point { p: p.p, z: solids.ground(p.p) + if p.height > 0.0 { p.height } else { d.lamp_height_m }, cd: d.lamp_cd })
             .collect();
         let lamp_grid = LightGrid::new(&lamps, d.lamp_reach_m.max(d.window_reach_m));
-        let shrubs = map.shrubs.iter().filter_map(|s| s.rings.first().map(|r| (geom::open_ring(r), s.height))).collect();
-        Senses { lamps, lamp_grid, surfaces: Surfaces::new(map), shrubs }
+        let shrub_cell = 16.0;
+        let mut shrubs = Vec::with_capacity(map.shrubs.len());
+        let mut shrub_grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        for s in &map.shrubs {
+            if let Some(r) = s.rings.first() {
+                let open = geom::open_ring(r);
+                let (lo, hi) = geom::bbox(open.iter());
+                let idx = shrubs.len();
+                shrubs.push((open, [lo[0], lo[1], hi[0], hi[1]], s.height));
+                let i0 = (lo[0] / shrub_cell).floor() as i64;
+                let i1 = (hi[0] / shrub_cell).floor() as i64;
+                let j0 = (lo[1] / shrub_cell).floor() as i64;
+                let j1 = (hi[1] / shrub_cell).floor() as i64;
+                for gy in j0..=j1 {
+                    for gx in i0..=i1 {
+                        shrub_grid.entry((gx, gy)).or_default().push(idx);
+                    }
+                }
+            }
+        }
+        Senses { lamps, lamp_grid, surfaces: Surfaces::new(map), shrubs, shrub_cell, shrub_grid }
     }
 
     /// illuminance (lux) at a point and height from the sun and every light given
@@ -240,9 +261,17 @@ impl Senses {
         if off > who.field {
             return 0.0;
         }
-        // hidden in a shrub bed lower than the bed, unless close
-        if dist > s.shrub_reveal_m && self.shrubs.iter().any(|(r, h)| t.height <= *h && geom::inside(t.p, r)) {
-            return 0.0;
+        // hidden in a shrub bed lower than the bed, unless close (spatial grid lookup)
+        if dist > s.shrub_reveal_m {
+            let key = ((t.p[0] / self.shrub_cell).floor() as i64, (t.p[1] / self.shrub_cell).floor() as i64);
+            if let Some(bucket) = self.shrub_grid.get(&key) {
+                if bucket.iter().any(|&si| {
+                    let (ref r, bb, h) = self.shrubs[si];
+                    t.height <= h && t.p[0] >= bb[0] && t.p[0] <= bb[2] && t.p[1] >= bb[1] && t.p[1] <= bb[3] && geom::inside(t.p, r)
+                }) {
+                    return 0.0;
+                }
+            }
         }
         let rel = interp(&s.acuity_by_lux, (lux * who.night_gain).max(f64::MIN_POSITIVE).log10());
         let acuity = who.acuity * rel / (1.0 + off.to_degrees() / s.e2_deg);
@@ -253,7 +282,8 @@ impl Senses {
         if strength <= 0.0 {
             return 0.0;
         }
-        let clear = solids.clear(eye, eye_z, t.p, t.z + t.height, None).max(solids.clear(eye, eye_z, t.p, t.z + t.height * 0.5, None));
+        let top_clear = solids.clear(eye, eye_z, t.p, t.z + t.height, None);
+        let clear = if top_clear >= 1.0 { top_clear } else { top_clear.max(solids.clear(eye, eye_z, t.p, t.z + t.height * 0.5, None)) };
         strength * clear
     }
 
@@ -292,10 +322,9 @@ impl Senses {
     }
 }
 
-/// whether the line from a to b inside building b's ground storey passes no inner wall away from
-/// the wall's doors (GAM129: one opening model, the level's doors, for reach and sight)
-pub fn indoor_clear(map: &Map, building: usize, a: Pt, b: Pt) -> bool {
-    let Some(level) = map.interiors.iter().find(|x| x.building == building).and_then(|x| x.levels.iter().filter(|l| l.z >= 0.0).min_by(|p, q| p.z.total_cmp(&q.z))) else { return true };
+/// whether the line from a to b inside a ground storey's level passes no inner wall away from doors
+/// (GAM129: one opening model, the level's doors, for reach and sight)
+pub fn indoor_clear(level: &map::layers::Level, a: Pt, b: Pt) -> bool {
     !level.walls.iter().any(|w| {
         w.line.windows(2).any(|s| {
             geom::seg_cross(a, b, s[0], s[1]).is_some_and(|(t, _)| {

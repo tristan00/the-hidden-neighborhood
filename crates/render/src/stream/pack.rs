@@ -62,6 +62,18 @@ pub fn indexed(v: &Vertices) -> Packed {
     Packed { v: out, indices }
 }
 
+/// build a fast unindexed GPU mesh without vertex-dedup hashing or compression (for dynamic
+/// per-frame / frequently-rebuilt geometry such as animated figures, traffic, and grass patches)
+pub fn dynamic(v: Vertices) -> Mesh {
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, v.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, v.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, v.uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, v.wear)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, v.tangents)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, v.colours)
+}
+
 pub struct Packed {
     pub v: Vertices,
     pub indices: Vec<u32>,

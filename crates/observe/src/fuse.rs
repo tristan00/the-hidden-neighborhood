@@ -105,78 +105,100 @@ fn is_generic(d: &FuseDef, attr: &str, v: &serde_json::Value) -> bool {
 }
 
 pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i64>>, ledger: &mut Ledger) -> ByKind {
+    use rayon::prelude::*;
+    use std::collections::HashMap;
     let d = defs::once(&D, "fusion");
     let mut by: BTreeMap<String, Vec<Claim>> = BTreeMap::new();
     for c in claims {
         by.entry(c.kind.clone()).or_default().push(c);
     }
-    let mut out = ByKind::default();
-    for (kind, mut cs) in by {
-        // highest priority first; within a priority, stable by source and id
-        cs.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.attrs_only.cmp(&b.attrs_only)).then(a.source.cmp(&b.source)).then(a.fid.cmp(&b.fid)));
-        let mut kept: Vec<Claim> = vec![];
-        let mut grid: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
-        let cell = |v: f64| (v / d.cell).floor() as i64;
-        let mut merged = 0usize;
-        let mut parts = 0usize;
-        let mut dropped_attrs_only = 0usize;
-        for c in cs {
-            let (lo, hi) = bbox(&c);
+    let groups: Vec<(String, Vec<Claim>)> = by.into_iter().collect();
+    let per_kind: Vec<(String, Vec<Claim>, Vec<String>, usize, usize, usize)> = groups
+        .into_par_iter()
+        .map(|(kind, mut cs)| {
+            // highest priority first; within a priority, stable by source and id
+            cs.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.attrs_only.cmp(&b.attrs_only)).then(a.source.cmp(&b.source)).then(a.fid.cmp(&b.fid)));
+            let mut kept: Vec<Claim> = vec![];
+            let mut kept_bb: Vec<(Coord, Coord)> = vec![];
+            let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+            let cell = |v: f64| (v / d.cell).floor() as i64;
+            let mut conflicts = vec![];
+            let mut merged = 0usize;
+            let mut parts = 0usize;
+            let mut dropped_attrs_only = 0usize;
             let pad = d.point_match.max(d.line_match);
             let mut cands: Vec<usize> = vec![];
-            for gx in cell(lo.x - pad)..=cell(hi.x + pad) {
-                for gy in cell(lo.y - pad)..=cell(hi.y + pad) {
-                    if let Some(v) = grid.get(&(gx, gy)) {
-                        cands.extend(v);
+            for c in cs {
+                let (lo, hi) = bbox(&c);
+                cands.clear();
+                for gx in cell(lo.x - pad)..=cell(hi.x + pad) {
+                    for gy in cell(lo.y - pad)..=cell(hi.y + pad) {
+                        if let Some(v) = grid.get(&(gx, gy)) {
+                            cands.extend(v);
+                        }
+                    }
+                }
+                cands.sort_unstable();
+                cands.dedup();
+                let hit = cands.iter().copied().find(|&i| {
+                    let (klo, khi) = kept_bb[i];
+                    kept[i].unit != c.unit
+                        && khi.x + pad >= lo.x
+                        && klo.x - pad <= hi.x
+                        && khi.y + pad >= lo.y
+                        && klo.y - pad <= hi.y
+                        && same(&kept[i], &c, d)
+                });
+                match hit {
+                    Some(i) => {
+                        merged += 1;
+                        let whole = same_extent(&kept[i], &c, d);
+                        if !whole {
+                            parts += 1;
+                        }
+                        let k = &mut kept[i];
+                        for (a, v) in c.attrs.iter().filter(|_| whole) {
+                            match k.attrs.get(a) {
+                                None => {
+                                    k.attrs.insert(a.clone(), v.clone());
+                                }
+                                // a generic placeholder (e.g. type = "yes") yields to a specific value
+                                Some(o) if is_generic(d, a, o) && !v.is_null() && !is_generic(d, a, v) => {
+                                    k.attrs.insert(a.clone(), v.clone());
+                                }
+                                Some(_) if is_generic(d, a, v) => {}
+                                // the merged source is the better authority for this attribute (EVL-088)
+                                Some(o) if o != v && !v.is_null() && rank(&c, a, authority) > rank(k, a, authority) => {
+                                    conflicts.push(format!("{kind} {} vs {}: {a} = {v} kept over {o} (authority)", c.key(), k.key()));
+                                    k.attrs.insert(a.clone(), v.clone());
+                                }
+                                Some(o) if o != v && !o.is_null() && !v.is_null() => {
+                                    conflicts.push(format!("{kind} {} vs {}: {a} = {o} kept over {v}", k.key(), c.key()));
+                                }
+                                _ => {}
+                            }
+                        }
+                        k.attrs.entry("also_from".into()).or_insert_with(|| serde_json::json!([])).as_array_mut().map(|v| v.push(serde_json::json!(c.key())));
+                    }
+                    None if c.attrs_only => dropped_attrs_only += 1,
+                    None => {
+                        let i = kept.len();
+                        for gx in cell(lo.x)..=cell(hi.x) {
+                            for gy in cell(lo.y)..=cell(hi.y) {
+                                grid.entry((gx, gy)).or_default().push(i);
+                            }
+                        }
+                        kept_bb.push((lo, hi));
+                        kept.push(c);
                     }
                 }
             }
-            cands.sort();
-            cands.dedup();
-            let hit = cands.into_iter().find(|&i| kept[i].unit != c.unit && same(&kept[i], &c, d));
-            match hit {
-                Some(i) => {
-                    merged += 1;
-                    let whole = same_extent(&kept[i], &c, d);
-                    if !whole {
-                        parts += 1;
-                    }
-                    let k = &mut kept[i];
-                    for (a, v) in c.attrs.iter().filter(|_| whole) {
-                        match k.attrs.get(a) {
-                            None => {
-                                k.attrs.insert(a.clone(), v.clone());
-                            }
-                            // a generic placeholder (e.g. type = "yes") yields to a specific value
-                            Some(o) if is_generic(d, a, o) && !v.is_null() && !is_generic(d, a, v) => {
-                                k.attrs.insert(a.clone(), v.clone());
-                            }
-                            Some(_) if is_generic(d, a, v) => {}
-                            // the merged source is the better authority for this attribute (EVL-088)
-                            Some(o) if o != v && !v.is_null() && rank(&c, a, authority) > rank(k, a, authority) => {
-                                ledger.conflicts.push(format!("{kind} {} vs {}: {a} = {v} kept over {o} (authority)", c.key(), k.key()));
-                                k.attrs.insert(a.clone(), v.clone());
-                            }
-                            Some(o) if o != v && !o.is_null() && !v.is_null() => {
-                                ledger.conflicts.push(format!("{kind} {} vs {}: {a} = {o} kept over {v}", k.key(), c.key()));
-                            }
-                            _ => {}
-                        }
-                    }
-                    k.attrs.entry("also_from".into()).or_insert_with(|| serde_json::json!([])).as_array_mut().map(|v| v.push(serde_json::json!(c.key())));
-                }
-                None if c.attrs_only => dropped_attrs_only += 1,
-                None => {
-                    let i = kept.len();
-                    for gx in cell(lo.x)..=cell(hi.x) {
-                        for gy in cell(lo.y)..=cell(hi.y) {
-                            grid.entry((gx, gy)).or_default().push(i);
-                        }
-                    }
-                    kept.push(c);
-                }
-            }
-        }
+            (kind, kept, conflicts, merged, parts, dropped_attrs_only)
+        })
+        .collect();
+    let mut out = ByKind::default();
+    for (kind, kept, conflicts, merged, parts, dropped_attrs_only) in per_kind {
+        ledger.conflicts.extend(conflicts);
         if merged > 0 {
             ledger.observe(&format!("{kind}: claims merged across sources"), merged);
             ledger.observe(&format!("{kind}: merged claims that are a part of the kept one (their attributes not taken)"), parts);
