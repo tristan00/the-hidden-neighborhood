@@ -92,6 +92,7 @@ fn main() -> Result<()> {
                     a.cam.x = p[0];
                     a.cam.y = p[1];
                     a.cam.yaw = yaw;
+                    a.cam.pitch = -14.0;
                     start_third = true;
                 }
             }

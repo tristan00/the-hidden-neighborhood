@@ -74,10 +74,18 @@ layer = [
 ]
 
 [sound.rummage]
-layer = [{ wave = "noise", freq = [2500.0, 1500.0], length = 0.7, attack = 0.1, decay = 0.3, gain = 0.4 }]
+layer = [
+    { wave = "noise", freq = [2400.0, 1400.0], length = 0.22, attack = 0.025, decay = 0.08, gain = 0.34 },
+    { wave = "noise", freq = [3100.0, 1700.0], delay = 0.14, length = 0.24, attack = 0.02, decay = 0.09, gain = 0.36 },
+    { wave = "noise", freq = [2000.0, 1100.0], delay = 0.31, length = 0.26, attack = 0.025, decay = 0.10, gain = 0.28 },
+]
 
 [sound.eat]
-layer = [{ wave = "noise", freq = [1200.0, 900.0], length = 0.25, attack = 0.01, decay = 0.06, gain = 0.5 }]
+layer = [
+    { wave = "noise", freq = [1850.0, 900.0], length = 0.085, attack = 0.004, decay = 0.028, gain = 0.44 },
+    { wave = "noise", freq = [1550.0, 750.0], delay = 0.095, length = 0.09, attack = 0.004, decay = 0.03, gain = 0.40 },
+    { wave = "noise", freq = [1350.0, 680.0], delay = 0.19, length = 0.08, attack = 0.005, decay = 0.026, gain = 0.32 },
+]
 
 [sound.chatter]
 layer = [
@@ -143,7 +151,16 @@ layer = [
 ]
 
 [sound.step_soft]
-layer = [{ wave = "noise", freq = [640.0, 280.0], length = 0.12, attack = 0.006, decay = 0.035, gain = 0.55 }]
+layer = [
+    { wave = "sine", freq = [75.0, 42.0], length = 0.06, attack = 0.004, decay = 0.02, gain = 0.16 },
+    { wave = "noise", freq = [640.0, 280.0], length = 0.12, attack = 0.006, decay = 0.035, gain = 0.48 },
+]
+
+[sound.land]
+layer = [
+    { wave = "sine", freq = [115.0, 44.0], length = 0.11, attack = 0.002, decay = 0.034, gain = 0.42 },
+    { wave = "noise", freq = [820.0, 260.0], length = 0.13, attack = 0.003, decay = 0.038, gain = 0.36 },
+]
 
 [sound.step_indoor]
 layer = [
@@ -180,6 +197,12 @@ layer = [
     { wave = "sine", freq = [3100.0, 4450.0], length = 0.078, attack = 0.006, decay = 0.032, gain = 0.22 },
     { wave = "sine", freq = [3350.0, 4700.0], delay = 0.088, length = 0.092, attack = 0.006, decay = 0.036, gain = 0.21 },
     { wave = "sine", freq = [4650.0, 3550.0], delay = 0.18, length = 0.085, attack = 0.005, decay = 0.034, gain = 0.16 },
+]
+
+[sound.bird_c]
+layer = [
+    { wave = "sine", freq = [1750.0, 2150.0], length = 0.13, attack = 0.015, decay = 0.06, gain = 0.20 },
+    { wave = "sine", freq = [2080.0, 1620.0], delay = 0.145, length = 0.16, attack = 0.015, decay = 0.07, gain = 0.18 },
 ]
 
 [sound.cricket]

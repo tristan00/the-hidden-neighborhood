@@ -6,7 +6,7 @@
 
 use crate::def::MenuDef;
 use crate::tiles::{self, Fetcher, Key};
-use crate::widgets::{button, choice, field, muted_text, primary_button, section_heading, text, Field, Icon, Icons, MenuFonts, Widget};
+use crate::widgets::{button, choice, field, muted_text, primary_button, section_heading, text, Field, Icon, Icons, MenuFonts, ScrollPanel, Widget};
 use crate::{Menu, Root};
 use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::AccumulatedMouseScroll;
@@ -116,7 +116,8 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
         r.spawn(Node { width: Val::Percent(100.0), height: Val::Percent(100.0), flex_direction: FlexDirection::Row, column_gap: m, padding: UiRect::all(m), ..default() }).with_children(|row| {
             row.spawn((
                 Node {
-                    width: Val::Px(340.0),
+                    width: Val::Px(348.0),
+                    max_height: Val::Percent(100.0),
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(d.gap as f32),
                     padding: UiRect::axes(Val::Px(18.0), Val::Px(16.0)),
@@ -124,10 +125,13 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                     border_radius: BorderRadius::all(Val::Px(10.0)),
                     align_self: AlignSelf::FlexStart,
                     flex_shrink: 0.0,
+                    overflow: Overflow::scroll_y(),
                     ..default()
                 },
                 BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], d.panel[3].max(225))),
                 BorderColor::all(border_col),
+                ScrollPosition::default(),
+                ScrollPanel,
             ))
             .with_children(|c| {
                 let mut order = 0;
@@ -145,7 +149,7 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                 c.spawn(muted_text(
                     d,
                     fonts,
-                    "Drag pan  ·  Drag box / right-click / dbl-click place\nShift+arrows nudge  ·  +/− zoom  ·  Home recenter",
+                    "Drag pan · Drag box / right-click / dbl-click pin\nShift+arrows nudge · +/− zoom · Home center",
                 ));
                 c.spawn((
                     text(d, fonts, &menu.status),
@@ -173,6 +177,9 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                 let fill = Color::srgba_u8(b_col[0], b_col[1], b_col[2], 32);
                 let bar = Val::Px(d.border_px as f32);
                 let pin = Val::Px(d.icon_px as f32);
+                let halo = Color::srgba_u8(10, 12, 16, 220);
+                let halo_w = Val::Px((d.border_px + 2.0) as f32);
+                let halo_pin = Val::Px((d.icon_px + 2.0) as f32);
                 mp.spawn((
                     Node { position_type: PositionType::Absolute, border: UiRect::all(bar), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                     BackgroundColor(fill),
@@ -180,6 +187,9 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                     BoxNode,
                 ))
                 .with_children(|bx| {
+                    // dark halo behind the yellow crosshair so the center pin reads crisply over bright map tiles
+                    bx.spawn((Node { position_type: PositionType::Absolute, width: halo_pin, height: halo_w, ..default() }, BackgroundColor(halo)));
+                    bx.spawn((Node { position_type: PositionType::Absolute, width: halo_w, height: halo_pin, ..default() }, BackgroundColor(halo)));
                     bx.spawn((Node { position_type: PositionType::Absolute, width: pin, height: bar, ..default() }, BackgroundColor(col)));
                     bx.spawn((Node { position_type: PositionType::Absolute, width: bar, height: pin, ..default() }, BackgroundColor(col)));
                 });
@@ -469,12 +479,6 @@ pub fn update(
     }
     let (plat, plon) = p.latlon();
     let side_m = d.halves.get(p.half).copied().unwrap_or_default() * 2.0;
-    let info = format!("{plat:.5}, {plon:.5}  ·  {side_m:.0} × {side_m:.0} m  ·  zoom {}", p.z);
-    for mut t in &mut coords {
-        if t.0 != info {
-            t.0 = info.clone();
-        }
-    }
     let p = &menu.pick;
     let want = tiles::cover(p.centre, size, p.z, d.tile_px);
     if want != tiles_res.shown {
@@ -494,6 +498,14 @@ pub fn update(
             );
             let h = images.add(im);
             tiles_res.images.insert(key, h.clone());
+        }
+    }
+    let missing = want.iter().filter(|k| !tiles_res.images.contains_key(k)).count();
+    let loading = if missing > 0 { "  ·  loading tiles…" } else { "" };
+    let info = format!("{plat:.5}, {plon:.5}  ·  {side_m:.0} × {side_m:.0} m  ·  zoom {}{loading}", p.z);
+    for mut t in &mut coords {
+        if t.0 != info {
+            t.0 = info.clone();
         }
     }
     // tiles: one node per wanted tile with an image, placed from the view's top-left corner

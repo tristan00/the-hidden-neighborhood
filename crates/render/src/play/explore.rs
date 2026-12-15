@@ -65,7 +65,14 @@ impl Explored {
             let hi = [lo[0] + c, lo[1] + c];
             b = Some(b.map_or([lo[0], lo[1], hi[0], hi[1]], |b| [b[0].min(lo[0]), b[1].min(lo[1]), b[2].max(hi[0]), b[3].max(hi[1])]));
         }
-        b.map(|b| ([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0], (b[2] - b[0]).max(b[3] - b[1]) + 2.0 * margin))
+        b.map(|b| {
+            let full = 2.0 * self.half;
+            let side = ((b[2] - b[0]).max(b[3] - b[1]) + 2.0 * margin).min(full);
+            let lim = (self.half - side * 0.5).max(0.0);
+            let cx = ((b[0] + b[2]) * 0.5).clamp(-lim, lim);
+            let cy = ((b[1] + b[3]) * 0.5).clamp(-lim, lim);
+            ([cx, cy], side)
+        })
     }
     pub fn save(&self, p: &std::path::Path) -> anyhow::Result<()> {
         let bytes: Vec<u8> = self.seen.iter().map(|s| *s as u8).collect();
@@ -299,7 +306,7 @@ pub fn follow(
     }
 }
 
-/// a click on the big map sends the player there and places the 3D goal marker
+/// a click on the big map (or a kingdom card in its sidebar) sends the player there and places the 3D goal marker
 #[allow(clippy::too_many_arguments)]
 pub fn click(
     mut commands: Commands,
@@ -311,6 +318,8 @@ pub fn click(
     table: Res<crate::material::Table>,
     mut meshes: ResMut<Assets<Mesh>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    kingdom_cards: Query<(&super::overlay::KingdomCard, &ComputedNode, &bevy::ui::UiGlobalTransform)>,
+    explored: Res<Explored>,
     mut play: ResMut<Play>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
@@ -323,6 +332,24 @@ pub fn click(
         return;
     }
     let Ok(w) = windows.single() else { return };
+    // clicking a kingdom card in the Living Kingdoms sidebar sets a waypoint to its seat (when known)
+    let phys = w.physical_cursor_position();
+    for (super::overlay::KingdomCard(slot_idx), node, at) in &kingdom_cards {
+        if node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, at) {
+            let s = &play.rec.sim;
+            let observer = s.player.is_none_or(|i| s.agents[i].kingdom.is_none());
+            let order = super::overlay::ordered_kingdoms(s);
+            if let Some(seat) = order.get(*slot_idx).and_then(|&k| s.kingdom_seat(k)) {
+                if observer || explored.is_seen(seat) {
+                    super::set_goal(&mut commands, &mut meshes, &table, &defs, &mut play, seat);
+                    sound.write(crate::audio::Play::ui("click"));
+                } else {
+                    sound.write(crate::audio::Play::ui("ui_deny"));
+                }
+            }
+            return;
+        }
+    }
     let Some(c_ui) = crate::ui::minimap::cursor_in_ui(w, settings.ui_scale) else { return };
     let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, true, play.has_kingdoms(), &defs.ui);
     let Some(p) = crate::ui::minimap::to_map(c_ui, r, plan.shown) else { return };

@@ -15,7 +15,7 @@
 mod actions;
 pub mod below;
 pub mod boot;
-mod explore;
+pub mod explore;
 mod figures;
 pub mod overlay;
 pub mod reach;
@@ -178,6 +178,8 @@ pub struct Play {
     rec: Recorder,
     /// the map and game files the run was made from (log::files)
     files: String,
+    /// calendar year of the run (used for formatting dates on HUD/pause)
+    pub year: i64,
     speed: usize,
     speed_mult: f64,
     owed: f64,
@@ -221,6 +223,9 @@ struct ReadoutHandles {
     badge: Entity,
     badge_text: Entity,
     body: Entity,
+    follow_block: Entity,
+    follow_title: Entity,
+    follow_body: Entity,
 }
 
 /// the month (1-12) and day of the month of a day of the year (map/calendar.rs)
@@ -444,6 +449,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     let mut play = Play {
         rec,
         files,
+        year: t.year,
         speed: d.start_speed,
         speed_mult,
         owed: 0.0,
@@ -493,6 +499,9 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::
     let mut badge = Entity::PLACEHOLDER;
     let mut badge_text = Entity::PLACEHOLDER;
     let mut body = Entity::PLACEHOLDER;
+    let mut follow_block = Entity::PLACEHOLDER;
+    let mut follow_title = Entity::PLACEHOLDER;
+    let mut follow_body = Entity::PLACEHOLDER;
     let root = commands
         .spawn((
             Node {
@@ -510,6 +519,7 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::
             crate::ui::card_border(d),
             crate::ui::panel_bg(d),
             GlobalZIndex(crate::ui::Z_HUD),
+            crate::ui::HudBlock,
         ))
         .with_children(|card| {
             card.spawn(Node {
@@ -538,9 +548,28 @@ fn spawn_readout(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::
                     .id();
             });
             body = card.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(crate::ui::COL_MUTED))).id();
+            follow_block = card
+                .spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(2.0),
+                        margin: UiRect::top(Val::Px(3.0)),
+                        padding: UiRect::top(Val::Px(6.0)),
+                        border: UiRect::top(Val::Px(1.0)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    BorderColor::all(crate::ui::COL_DIVIDER),
+                ))
+                .with_children(|fb| {
+                    follow_title = fb.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(crate::ui::COL_ACCENT))).id();
+                    follow_body = fb.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(Color::srgb_u8(204, 214, 228)))).id();
+                })
+                .id();
         })
         .id();
-    commands.insert_resource(ReadoutHandles { root, header, badge, badge_text, body });
+    commands.insert_resource(ReadoutHandles { root, header, badge, badge_text, body, follow_block, follow_title, follow_body });
 }
 
 /// the speed keys (Digit0, Digit1, ...) and Tab / Shift+Tab to cycle followed animals
@@ -565,7 +594,7 @@ fn keys(
         if input.just_pressed(*key) {
             play.speed = k;
             play.speed_mult = defs.play.speeds[k];
-            sound.write(audio::Play::ui("click"));
+            sound.write(audio::Play::ui_soft("ui_tick", 0.75));
         }
     }
     if input.just_pressed(KeyCode::Tab) {
@@ -612,19 +641,24 @@ fn keys(
             (Some(f), false) => animals.iter().position(|a| *a == f).and_then(|i| animals.get(i + 1)).copied(),
             (Some(f), true) => animals.iter().position(|a| *a == f).and_then(|i| i.checked_sub(1).and_then(|j| animals.get(j))).copied(),
         };
-        // always frame a followed animal in third-person so the camera isn't stuck inside its head
+        // always frame a followed animal in third-person with gentle downward framing so small animals stand out
         view.cam.top = None;
-        if play.follow.is_some() || view.mode == Mode::Fly {
+        if play.follow.is_some() {
+            view.mode = Mode::Third;
+            if view.cam.pitch.abs() < 4.0 {
+                view.cam.pitch = -14.0;
+            }
+        } else if view.mode == Mode::Fly {
             view.mode = Mode::Third;
         }
         play.last_mode = None;
         let msg = match play.follow.and_then(|id| animals.iter().position(|a| *a == id).zip(play.rec.sim.agents.iter().find(|a| a.id == id))) {
             Some((idx, a)) => {
-                let kind = a.body.t.kind.replace('_', " ");
+                let kind = crate::ui::title_case(&a.body.t.kind);
                 let who = if a.name.is_empty() { kind } else { format!("{} ({kind})", a.name) };
-                format!("following {who} ({} of {})", idx + 1, animals.len())
+                format!("Following {who} ({} of {})", idx + 1, animals.len())
             }
-            None => "returned to you".to_string(),
+            None => "Returned to you".to_string(),
         };
         *notice = hud::Notice { text: msg, until: time.elapsed_secs_f64() + defs.ui.notice_s };
         sound.write(audio::Play::ui("click"));
@@ -640,6 +674,7 @@ fn click(
     help: Option<Res<hud::Help>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cams: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<crate::ui::minimap::PlanCamera>)>,
+    hud_blocks: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<crate::ui::HudBlock>>,
     defs: Res<Defs>,
     table: Res<Table>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -653,12 +688,10 @@ fn click(
     }
     let (Ok(w), Ok((cam, at))) = (windows.single(), cams.single()) else { return };
     let Some(c) = w.cursor_position() else { return };
-    // ignore clicks over the minimap inset in the top-right corner
-    if let Some(c_ui) = crate::ui::minimap::cursor_in_ui(w, settings.ui_scale) {
-        let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, false, false, &defs.ui);
-        if crate::ui::minimap::contains(c_ui, r) {
-            return;
-        }
+    // ignore clicks over any visible HUD card (minimap, readout, vitals, action prompts, reachability ledger)
+    let phys = w.physical_cursor_position();
+    if hud_blocks.iter().any(|(node, gt)| node.size.x > 0.0 && node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, gt)) {
+        return;
     }
     let Some(ray) = cam.viewport_to_world(at, c).ok() else { return };
     // iteratively refine ray-ground height against terrain so clicks on slopes land accurately
@@ -689,6 +722,7 @@ fn step(
     mut commands: Commands,
     time: Res<Time<Real>>,
     defs: Res<Defs>,
+    settings: Res<Settings>,
     conditions: Res<Conditions>,
     mut view: ResMut<View>,
     mut play: ResMut<Play>,
@@ -797,12 +831,12 @@ fn step(
             view.cam.y = smooth(view.cam.y, b.p[1], ce.follow_smooth_s, dt);
             view.cam.z = smooth(view.cam.z, target_z, ce.follow_smooth_s, dt);
         }
-        let target_scale = (b.t.height / ce.eye.max(f64::EPSILON)).clamp(0.45, 1.0);
+        let target_scale = (b.t.height / ce.eye.max(f64::EPSILON)).sqrt().clamp(0.28, 1.0);
         view.follow_scale = smooth(view.follow_scale, target_scale, 0.15, dt);
         view.cam.ground = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at([view.cam.x, view.cam.y]));
         view.cam.absolute = true;
-        // subtle first-person walk cadence bob synced to real body speed
-        let moving_fp = running_clock && view.mode == Mode::Walk && b.speed > 0.25 && b.mode == sim::body::Mode::Ground;
+        // subtle first-person walk cadence bob synced to real body speed (honors Settings head_bob toggle)
+        let moving_fp = settings.head_bob && running_clock && view.mode == Mode::Walk && b.speed > 0.25 && b.mode == sim::body::Mode::Ground;
         if moving_fp {
             let cadence_hz = if b.gait == Gait::Run { 3.1 } else if b.gait == Gait::Sneak { 1.4 } else { 2.0 };
             view.bob_phase = (view.bob_phase + dt * std::f64::consts::TAU * cadence_hz).rem_euclid(std::f64::consts::TAU);
@@ -815,8 +849,7 @@ fn step(
         if running_clock && matches!(play.last_mode, Some(sim::body::Mode::Air)) {
             match b.mode {
                 sim::body::Mode::Ground | sim::body::Mode::Recover { .. } => {
-                    let surf = play.rec.sim.senses.surfaces.at(b.p);
-                    let cue = audio::step_cue(surf, b.indoor.is_some(), sim::body::Mode::Ground, wet);
+                    let cue = if wet > 0.25 { "step_wet" } else { "land" };
                     sound.write(audio::Play::world(cue, 0.85));
                     view.land_dip = -(0.065 * target_scale).min(0.07);
                 }
@@ -960,22 +993,25 @@ fn readout(
     let mut header = String::new();
     let mut badge: Option<(&str, Color, Color)> = None;
     let mut lines: Vec<String> = Vec::new();
+    let followed = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f));
     if let Some(i) = s.player {
         let a = &s.agents[i];
-        let turf = sim::kingdom::turf_label(s, a.body.p, a.kingdom);
+        let focus_p = followed.map_or(a.body.p, |fa| fa.body.p);
+        let focus_k = followed.map_or(a.kingdom, |fa| fa.kingdom);
+        let turf = sim::kingdom::turf_label(s, focus_p, focus_k);
         let place = sim::act::place(s, i);
         let mut on_home_turf = false;
         if let Some(base) = turf.strip_suffix(" (home turf)") {
-            header = base.to_string();
+            header = crate::ui::title_case(base);
             badge = Some(("Home turf", Color::srgba_u8(28, 92, 58, 220), crate::ui::COL_OK));
             on_home_turf = true;
         } else if let Some(base) = turf.strip_suffix(" (rival turf)") {
-            header = base.to_string();
+            header = crate::ui::title_case(base);
             badge = Some(("Rival turf", Color::srgba_u8(126, 36, 36, 225), crate::ui::COL_DANGER));
         } else if !turf.is_empty() {
-            header = turf;
+            header = crate::ui::title_case(&turf);
         } else {
-            header = place.to_string();
+            header = crate::ui::title_case(place);
         }
         if play.sneaking {
             if badge.is_none() {
@@ -989,15 +1025,11 @@ fn readout(
             let marks = sim::kingdom::active_marks_of(s, k);
             let pack = sim::kingdom::pack_allies(s, i);
             let ruler = sim::kingdom::ruler_of(s, k).map(|r| format!(" · led by {}", r.name)).unwrap_or_default();
-            let role = a.society_role.name();
+            let role = crate::ui::title_case(a.society_role.name());
             if on_home_turf {
-                let mut r_cap = role.to_string();
-                if let Some(first) = r_cap.get_mut(0..1) {
-                    first.make_ascii_uppercase();
-                }
-                lines.push(format!("{r_cap}{ruler}"));
+                lines.push(format!("{role}{ruler}"));
             } else {
-                lines.push(format!("{} ({role}){ruler}", sim::kingdom::name_of(&s.layer, k)));
+                lines.push(format!("{} ({}){ruler}", crate::ui::title_case(sim::kingdom::name_of(&s.layer, k)), a.society_role.name()));
             }
             let mut stats = format!("Cache {} · {marks} marks", st.stash);
             if pack > 0 {
@@ -1005,7 +1037,7 @@ fn readout(
             }
             lines.push(stats);
             if let Some(rk) = sim::kingdom::seat_contested(s, k) {
-                lines.push(format!("SEAT CONTESTED ({})", sim::kingdom::name_of(&s.layer, rk)));
+                lines.push(format!("SEAT CONTESTED ({})", crate::ui::title_case(sim::kingdom::name_of(&s.layer, rk))));
             }
         } else if !s.kingdoms.is_empty() {
             let active = s
@@ -1021,9 +1053,11 @@ fn readout(
                 .filter(|(idx, x)| x.den.is_some() && sim::kingdom::is_asleep(s, *idx) && x.vitals.health > 0.0)
                 .count();
             let cars = s.traffic.vehicles.len();
-            let traffic_tag = if cars > 0 { format!(" · {cars} vehicles") } else { String::new() };
             let bands = s.layer.kingdoms.iter().filter(|k| k.members > 0).count();
-            lines.push(format!("{bands} bands · {active} active, {resting} resting{traffic_tag}"));
+            lines.push(format!("{bands} bands · {active} active · {resting} resting"));
+            if cars > 0 {
+                lines.push(format!("{cars} vehicles on streets"));
+            }
         }
         if matches!(a.body.t.defence.as_str(), "spray" | "play_dead" | "curl") {
             let now = s.now();
@@ -1034,27 +1068,6 @@ fn readout(
             };
             lines.push(if cd <= 0.0 { format!("Defence {label} ready") } else { format!("Defence {label} ({cd:.0}s)") });
         }
-    }
-    if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
-        let act = a.mind.react.as_ref().map_or_else(|| a.mind.activity().map_or("", |x| x.name.as_str()), |r| r.does.as_str());
-        let kind = a.body.t.kind.replace('_', " ");
-        let who = if a.name.is_empty() { kind.as_str() } else { a.name.as_str() };
-        let kg = a.kingdom.map(|k| format!(" [{} · {}]", sim::kingdom::name_of(&s.layer, k), a.society_role.name())).unwrap_or_default();
-        let kd = sim::kingdom::def();
-        let friends = a.mind.memory.values().filter(|&&v| v >= kd.greet_trust).count();
-        let grudges = a.mind.memory.values().filter(|&&v| v <= kd.grudge_trust).count();
-        let mut social = String::new();
-        if friends > 0 {
-            social.push_str(&format!(" · {friends} bonds"));
-        }
-        if grudges > 0 {
-            social.push_str(&format!(" · {grudges} grudges"));
-        }
-        if a.cargo > 0 {
-            social.push_str(" · carrying food");
-        }
-        let status = if act.is_empty() { String::new() } else { format!(" · {}", act.replace('_', " ")) };
-        lines.push(format!("Following {who} ({kind}, {}){kg}{status}{social}", a.body.t.stage()));
     }
     if play.goal.is_some() {
         lines.push("Walking to waypoint".into());
@@ -1072,4 +1085,42 @@ fn readout(
     }
     crate::ui::set_disp(&mut nodes, handles.body, if body.is_empty() { Display::None } else { Display::Flex });
     crate::ui::set_text(&mut texts, handles.body, &body);
+    match followed {
+        Some(a) => {
+            let act = a.mind.react.as_ref().map_or_else(|| a.mind.activity().map_or("", |x| x.name.as_str()), |r| r.does.as_str());
+            let kind = crate::ui::title_case(&a.body.t.kind);
+            let title = if a.name.is_empty() {
+                format!("{kind} ({})", a.body.t.stage())
+            } else {
+                format!("{} · {kind} ({})", a.name, a.body.t.stage())
+            };
+            let mut detail_lines: Vec<String> = Vec::new();
+            if let Some(k) = a.kingdom {
+                detail_lines.push(format!("{} · {}", crate::ui::title_case(sim::kingdom::name_of(&s.layer, k)), crate::ui::title_case(a.society_role.name())));
+            }
+            let kd = sim::kingdom::def();
+            let friends = a.mind.memory.values().filter(|&&v| v >= kd.greet_trust).count();
+            let grudges = a.mind.memory.values().filter(|&&v| v <= kd.grudge_trust).count();
+            let mut parts: Vec<String> = Vec::new();
+            if !act.is_empty() {
+                parts.push(crate::ui::title_case(act));
+            }
+            if a.cargo > 0 {
+                parts.push("Carrying food".into());
+            }
+            if friends > 0 {
+                parts.push(format!("{friends} bonds"));
+            }
+            if grudges > 0 {
+                parts.push(format!("{grudges} grudges"));
+            }
+            if !parts.is_empty() {
+                detail_lines.push(parts.join(" · "));
+            }
+            crate::ui::set_disp(&mut nodes, handles.follow_block, Display::Flex);
+            crate::ui::set_text(&mut texts, handles.follow_title, &title);
+            crate::ui::set_text(&mut texts, handles.follow_body, &detail_lines.join("\n"));
+        }
+        None => crate::ui::set_disp(&mut nodes, handles.follow_block, Display::None),
+    }
 }

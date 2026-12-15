@@ -96,14 +96,21 @@ pub fn wheel(
         || play.is_some_and(|p| p.blocking_overlay());
     if focused && !modal {
         if buttons.just_pressed(MouseButton::Middle) {
-            if view.cam.top.is_some() {
-                zoom.top_target = Some(defs.camera.top_span);
-                zoom.top_anchor = None;
-                view.cam.yaw = 0.0;
-            } else {
+            let mut changed = false;
+            if let Some(span) = view.cam.top {
+                if (span - defs.camera.top_span).abs() > 1e-2 || view.cam.yaw.abs() > 1e-2 {
+                    zoom.top_target = Some(defs.camera.top_span);
+                    zoom.top_anchor = None;
+                    view.cam.yaw = 0.0;
+                    changed = true;
+                }
+            } else if (zoom.target - 1.0).abs() > 1e-3 {
                 zoom.target = 1.0;
+                changed = true;
             }
-            sound.write(audio::Play::ui("click"));
+            if changed {
+                sound.write(audio::Play::ui("click"));
+            }
         }
         let steps = scroll_steps(&scroll);
         if steps != 0.0 {

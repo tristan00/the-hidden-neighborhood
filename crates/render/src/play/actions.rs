@@ -5,7 +5,7 @@
 //! the map; load resumes the newest save. Every key is a binding of defs/render/controls.toml.
 
 use super::explore::Explored;
-use super::overlay::{PauseCard, PauseRow};
+use super::overlay::{ActionRow, PauseCard, PauseRow};
 use super::{pause_items, PauseItem, Play};
 use crate::audio;
 use crate::defs::Defs;
@@ -93,6 +93,13 @@ fn do_load(
     };
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ActionsUi<'w, 's> {
+    pause_rows: Query<'w, 's, (&'static PauseRow, &'static ComputedNode, &'static UiGlobalTransform)>,
+    pause_card: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), (With<PauseCard>, Without<PauseRow>)>,
+    action_rows: Query<'w, 's, (&'static ActionRow, &'static ComputedNode, &'static UiGlobalTransform), (Without<PauseRow>, Without<PauseCard>)>,
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn keys(
     input: Res<ButtonInput<KeyCode>>,
@@ -104,8 +111,7 @@ pub fn keys(
     dir: Res<MapDir>,
     time: Res<Time<Real>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    pause_rows_q: Query<(&PauseRow, &ComputedNode, &UiGlobalTransform)>,
-    pause_card_q: Query<(&ComputedNode, &UiGlobalTransform), (With<PauseCard>, Without<PauseRow>)>,
+    ui: ActionsUi,
     mut play: ResMut<Play>,
     mut explored: ResMut<Explored>,
     mut notice: ResMut<Notice>,
@@ -127,6 +133,8 @@ pub fn keys(
         play.paused = !play.paused;
         if play.paused {
             play.pause_sel = 0;
+            notice.text.clear();
+            notice.until = 0.0;
         }
         sound.write(audio::Play::ui(if play.paused { "ui_open" } else { "ui_close" }));
         return;
@@ -157,7 +165,7 @@ pub fn keys(
         let mut chosen: Option<PauseItem> = None;
         if buttons.just_pressed(MouseButton::Left) {
             let mut hit_row = false;
-            for (PauseRow(idx), node, at) in &pause_rows_q {
+            for (PauseRow(idx), node, at) in &ui.pause_rows {
                 if node.size.y > 0.0 && node_hovered(cursor, node, at) {
                     if let Some(&item) = items.get(*idx) {
                         play.pause_sel = *idx;
@@ -168,7 +176,7 @@ pub fn keys(
                 }
             }
             if !hit_row && !dead && cursor.is_some() {
-                let over_card = pause_card_q.iter().any(|(cn, at)| cn.size.x > 0.0 && cn.size.y > 0.0 && node_hovered(cursor, cn, at));
+                let over_card = ui.pause_card.iter().any(|(cn, at)| cn.size.x > 0.0 && cn.size.y > 0.0 && node_hovered(cursor, cn, at));
                 if !over_card {
                     chosen = Some(PauseItem::Resume);
                 }
@@ -209,11 +217,28 @@ pub fn keys(
     }
     if pressed("sneak_toggle") {
         play.sneak_toggled = !play.sneak_toggled;
-        sound.write(audio::Play::ui("click"));
+        sound.write(audio::Play::ui(if play.sneak_toggled { "ui_open" } else { "ui_close" }));
     }
     play.sneaking = play.sneak_toggled || held("sneak");
     if let Some(i) = play.rec.sim.player {
         let mut offered = None;
+        if buttons.just_pressed(MouseButton::Left) {
+            let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
+            for (ActionRow(idx), node, at) in &ui.action_rows {
+                if node.size.y > 0.0 && node_hovered(cursor, node, at) {
+                    let list = offered.get_or_insert_with(|| sim::act::actions(&play.rec.sim, i));
+                    if let Some((_, c, _)) = list.get(*idx) {
+                        if let Some(cue) = action_sound(c) {
+                            sound.write(audio::Play::world(cue, 0.85));
+                        } else {
+                            sound.write(audio::Play::ui("click"));
+                        }
+                        play.pending.push(c.clone());
+                    }
+                    break;
+                }
+            }
+        }
         for slot in ["use", "knock", "carry", "scent", "call", "swipe", "greet"] {
             if pressed(slot) {
                 let list = offered.get_or_insert_with(|| sim::act::actions(&play.rec.sim, i));

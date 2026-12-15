@@ -28,18 +28,18 @@ pub fn whole() -> Node {
 }
 
 fn panel(d: &MenuDef) -> (Node, BackgroundColor, BorderColor, ScrollPosition, ScrollPanel) {
-    let m = Val::Px(d.margin as f32);
+    let m = Val::Px((d.margin * 2.0).max(24.0) as f32);
     let n = Node {
-        min_width: Val::Px(380.0),
+        min_width: Val::Px(400.0),
         max_width: Val::Px(540.0),
         flex_direction: FlexDirection::Column,
         row_gap: Val::Px(d.gap as f32),
-        padding: UiRect::axes(Val::Px(20.0), Val::Px(18.0)),
+        padding: UiRect::axes(Val::Px(22.0), Val::Px(20.0)),
         margin: UiRect::all(m),
         border: UiRect::all(Val::Px(1.0)),
         border_radius: BorderRadius::all(Val::Px(10.0)),
         align_self: AlignSelf::FlexStart,
-        max_height: Val::Percent(94.0),
+        max_height: Val::Percent(92.0),
         overflow: Overflow::scroll_y(),
         ..default()
     };
@@ -56,10 +56,24 @@ pub fn title(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
     commands.spawn((whole(), ImageNode::new(skyline), Root)).with_children(|r| {
         r.spawn(panel(d)).with_children(|c| {
             c.spawn((
-                Text::new(d.title.clone()),
-                fonts.font_bold(d.heading_size as f32),
-                TextColor(Color::srgb_u8(d.text[0], d.text[1], d.text[2])),
-            ));
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(2.0),
+                    margin: UiRect::bottom(Val::Px(4.0)),
+                    padding: UiRect::bottom(Val::Px(10.0)),
+                    border: UiRect::bottom(Val::Px(1.0)),
+                    ..default()
+                },
+                BorderColor::all(Color::srgba_u8(140, 160, 188, 64)),
+            ))
+            .with_children(|hdr| {
+                hdr.spawn((
+                    Text::new(d.title.clone()),
+                    fonts.font_bold(d.heading_size as f32),
+                    TextColor(Color::srgb_u8(d.text[0], d.text[1], d.text[2])),
+                ));
+                hdr.spawn(muted_text(d, fonts, "Explore real places  ·  Live among urban wildlife"));
+            });
             let mut order = 0;
             let mut next = || {
                 order += 1;
@@ -105,7 +119,12 @@ pub fn title(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                 button(c, d, fonts, icons, "new", "Build a new place", Icon::Pin, next());
             }
             button(c, d, fonts, icons, "quit", "Quit", Icon::Quit, next());
-            c.spawn(muted_text(d, fonts, "Arrows / Tab move  ·  Left / Right / Wheel cycle  ·  Enter select"));
+            let hint = if menu.builds.is_empty() {
+                "Arrows / Tab move  ·  Enter select"
+            } else {
+                "Arrows / Tab move  ·  Left / Right / Wheel cycle  ·  Enter select"
+            };
+            c.spawn(muted_text(d, fonts, hint));
             c.spawn((
                 text(d, fonts, &menu.status),
                 Node { display: if menu.status.is_empty() { Display::None } else { Display::Flex }, ..default() },

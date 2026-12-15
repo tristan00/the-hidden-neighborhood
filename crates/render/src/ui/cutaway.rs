@@ -42,7 +42,7 @@ pub fn follow(
 ) {
     if !super::modal_open(&settings, help.as_deref()) && settings.keys.get("cutaway").is_some_and(|k| keys.just_pressed(*k)) {
         cut.on = !cut.on;
-        sound.write(crate::audio::Play::ui("click"));
+        sound.write(crate::audio::Play::ui(if cut.on { "ui_open" } else { "ui_close" }));
     }
     let r = radius(cut.on, view.mode, view.cam.top.is_some(), defs.ui.cutaway_radius);
     if r == 0.0 && !cut.cutting {

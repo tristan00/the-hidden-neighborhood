@@ -45,6 +45,33 @@ pub struct UiDef {
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct ViewportSize(pub Vec2);
 
+/// marker on interactive/opaque HUD panels so 3D ground click-to-move ignores clicks over HUD chrome
+#[derive(Component)]
+pub struct HudBlock;
+
+/// capitalizes the first Unicode character and turns underscores into spaces
+pub fn title_case(raw: &str) -> String {
+    let clean = raw.trim().replace('_', " ");
+    let mut chars = clean.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// formats a year and 1-based day-of-year cleanly as `"Jun 21"`
+pub fn format_date(year: i64, day: u32) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mut m = 0usize;
+    let mut d = day.max(1);
+    let days = map::calendar::month_days(year);
+    while m + 1 < days.len() && d > days[m] {
+        d -= days[m];
+        m += 1;
+    }
+    format!("{} {}", MONTHS[m.min(11)], d)
+}
+
 /// loaded UI font faces (clean OS sans-serif with full Unicode coverage, falling back to Bevy default)
 #[derive(Resource, Clone, Default)]
 pub struct UiFonts {

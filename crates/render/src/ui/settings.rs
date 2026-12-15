@@ -28,6 +28,7 @@ pub struct Settings {
     pub ui_scale: f64,
     pub vsync: bool,
     pub fullscreen: bool,
+    pub head_bob: bool,
     /// the settings screen is open, which line is chosen, and the top visible row
     pub open: bool,
     pub line: usize,
@@ -67,6 +68,7 @@ struct Saved {
     ui_scale: Option<f64>,
     vsync: Option<bool>,
     fullscreen: Option<bool>,
+    head_bob: Option<bool>,
     #[serde(default)]
     keys: BTreeMap<String, String>,
 }
@@ -81,7 +83,29 @@ pub const LINES: &[&str] = &[
     "Interface scale",
     "VSync",
     "Fullscreen",
+    "Head bob",
 ];
+
+/// quick-jump category pills across the top of the Settings modal
+pub const CATEGORIES: &[&str] = &["Audio", "Display", "Movement", "Camera & UI", "Play", "Reset"];
+
+/// starting row index for each quick-jump category in `CATEGORIES`
+pub fn category_starts(ordered_keys: &[String]) -> [usize; 6] {
+    let key_row = |name: &str, fallback: usize| {
+        ordered_keys.iter().position(|k| k == name).map_or(fallback, |i| LINES.len() + i)
+    };
+    let move_start = key_row("forward", LINES.len());
+    let cam_start = key_row("mode", move_start);
+    let play_start = key_row("use", cam_start);
+    let reset_start = LINES.len() + ordered_keys.len();
+    [0, 2, move_start, cam_start, play_start, reset_start]
+}
+
+/// index into `CATEGORIES` containing settings row `line`
+pub fn category_of(line: usize, ordered_keys: &[String]) -> usize {
+    let starts = category_starts(ordered_keys);
+    starts.iter().rposition(|&s| line >= s).unwrap_or(0)
+}
 
 /// logical display order for keybindings: movement/camera, interface, then play actions
 const KEY_ORDER: &[&str] = &[
@@ -123,15 +147,6 @@ pub fn section_of(i: usize, ordered_keys: &[String]) -> &'static str {
 /// normalized 0..=1 slider position for a numeric value within `[lo, hi]`
 pub fn slider_frac(value: f64, lo: f64, hi: f64) -> f32 {
     if hi > lo { ((value - lo) / (hi - lo)).clamp(0.0, 1.0) as f32 } else { 0.0 }
-}
-
-/// readable capitalized action name (underscores become spaces)
-pub fn action_label(action: &str) -> String {
-    let mut s = action.replace('_', " ");
-    if let Some(first) = s.get_mut(0..1) {
-        first.make_ascii_uppercase();
-    }
-    s
 }
 
 /// the engine's key of that name
@@ -212,6 +227,7 @@ impl Settings {
             ui_scale: 1.0,
             vsync: d.window.vsync,
             fullscreen: false,
+            head_bob: true,
             open: false,
             line: 0,
             scroll: 0,
@@ -237,6 +253,7 @@ impl Settings {
         s.ui_scale = saved.ui_scale.unwrap_or(s.ui_scale).clamp(d.ui.ui_scale[0], d.ui.ui_scale[1]);
         s.vsync = saved.vsync.unwrap_or(s.vsync);
         s.fullscreen = saved.fullscreen.unwrap_or(s.fullscreen);
+        s.head_bob = saved.head_bob.unwrap_or(s.head_bob);
         for (action, name) in saved.keys {
             if !s.keys.contains_key(&action) {
                 bail!("{}: no action {action}", f.display());
@@ -256,6 +273,7 @@ impl Settings {
             ui_scale: Some(self.ui_scale),
             vsync: Some(self.vsync),
             fullscreen: Some(self.fullscreen),
+            head_bob: Some(self.head_bob),
             keys: self.keys.iter().map(|(a, k)| (a.clone(), key_name(*k))).collect(),
         };
         let f = file();
@@ -330,6 +348,7 @@ impl Settings {
             },
             SettingRow { label: LINES[6].into(), value: RowValue::Toggle(self.vsync) },
             SettingRow { label: LINES[7].into(), value: RowValue::Toggle(self.fullscreen) },
+            SettingRow { label: LINES[8].into(), value: RowValue::Toggle(self.head_bob) },
         ];
         for a in self.ordered_keys() {
             let Some(&k) = self.keys.get(&a) else { continue };
@@ -341,7 +360,7 @@ impl Settings {
                 if c.is_empty() { String::new() } else { format!("also: {}", c.join(", ")) }
             };
             out.push(SettingRow {
-                label: action_label(&a),
+                label: super::title_case(&a),
                 value: RowValue::Key {
                     key: if binding { "Press a key (Esc cancels)".into() } else { key_label(k) },
                     conflict,
@@ -403,6 +422,7 @@ impl Settings {
             5 => return nudge(&mut self.ui_scale, u.ui_scale),
             6 => self.vsync = !self.vsync,
             7 => self.fullscreen = !self.fullscreen,
+            8 => self.head_bob = !self.head_bob,
             _ => {
                 if step <= 0.0 {
                     self.confirm_reset = false;
@@ -463,6 +483,7 @@ impl Settings {
             5 => return reset_f64(&mut self.ui_scale, def.ui_scale),
             6 => return reset_eq(&mut self.vsync, def.vsync),
             7 => return reset_eq(&mut self.fullscreen, def.fullscreen),
+            8 => return reset_eq(&mut self.head_bob, def.head_bob),
             _ => {}
         }
         let ordered = self.ordered_keys();
@@ -555,6 +576,18 @@ pub struct RowSlot(pub usize);
 #[derive(Component, Clone, Copy)]
 pub struct SliderTrack(pub usize);
 
+/// clickable quick-jump category pill across the top of the Settings modal
+#[derive(Component, Clone, Copy)]
+pub struct CategoryTab(pub usize);
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SettingsGeo<'w, 's> {
+    rows: Query<'w, 's, (&'static RowSlot, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform)>,
+    sliders: Query<'w, 's, (&'static SliderTrack, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform), Without<RowSlot>>,
+    tabs: Query<'w, 's, (&'static CategoryTab, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (Without<RowSlot>, Without<SliderTrack>)>,
+    cards: Query<'w, 's, (&'static ComputedNode, &'static bevy::ui::UiGlobalTransform), (With<super::hud::ModalCard>, Without<RowSlot>, Without<SliderTrack>, Without<CategoryTab>)>,
+}
+
 /// hit-test a UI node against the window's physical cursor position
 pub fn node_hovered(cursor: Option<Vec2>, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform) -> bool {
     cursor.is_some_and(|p| node.contains_point(*at, p))
@@ -567,7 +600,7 @@ pub fn track_frac(p: Vec2, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform
     ((p.x - left) / w).clamp(0.0, 1.0) as f64
 }
 
-/// the settings screen's keys, mouse clicks/slider drags on rows/scrim, and fullscreen hotkey
+/// the settings screen's keys, mouse clicks/slider drags on rows/tabs/scrim, and fullscreen hotkey
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
@@ -578,9 +611,7 @@ pub fn keys(
     mut s: ResMut<Settings>,
     mut help: Option<ResMut<super::hud::Help>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    rows_q: Query<(&RowSlot, &ComputedNode, &bevy::ui::UiGlobalTransform)>,
-    sliders_q: Query<(&SliderTrack, &ComputedNode, &bevy::ui::UiGlobalTransform), Without<RowSlot>>,
-    cards_q: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), (With<super::hud::ModalCard>, Without<RowSlot>, Without<SliderTrack>)>,
+    geo: SettingsGeo,
     mut sound: MessageWriter<audio::Play>,
     mut repeat: Local<KeyRepeat>,
     mut scroll_acc: Local<f64>,
@@ -588,9 +619,10 @@ pub fn keys(
 ) {
     s.closed_frame = false;
     let open_key = s.keys.get("settings").copied();
+    let help_key = s.keys.get("help").copied();
     let fs_key = s.keys.get("fullscreen").copied();
     let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
-    let over_card = cards_q.iter().any(|(n, at)| n.size.x > 0.0 && n.size.y > 0.0 && node_hovered(cursor, n, at));
+    let over_card = geo.cards.iter().any(|(n, at)| n.size.x > 0.0 && n.size.y > 0.0 && node_hovered(cursor, n, at));
     if let Some(action) = s.binding.clone() {
         *dragging_slider = None;
         if keys.just_pressed(KeyCode::Escape) {
@@ -622,6 +654,19 @@ pub fn keys(
         sound.write(audio::Play::ui(if s.open { "ui_open" } else { "ui_close" }));
         return;
     }
+    // allow switching straight from Settings to Controls via the help key (mirrors F10 from Controls)
+    if s.open && help_key.is_some_and(|k| keys.just_pressed(k)) {
+        s.open = false;
+        s.confirm_reset = false;
+        *scroll_acc = 0.0;
+        *dragging_slider = None;
+        if let Some(h) = help.as_mut() {
+            h.0 = true;
+        }
+        s.closed_frame = true;
+        sound.write(audio::Play::ui("ui_open"));
+        return;
+    }
     // clicking outside the Help card on the dark scrim closes Help cleanly
     if !s.open && help.as_ref().is_some_and(|h| h.0) && buttons.just_pressed(MouseButton::Left) && cursor.is_some() && !over_card {
         if let Some(h) = help.as_mut() {
@@ -640,7 +685,7 @@ pub fn keys(
             if let Ok(mut w) = windows.single_mut() {
                 apply(&s, &mut w);
             }
-            sound.write(audio::Play::ui("click"));
+            sound.write(audio::Play::ui(if s.fullscreen { "ui_open" } else { "ui_close" }));
         }
         return;
     }
@@ -663,10 +708,39 @@ pub fn keys(
     }
     let left_click = buttons.just_pressed(MouseButton::Left);
     let right_click = buttons.just_pressed(MouseButton::Right);
-    let mut slider_handled = false;
+    let mut tab_handled = false;
     if left_click {
+        let ordered = s.ordered_keys();
+        let starts = category_starts(&ordered);
+        for (CategoryTab(idx), node, at) in &geo.tabs {
+            if node.size.y > 0.0 && node_hovered(cursor, node, at) {
+                if let Some(&target) = starts.get(*idx) {
+                    s.line = target.min(n.saturating_sub(1));
+                    s.scroll = s.line.min(n.saturating_sub(vis));
+                    s.confirm_reset = false;
+                    tab_handled = true;
+                    sound.write(audio::Play::ui_soft("ui_tick", 0.65));
+                    break;
+                }
+            }
+        }
+    }
+    if !tab_handled && keys.just_pressed(KeyCode::Tab) {
+        let ordered = s.ordered_keys();
+        let starts = category_starts(&ordered);
+        let cur_cat = category_of(s.line, &ordered);
+        let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        let next_cat = if shift { (cur_cat + starts.len() - 1) % starts.len() } else { (cur_cat + 1) % starts.len() };
+        s.line = starts[next_cat].min(n.saturating_sub(1));
+        s.scroll = s.line.min(n.saturating_sub(vis));
+        s.confirm_reset = false;
+        sound.write(audio::Play::ui_soft("ui_tick", 0.65));
+        return;
+    }
+    let mut slider_handled = tab_handled;
+    if !tab_handled && left_click {
         if let Some(p) = cursor {
-            for (SliderTrack(slot), node, at) in &sliders_q {
+            for (SliderTrack(slot), node, at) in &geo.sliders {
                 if node.size.x > 0.0 && node.size.y > 0.0 && node.contains_point(*at, p) {
                     let target = top + *slot;
                     if target < n && Settings::is_slider(target) {
@@ -683,15 +757,17 @@ pub fn keys(
                 }
             }
         }
-    } else if let (Some(target), Some(p)) = (*dragging_slider, cursor) {
-        if target >= top && target < top + vis {
-            let want_slot = target - top;
-            if let Some((_, node, at)) = sliders_q.iter().find(|(SliderTrack(sl), _, _)| *sl == want_slot) {
-                s.line = target;
-                slider_handled = true;
-                if s.set_slider_frac(track_frac(p, node, at), &defs) {
-                    save(&s);
-                    sound.write(audio::Play::ui_soft("ui_tick", 0.55));
+    } else if !tab_handled {
+        if let (Some(target), Some(p)) = (*dragging_slider, cursor) {
+            if target >= top && target < top + vis {
+                let want_slot = target - top;
+                if let Some((_, node, at)) = geo.sliders.iter().find(|(SliderTrack(sl), _, _)| *sl == want_slot) {
+                    s.line = target;
+                    slider_handled = true;
+                    if s.set_slider_frac(track_frac(p, node, at), &defs) {
+                        save(&s);
+                        sound.write(audio::Play::ui_soft("ui_tick", 0.55));
+                    }
                 }
             }
         }
@@ -699,7 +775,7 @@ pub fn keys(
     // mouse click on a visible settings row selects & adjusts/activates it (right-click steps sliders down)
     let mut clicked_step: Option<(f64, bool)> = None;
     if !slider_handled && (left_click || right_click) {
-        for (RowSlot(slot), node, at) in &rows_q {
+        for (RowSlot(slot), node, at) in &geo.rows {
             if node.size.y > 0.0 && node_hovered(cursor, node, at) {
                 let target = top + *slot;
                 if target < n {

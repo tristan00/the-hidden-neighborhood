@@ -11,10 +11,10 @@ use crate::ui::hud::{clean_place_label, format_hour, Help, HudVisible};
 use crate::ui::minimap::{sidebar_width, Plan};
 use crate::ui::settings::{node_hovered, Settings};
 use crate::ui::{
-    card_border, hud_suppressed, kingdom_color, modal_bg, panel_bg, scrim_bg, scroll_node, set_bc,
-    set_bg, set_disp, set_tc, set_text, spawn_keycap, text_color, UiFonts, ViewportSize, COL_ACCENT,
-    COL_DANGER, COL_DIVIDER, COL_MUTED, COL_OK, COL_ROW_HOVER, COL_ROW_SELECTED, COL_WARN,
-    RADIUS_CARD, RADIUS_PILL,
+    card_border, format_date, hud_suppressed, kingdom_color, modal_bg, panel_bg, scrim_bg,
+    scroll_node, set_bc, set_bg, set_disp, set_tc, set_text, spawn_keycap, text_color, title_case,
+    HudBlock, UiFonts, ViewportSize, COL_ACCENT, COL_DANGER, COL_DIVIDER, COL_MUTED, COL_OK,
+    COL_ROW_HOVER, COL_ROW_SELECTED, COL_WARN, RADIUS_CARD, RADIUS_PILL,
 };
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
@@ -32,6 +32,26 @@ pub struct PauseCard;
 #[derive(Component, Clone, Copy)]
 pub struct PauseRow(pub usize);
 
+/// clickable action prompt row inside the bottom-right play prompts card
+#[derive(Component, Clone, Copy)]
+pub struct ActionRow(pub usize);
+
+/// clickable kingdom overview card inside the expanded-map Living Kingdoms sidebar
+#[derive(Component, Clone, Copy)]
+pub struct KingdomCard(pub usize);
+
+/// formats a feed/impression line with clean capitalization for parenthesized species names
+pub fn format_feed_line(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let (Some(open), Some(close)) = (trimmed.find('('), trimmed.find(')')) {
+        if close > open + 1 {
+            let inside = title_case(&trimmed[open + 1..close]);
+            return format!("• {}({}){}", &trimmed[..open], inside, &trimmed[close + 1..]);
+        }
+    }
+    format!("• {trimmed}")
+}
+
 struct KingdomSlotEntities {
     card: Entity,
     swatch: Entity,
@@ -46,6 +66,7 @@ struct KingdomSlotEntities {
 #[derive(Resource)]
 pub struct OverlayHandles {
     vitals_root: Entity,
+    follow_header: Entity,
     bars: [Entity; 4],
     pcts: [Entity; 4],
     cargo: Entity,
@@ -104,6 +125,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let colour = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
     let all_vitals = vitals(&Default::default());
 
+    let mut follow_header = Entity::PLACEHOLDER;
     let mut bars = [Entity::PLACEHOLDER; 4];
     let mut pcts = [Entity::PLACEHOLDER; 4];
     let mut cargo = Entity::PLACEHOLDER;
@@ -137,8 +159,17 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                 },
                 card_border(u),
                 panel_bg(u),
+                HudBlock,
             ))
             .with_children(|card| {
+                follow_header = card
+                    .spawn((
+                        Text::new(""),
+                        fonts.font_bold((fs - 1.5).max(11.5)),
+                        TextColor(COL_ACCENT),
+                        Node { align_self: AlignSelf::Center, display: Display::None, ..default() },
+                    ))
+                    .id();
                 cargo = card
                     .spawn((
                         Node {
@@ -344,6 +375,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     },
                     card_border(u),
                     panel_bg(u),
+                    HudBlock,
                 ))
                 .with_children(|fc| {
                     feed_text = fc.spawn((Text::new(""), fonts.font_regular((fs - 1.5).max(11.5)), TextColor(Color::srgb_u8(216, 224, 236)))).id();
@@ -353,8 +385,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                 .spawn((
                     Node {
                         flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(5.0),
-                        padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
+                        row_gap: Val::Px(4.0),
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
                         border: b,
                         border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
                         display: Display::None,
@@ -362,19 +394,26 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     },
                     card_border(u),
                     panel_bg(u),
+                    HudBlock,
                 ))
                 .with_children(|pc| {
-                    for slot in &mut actions {
+                    for (idx, slot) in actions.iter_mut().enumerate() {
                         let mut k_e = Entity::PLACEHOLDER;
                         let mut h_e = Entity::PLACEHOLDER;
                         let r_e = pc
-                            .spawn(Node {
-                                flex_direction: FlexDirection::Row,
-                                column_gap: Val::Px(8.0),
-                                align_items: AlignItems::Center,
-                                display: Display::None,
-                                ..default()
-                            })
+                            .spawn((
+                                Node {
+                                    flex_direction: FlexDirection::Row,
+                                    column_gap: Val::Px(8.0),
+                                    align_items: AlignItems::Center,
+                                    padding: UiRect::axes(Val::Px(4.0), Val::Px(2.5)),
+                                    border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                    display: Display::None,
+                                    ..default()
+                                },
+                                BackgroundColor(Color::NONE),
+                                ActionRow(idx),
+                            ))
                             .with_children(|row| {
                                 (_, k_e) = spawn_keycap(row, &fonts, (fs - 2.0).max(11.0), "", COL_ACCENT);
                                 h_e = row.spawn((Text::new(""), fonts.font_regular((fs - 0.5).max(12.0)), TextColor(text_color(u)))).id();
@@ -414,13 +453,20 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         ))
         .with_children(|kp| {
             kp.spawn((
-                Node { padding: UiRect::bottom(Val::Px(6.0)), border: UiRect::bottom(Val::Px(1.0)), ..default() },
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(2.0),
+                    padding: UiRect::bottom(Val::Px(6.0)),
+                    border: UiRect::bottom(Val::Px(1.0)),
+                    ..default()
+                },
                 BorderColor::all(COL_DIVIDER),
             ))
             .with_children(|hdr| {
                 hdr.spawn((Text::new("Living Kingdoms"), fonts.font_bold(fs + 3.0), TextColor(COL_ACCENT)));
+                hdr.spawn((Text::new("Click a kingdom to walk to its seat"), fonts.font_regular((fs - 2.5).max(10.5)), TextColor(COL_MUTED)));
             });
-            for _ in 0..MAX_KINGDOM_SLOTS {
+            for slot_idx in 0..MAX_KINGDOM_SLOTS {
                 let mut swatch = Entity::PLACEHOLDER;
                 let mut name = Entity::PLACEHOLDER;
                 let mut you_pill = Entity::PLACEHOLDER;
@@ -440,6 +486,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                         },
                         BackgroundColor(Color::srgba_u8(22, 29, 42, 190)),
                         BorderColor::all(Color::srgba_u8(90, 108, 134, 70)),
+                        KingdomCard(slot_idx),
                     ))
                     .with_children(|c| {
                         c.spawn(Node {
@@ -521,6 +568,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
 
     commands.insert_resource(OverlayHandles {
         vitals_root,
+        follow_header,
         bars,
         pcts,
         cargo,
@@ -583,7 +631,7 @@ pub fn update(
             ("YOU DIED", COL_DANGER, "Your run has ended".to_string(), "Arrows navigate  ·  Enter or click select  ·  Esc quit")
         } else {
             let place = clean_place_label(&play.rec.sim.map.meta.label);
-            let clock = format!("{}  ·  Day {}", format_hour(play.sim_hour()), play.sim_day_of_year());
+            let clock = format!("{}  ·  {}", format_hour(play.sim_hour()), format_date(play.year, play.sim_day_of_year()));
             let sub = if place.is_empty() { clock } else { format!("{clock}  ·  {place}") };
             ("PAUSED", COL_ACCENT, sub, "Arrows navigate  ·  Enter or click select  ·  Esc resume")
         };
@@ -629,6 +677,15 @@ pub fn update(
                 }
                 None => set_disp(&mut nodes, row_e, Display::None),
             }
+        }
+    }
+
+    // responsive hover highlight on clickable action prompt rows
+    let cursor = windows.iter().next().and_then(|w| w.physical_cursor_position());
+    if !suppressed {
+        for &(row_e, _, _) in &handles.actions {
+            let hovered = row_geo.get(row_e).is_ok_and(|(cn, at)| cn.size.y > 0.0 && node_hovered(cursor, cn, at));
+            set_bg(&mut bgs, row_e, if hovered { COL_ROW_HOVER } else { Color::NONE });
         }
     }
 
@@ -703,6 +760,19 @@ pub fn update(
     play.last_hud = Some(hud_key);
 
     set_disp(&mut nodes, handles.vitals_root, if show_vitals { Display::Flex } else { Display::None });
+    match followed {
+        Some(fa) => {
+            let kind = title_case(&fa.body.t.kind);
+            let lbl = if fa.name.is_empty() {
+                format!("Following {kind}")
+            } else {
+                format!("Following {}  ·  {kind}", fa.name)
+            };
+            set_disp(&mut nodes, handles.follow_header, Display::Flex);
+            set_text(&mut texts, handles.follow_header, &lbl);
+        }
+        None => set_disp(&mut nodes, handles.follow_header, Display::None),
+    }
     let norm_col = text_color(&defs.ui);
     for k in 0..4 {
         let share = v[k].1.clamp(0.0, 1.0);
@@ -778,15 +848,23 @@ pub fn update(
             Some((k, h)) => {
                 set_disp(&mut nodes, row_e, Display::Flex);
                 set_text(&mut texts, key_e, k);
-                set_text(&mut texts, hint_e, h);
+                set_text(&mut texts, hint_e, &title_case(h));
             }
             None => set_disp(&mut nodes, row_e, Display::None),
         }
     }
     set_disp(&mut nodes, handles.feed_card, if feed_lines.is_empty() { Display::None } else { Display::Flex });
     if !feed_lines.is_empty() {
-        set_text(&mut texts, handles.feed_text, &feed_lines.join("\n"));
+        let formatted: Vec<String> = feed_lines.iter().map(|l| format_feed_line(l)).collect();
+        set_text(&mut texts, handles.feed_text, &formatted.join("\n"));
     }
+}
+
+/// active kingdoms ordered by standing (single source of truth for sidebar rendering and clicking)
+pub fn ordered_kingdoms(s: &sim::Sim) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..s.kingdoms.len()).filter(|&k| s.layer.kingdoms[k].members > 0).collect();
+    order.sort_by_key(|&k| sim::kingdom::rank_of(s, k));
+    order
 }
 
 /// big-map kingdom overview & live chronicle sidebar, color-coded to match the map and scrollable
@@ -839,8 +917,7 @@ pub fn kingdom_panel(
         return;
     }
     let my_k = s.player.and_then(|i| s.agents[i].kingdom);
-    let mut order: Vec<usize> = (0..s.kingdoms.len()).filter(|&k| s.layer.kingdoms[k].members > 0).collect();
-    order.sort_by_key(|&k| sim::kingdom::rank_of(s, k));
+    let order = ordered_kingdoms(s);
     for (idx, slot) in handles.kingdom_slots.iter().enumerate() {
         match order.get(idx).copied() {
             Some(k) => {
@@ -853,7 +930,7 @@ pub fn kingdom_panel(
                     .filter(|(i, x)| x.kingdom == Some(k) && x.den.is_some() && x.present && !sim::kingdom::is_asleep(s, *i) && x.vitals.health > 0.0)
                     .count();
                 let ruler = sim::kingdom::ruler_of(s, k)
-                    .map_or_else(|| "Unled".into(), |r| format!("Led by {} ({})", r.name, r.body.t.kind.replace('_', " ")));
+                    .map_or_else(|| "Unled".into(), |r| format!("Led by {} ({})", r.name, title_case(&r.body.t.kind)));
                 let marks = sim::kingdom::active_marks_of(s, k);
                 let contested = sim::kingdom::seat_contested(s, k);
                 let is_mine = my_k == Some(k);
@@ -861,11 +938,11 @@ pub fn kingdom_panel(
                 set_bg(&mut bgs, slot.card, if is_mine { Color::srgba_u8(28, 46, 66, 205) } else { Color::srgba_u8(22, 29, 42, 190) });
                 set_bc(&mut borders, slot.card, if is_mine { Color::srgba_u8(116, 184, 248, 120) } else { Color::srgba_u8(90, 108, 134, 70) });
                 set_bg(&mut bgs, slot.swatch, kingdom_color(k));
-                set_text(&mut texts, slot.name, &kg.name);
+                set_text(&mut texts, slot.name, &title_case(&kg.name));
                 set_disp(&mut nodes, slot.you_pill, if is_mine { Display::Flex } else { Display::None });
                 set_disp(&mut nodes, slot.contested_pill, if contested.is_some() { Display::Flex } else { Display::None });
                 if let Some(rk) = contested {
-                    set_text(&mut texts, slot.contested_text, &format!("VS {}", sim::kingdom::name_of(&s.layer, rk)));
+                    set_text(&mut texts, slot.contested_text, &format!("VS {}", title_case(sim::kingdom::name_of(&s.layer, rk))));
                 }
                 set_text(&mut texts, slot.stats, &format!("{ruler}\n{active}/{} active  ·  cache {}  ·  {marks} marks", kg.members, st.stash));
             }

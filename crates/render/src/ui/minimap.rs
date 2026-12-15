@@ -247,6 +247,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
             card_border(d),
             panel_bg(d),
             GlobalZIndex(super::Z_HUD),
+            super::HudBlock,
             Inset,
         ))
         .with_children(|c| {

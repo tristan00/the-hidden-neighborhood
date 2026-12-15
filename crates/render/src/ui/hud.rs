@@ -3,13 +3,13 @@
 //! reticle, and rich structured modals for Settings (F10) and Controls Reference (F1).
 
 use super::cutaway::Cutaway;
-use super::settings::{node_hovered, RowSlot, RowValue, Settings, SliderTrack};
+use super::settings::{category_of, node_hovered, CategoryTab, RowSlot, RowValue, Settings, SliderTrack, CATEGORIES};
 use super::video::Recording;
 use super::{
-    card_border, hud_suppressed, modal_bg, panel_bg, scrim_bg, set_bc, set_bg, set_disp, set_tc,
-    set_text, spawn_keycap, text_color, UiFonts, COL_ACCENT, COL_DANGER, COL_DIVIDER,
-    COL_KEYCAP_BG, COL_KEYCAP_BORDER, COL_MUTED, COL_OK, COL_ROW_HOVER, COL_ROW_SELECTED, COL_WARN,
-    RADIUS_CARD, RADIUS_PILL,
+    card_border, format_date, hud_suppressed, modal_bg, panel_bg, scrim_bg, set_bc, set_bg,
+    set_disp, set_tc, set_text, spawn_keycap, text_color, title_case, HudBlock, UiFonts,
+    COL_ACCENT, COL_DANGER, COL_DIVIDER, COL_KEYCAP_BG, COL_KEYCAP_BORDER, COL_MUTED, COL_OK,
+    COL_ROW_HOVER, COL_ROW_SELECTED, COL_WARN, RADIUS_CARD, RADIUS_PILL,
 };
 use crate::audio;
 use crate::camera::controls::View;
@@ -164,6 +164,7 @@ pub struct HudHandles {
     scrim: Entity,
     settings_card: Entity,
     settings_count: Entity,
+    cat_tabs: [(Entity, Entity); 6],
     up_hint: Entity,
     down_hint: Entity,
     scroll_thumb: Entity,
@@ -289,6 +290,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
             card_border(d),
             panel_bg(d),
             GlobalZIndex(super::Z_HUD),
+            HudBlock,
         ))
         .with_children(|card| {
             card.spawn(Node {
@@ -370,7 +372,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                 display: Display::None,
                 ..default()
             },
-            GlobalZIndex(super::Z_HUD + 2),
+            GlobalZIndex(super::Z_PLAY_MODAL + 2),
             Pickable::IGNORE,
         ))
         .with_children(|wrap| {
@@ -409,6 +411,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
             card_border(d),
             BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 196)),
             GlobalZIndex(super::Z_HUD),
+            HudBlock,
         ))
         .with_children(|bar| {
             let cap_fs = (fs - 2.5).max(10.5);
@@ -462,6 +465,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let vis_slots = d.settings_visible.max(1);
     let mut settings_card = Entity::PLACEHOLDER;
     let mut settings_count = Entity::PLACEHOLDER;
+    let mut cat_tabs = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER); 6];
     let mut up_hint = Entity::PLACEHOLDER;
     let mut down_hint = Entity::PLACEHOLDER;
     let mut scroll_thumb = Entity::PLACEHOLDER;
@@ -510,6 +514,37 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     .with_children(|hdr| {
                         hdr.spawn((Text::new("Settings"), fonts.font_bold(fs + 6.0), TextColor(text_color(d))));
                         settings_count = hdr.spawn((Text::new(""), fonts.font_regular(fs - 1.0), TextColor(COL_MUTED))).id();
+                    });
+                    card.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::Wrap,
+                        column_gap: Val::Px(6.0),
+                        row_gap: Val::Px(4.0),
+                        margin: UiRect::bottom(Val::Px(6.0)),
+                        ..default()
+                    })
+                    .with_children(|bar| {
+                        let tab_fs = (fs - 2.5).max(10.5);
+                        for (idx, &cat_name) in CATEGORIES.iter().enumerate() {
+                            let mut txt_e = Entity::PLACEHOLDER;
+                            let pill_e = bar
+                                .spawn((
+                                    Node {
+                                        padding: UiRect::axes(Val::Px(9.0), Val::Px(3.5)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba_u8(26, 34, 48, 200)),
+                                    BorderColor::all(Color::srgba_u8(96, 114, 140, 90)),
+                                    CategoryTab(idx),
+                                ))
+                                .with_children(|t| {
+                                    txt_e = t.spawn((Text::new(cat_name), fonts.font_bold(tab_fs), TextColor(COL_MUTED))).id();
+                                })
+                                .id();
+                            cat_tabs[idx] = (pill_e, txt_e);
+                        }
                     });
                     up_hint = card
                         .spawn((
@@ -714,7 +749,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     ))
                     .with_children(|ft| {
                         ft.spawn((
-                            Text::new("Arrows / Wheel navigate  ·  Left / Right or drag sliders  ·  Enter / click rebind  ·  Del reset  ·  Esc close"),
+                            Text::new("Arrows / Wheel navigate  ·  Tab sections  ·  Left / Right or drag sliders  ·  Enter rebind  ·  Del reset  ·  Esc close"),
                             fonts.font_regular((fs - 2.0).max(11.0)),
                             TextColor(COL_MUTED),
                         ));
@@ -781,22 +816,27 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                                         .spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), ..default() })
                                         .with_children(|g| {
                                             hdr = g.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_ACCENT))).id();
-                                            for slot in &mut rows {
+                                            for (r_idx, slot) in rows.iter_mut().enumerate() {
                                                 let mut key_e = Entity::PLACEHOLDER;
                                                 let mut desc_e = Entity::PLACEHOLDER;
+                                                let row_bg = if r_idx % 2 == 0 { Color::srgba_u8(28, 37, 52, 90) } else { Color::NONE };
                                                 let row_e = g
-                                                    .spawn(Node {
-                                                        flex_direction: FlexDirection::Row,
-                                                        justify_content: JustifyContent::SpaceBetween,
-                                                        align_items: AlignItems::Center,
-                                                        column_gap: Val::Px(10.0),
-                                                        padding: UiRect::vertical(Val::Px(2.0)),
-                                                        display: Display::None,
-                                                        ..default()
-                                                    })
+                                                    .spawn((
+                                                        Node {
+                                                            flex_direction: FlexDirection::Row,
+                                                            justify_content: JustifyContent::SpaceBetween,
+                                                            align_items: AlignItems::Center,
+                                                            column_gap: Val::Px(12.0),
+                                                            padding: UiRect::axes(Val::Px(8.0), Val::Px(3.5)),
+                                                            border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                                            display: Display::None,
+                                                            ..default()
+                                                        },
+                                                        BackgroundColor(row_bg),
+                                                    ))
                                                     .with_children(|r| {
-                                                        (_, key_e) = spawn_keycap(r, &fonts, cap_fs, "", COL_ACCENT);
                                                         desc_e = r.spawn((Text::new(""), fonts.font_regular(desc_fs), TextColor(text_color(d)))).id();
+                                                        (_, key_e) = spawn_keycap(r, &fonts, cap_fs, "", COL_ACCENT);
                                                     })
                                                     .id();
                                                 *slot = (row_e, key_e, desc_e);
@@ -831,6 +871,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         scrim,
         settings_card,
         settings_count,
+        cat_tabs,
         up_hint,
         down_hint,
         scroll_thumb,
@@ -912,6 +953,12 @@ pub fn update(
     if s.view.captured {
         flags.push("Mouse locked".into());
     }
+    if let Some(p) = s.play.as_ref() {
+        let pace = p.pace_label();
+        if pace != "1x" {
+            flags.push(pace);
+        }
+    }
     set_disp(&mut nodes, handles.status_chip, if flags.is_empty() { Display::None } else { Display::Flex });
     if !flags.is_empty() {
         set_text(&mut texts, handles.status_text, &flags.join(" · "));
@@ -933,15 +980,11 @@ pub fn update(
     set_text(&mut texts, handles.sub, &sub_str);
 
     let l = &*s.lighting;
-    let (day, hour) = match s.play.as_ref() {
-        Some(p) => (p.sim_day_of_year(), p.sim_hour()),
-        None => (s.conditions.time.day, s.conditions.time.hour(s.map.0.meta.lon)),
+    let (year, day, hour) = match s.play.as_ref() {
+        Some(p) => (s.conditions.time.year, p.sim_day_of_year(), p.sim_hour()),
+        None => (s.conditions.time.year, s.conditions.time.day, s.conditions.time.hour(s.map.0.meta.lon)),
     };
-    let mut env_parts = vec![format_hour(hour), format!("Day {day}"), s.conditions.weather.name.clone()];
-    if let Some(p) = s.play.as_ref() {
-        env_parts.push(p.pace_label());
-    }
-    env_parts.push(format!("{fps:.0} fps"));
+    let env_parts = [format_hour(hour), format_date(year, day), title_case(&s.conditions.weather.name)];
     set_text(&mut texts, handles.env, &env_parts.join("  ·  "));
 
     set_disp(&mut nodes, handles.debug_block, if s.debug.0 { Display::Flex } else { Display::None });
@@ -952,16 +995,16 @@ pub fn update(
             String::new()
         };
         let dbg_str = format!(
-            "pos {:.1}, {:.1}, {:.1} m  ·  {:.5}, {:.5}  ·  sun {:.1}°\n{} tris  ·  {} chunks{budget}  ·  built {:.1}s\ndaylight {:.0} lux  ·  EV100 {:.2}  ·  lamps {}",
+            "{fps:.0} fps  ·  pos {:.1}, {:.1}, {:.1} m  ·  {:.5}, {:.5}\n{} tris  ·  {} chunks{budget}  ·  built {:.1}s\nsun {:.1}°  ·  daylight {:.0} lux  ·  EV100 {:.2}  ·  lamps {}",
             c.x,
             c.y,
             eye[2],
             h.lat,
             h.lon,
-            l.elevation,
             format_tris(s.stats.triangles),
             s.stats.draws,
             s.stats.build_s,
+            l.elevation,
             l.daylight_lux,
             l.ev100,
             if l.lamps_on { "on" } else { "off" }
@@ -969,7 +1012,8 @@ pub fn update(
         set_text(&mut texts, handles.debug_text, &dbg_str);
     }
 
-    let show_toast = s.time.elapsed_secs_f64() < s.notice.until && !s.notice.text.is_empty() && !s.settings.open && !s.help.0;
+    let big_map = s.plan.as_ref().is_some_and(|p| p.big);
+    let show_toast = s.time.elapsed_secs_f64() < s.notice.until && !s.notice.text.is_empty() && !s.settings.open && !s.help.0 && !big_map;
     set_disp(&mut nodes, handles.toast, if show_toast { Display::Flex } else { Display::None });
     if show_toast {
         set_text(&mut texts, handles.toast_text, &s.notice.text);
@@ -1023,6 +1067,21 @@ pub fn update(
     if s.settings.open {
         let all = s.settings.rows(&s.defs);
         let ordered = s.settings.ordered_keys();
+        let active_cat = category_of(s.settings.line, &ordered);
+        for (idx, &(pill_e, txt_e)) in handles.cat_tabs.iter().enumerate() {
+            let active = idx == active_cat;
+            let hovered = row_geo.get(pill_e).is_ok_and(|(cn, at)| cn.size.y > 0.0 && node_hovered(cursor, cn, at));
+            let (bg, rim, fg) = if active {
+                (COL_ROW_SELECTED, COL_ACCENT, text_color(&s.defs.ui))
+            } else if hovered {
+                (COL_ROW_HOVER, COL_KEYCAP_BORDER, text_color(&s.defs.ui))
+            } else {
+                (Color::srgba_u8(26, 34, 48, 200), Color::srgba_u8(96, 114, 140, 90), COL_MUTED)
+            };
+            set_bg(&mut bgs, pill_e, bg);
+            set_bc(&mut borders, pill_e, rim);
+            set_tc(&mut text_colors, txt_e, fg);
+        }
         let vis = handles.slots.len().max(1).min(all.len().max(1));
         let top = s.settings.scroll.min(all.len().saturating_sub(vis));
         let end = (top + vis).min(all.len());
@@ -1164,7 +1223,7 @@ pub fn update(
 pub fn toggle_debug(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Res<Help>, mut debug: ResMut<Debug>, mut sound: MessageWriter<audio::Play>) {
     if !super::modal_open(&settings, Some(&help)) && settings.keys.get("debug").is_some_and(|k| keys.just_pressed(*k)) {
         debug.0 = !debug.0;
-        sound.write(audio::Play::ui("click"));
+        sound.write(audio::Play::ui(if debug.0 { "ui_open" } else { "ui_close" }));
     }
 }
 
@@ -1178,6 +1237,6 @@ pub fn toggle_help(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, mut
 pub fn toggle_hud(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Res<Help>, mut hud: ResMut<HudVisible>, mut sound: MessageWriter<audio::Play>) {
     if !super::modal_open(&settings, Some(&help)) && settings.keys.get("hud").is_some_and(|k| keys.just_pressed(*k)) {
         hud.0 = !hud.0;
-        sound.write(audio::Play::ui("click"));
+        sound.write(audio::Play::ui(if hud.0 { "ui_open" } else { "ui_close" }));
     }
 }

@@ -290,7 +290,10 @@ pub fn wildlife_ambient(sun_elev: f64, wet: f64, altitude_m: f64, indoor: bool, 
     let muffle = if indoor { a.indoor_gain } else { 1.0 };
     let alt_fade = (1.0 - altitude_m.max(0.0) / ceiling).clamp(0.0, 1.0) as f32;
     if sun_elev > -2.0 {
-        Some(("bird", (a.bird_gain * muffle * alt_fade).clamp(0.0, 1.0), a.bird_interval_s))
+        // dawn and early morning chorus is subtly livelier than midday
+        let chorus = if sun_elev < 25.0 { 0.78 } else { 1.0 };
+        let interval = [a.bird_interval_s[0] * chorus, a.bird_interval_s[1] * chorus];
+        Some(("bird", (a.bird_gain * muffle * alt_fade).clamp(0.0, 1.0), interval))
     } else {
         Some(("cricket", (a.cricket_gain * muffle * alt_fade).clamp(0.0, 1.0), a.cricket_interval_s))
     }
@@ -445,7 +448,7 @@ pub struct Sounds {
 
 impl Sounds {
     fn handle(&mut self, name: &str, pan: f32, muffled: bool, assets: &mut Assets<Synth>) -> Option<Handle<Synth>> {
-        let bucket = (pan.clamp(-1.0, 1.0) * 4.0).round() as i8;
+        let bucket = (pan.clamp(-1.0, 1.0) * 8.0).round() as i8;
         let key = (name.to_string(), bucket, muffled);
         if let Some(h) = self.handles.get(&key) {
             return Some(h.clone());
@@ -462,7 +465,7 @@ impl Sounds {
         } else {
             self.buffers.get(name)?.clone()
         };
-        let h = assets.add(Synth { samples, right: None, rate: self.rate, pan: bucket as f32 / 4.0 });
+        let h = assets.add(Synth { samples, right: None, rate: self.rate, pan: bucket as f32 / 8.0 });
         self.handles.insert(key, h.clone());
         Some(h)
     }
@@ -694,7 +697,11 @@ fn update_ambient(
             let u = crate::material::noise_sample(state.seq as i32, 3571) as f64;
             let pan = (crate::material::noise_sample(state.seq as i32, 6199) * 2.0 - 1.0) * 0.7;
             let cue = if kind == "bird" {
-                if state.seq.is_multiple_of(2) { "bird_a" } else { "bird_b" }
+                match state.seq % 3 {
+                    0 => "bird_a",
+                    1 => "bird_b",
+                    _ => "bird_c",
+                }
             } else {
                 "cricket"
             };
@@ -877,7 +884,12 @@ mod tests {
         assert_eq!(step_cue("grass", false, sim::body::Mode::Swim, 0.0), "splash");
         assert_eq!(step_cue("grass", false, sim::body::Mode::Climb { solid: 0, normal: [1.0, 0.0], up: true }, 0.0), "climb");
 
-        assert_eq!(wildlife_ambient(20.0, 0.0, 1.6, false, &a.ambient).map(|x| x.0), Some("bird"));
+        assert!(a.sound.contains_key("land"));
+        assert!(a.sound.contains_key("bird_c"));
+        let dawn = wildlife_ambient(10.0, 0.0, 1.6, false, &a.ambient).expect("dawn bird");
+        let noon = wildlife_ambient(45.0, 0.0, 1.6, false, &a.ambient).expect("noon bird");
+        assert_eq!(dawn.0, "bird");
+        assert!(dawn.2[0] < noon.2[0], "dawn chorus should sing more frequently than midday");
         assert_eq!(wildlife_ambient(-10.0, 0.0, 1.6, false, &a.ambient).map(|x| x.0), Some("cricket"));
         assert!(wildlife_ambient(20.0, 0.8, 1.6, false, &a.ambient).is_none());
         assert!(wildlife_ambient(20.0, 0.0, 100.0, false, &a.ambient).is_none());
