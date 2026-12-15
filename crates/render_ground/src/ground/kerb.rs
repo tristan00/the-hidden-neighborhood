@@ -82,10 +82,31 @@ fn stone(b: &mut Builder, a: Pt, e: Pt, ha: f64, he: f64, d: &Def, paint: &Paint
     let k = sa.len();
     for i in 0..k {
         let j = (i + 1) % k;
-        b.quad(sa[i], se[i], se[j], sa[j], paint);
+        b.quad(sa[i], sa[j], se[j], se[i], paint);
     }
     for i in 1..k - 1 {
         b.tri(sa[0], sa[i + 1], sa[i], paint);
         b.tri(se[0], se[i], se[i + 1], paint);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kerb_stone_normals_face_outward() {
+        let mut b = Builder::new(None);
+        let d = Def { width: 0.15, chamfer: 0.02, join: 0.5, flare: 0.5, colour: [180, 180, 180] };
+        let paint = Paint::new("curb", d.colour);
+        stone(&mut b, [0.0, 0.0], [2.0, 0.0], 0.15, 0.15, &d, &paint);
+        let m = &b.finish()[0].mesh;
+        let center = [1.0f32, 0.0, 0.075];
+        for (ps, ns) in m.positions.chunks_exact(3).zip(m.normals.chunks_exact(3)) {
+            let mid = [(ps[0][0] + ps[1][0] + ps[2][0]) / 3.0, (ps[0][1] + ps[1][1] + ps[2][1]) / 3.0, (ps[0][2] + ps[1][2] + ps[2][2]) / 3.0];
+            let out = [mid[0] - center[0], mid[1] - center[1], mid[2] - center[2]];
+            let dot = out[0] * ns[0][0] + out[1] * ns[0][1] + out[2] * ns[0][2];
+            assert!(dot > 0.0, "kerb face normal {:?} at {:?} should point outward", ns[0], mid);
+        }
     }
 }

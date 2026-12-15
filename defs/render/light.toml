@@ -54,15 +54,15 @@ night_lux = 5.0
 # values
 falloff_resolution = 256
 phase_resolution = 256
-# sky environment light gain (accounts for urban aerosol skylight beyond pure Rayleigh air, giving
-# natural cool sky fill in cast shadows and crisp sky reflections on glass and water)
-env_intensity = 1.6
+# sky environment light gain (subtle urban aerosol skylight boost keeping cool sky fill in cast
+# shadows and crisp sky reflections on glass/water without washing out shadow contrast)
+env_intensity = 1.15
 # overcast cloud deck texture (equirectangular width x height), CIE Standard Overcast Sky zenith
 # luminance peak relative to horizontal mean (3/7 * (1 + 2 sin el), peak 1.5 with cloud billows),
-# and gentle cloud-billow contrast
-cloud_pixels = [384, 192]
+# and natural cloud-billow contrast
+cloud_pixels = [512, 256]
 cloud_zenith_gain = 1.5
-cloud_contrast = 0.22
+cloud_contrast = 0.38
 # urban/suburban night skyglow (illuminance in lux and cool zenith-scattered tint, sRGB): gives
 # natural nocturnal silhouette readability on unlit streets while staying shadowed under eaves via sky AO
 night_lux = 0.85
@@ -184,18 +184,15 @@ max = 4
 drop = 0.75
 # warm white household lamps, 2700 K
 kelvin = 2700.0
-# margin past the room's nearest wall edge (m): stays inside the exterior wall thickness so
-# unshadowed interior fixtures light rooms warmly through windows without punching hotspots outside
-margin = 0.18
-# daylight through a window: a wall facing an overcast sky receives about half the horizontal
-# illuminance (the CIE overcast sky's vertical/horizontal ratio is 0.396 for an unobstructed wall;
-# 0.5 for a clear sky's average), clear double glazing transmits 0.8 of the light (EN 410 light
-# transmittance of 4-16-4 clear units, 0.78-0.82); the light stands 0.5 m inside the glass and
-# stays within a small room's reach so it does not leak outdoors
-vertical_share = 0.4
+# margin past the room's nearest wall edge (m): stays inside the exterior wall envelope so
+# unshadowed interior fixtures light rooms warmly through windows without leaking onto facades
+margin = 0.08
+# daylight through a window: scaled to realistic indoor daylight factor (~2-4% behind clear glass)
+# so daytime interiors stay readable indoors without blasting exterior windows chalky white
+vertical_share = 0.08
 transmittance = 0.8
-inset = 0.5
-window_reach = 2.5
+inset = 0.75
+window_reach = 2.0
 
 [planck]
 u_num = [0.860117757, 1.54118254e-4, 1.28641212e-7]

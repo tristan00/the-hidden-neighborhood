@@ -6,9 +6,11 @@
 //! (render_things). Values in defs/render/interior.toml.
 
 use crate::look;
+use anyhow::{anyhow, Result};
 use map::gx;
 use map::layers::{Interior, Level, Stair};
 use map::schema::Building;
+use render_kit::parts::{Kit, Thing};
 use render_kit::plane::{dir, polygons};
 use render_kit::{Builder, Paint, Pt, Rgb};
 use serde::Deserialize;
@@ -27,7 +29,7 @@ pub struct Def {
     handrail_size: f64,
 }
 
-pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs) {
+pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs, kit: &Kit, unknown_furniture: &mut BTreeMap<String, usize>) -> Result<()> {
     let d = &defs.interior;
     let under = crate::inside::Under::of(bl, defs);
     for (li, lvl) in it.levels.iter().enumerate() {
@@ -37,11 +39,12 @@ pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs) {
         floors(b, lvl, z, &wells, under.as_ref(), d);
         walls(b, lvl, z, under.as_ref(), d);
         for s in lvl.stairs.iter().filter(|s| s.kind != "hatch") {
-            stair(b, s, z, d);
+            stair(b, s, z, under.as_ref(), d);
         }
         crate::inside::rooms(b, lvl, z, under.as_ref(), d.wall, &d.trim);
         crate::inside::doors(b, lvl, z, under.as_ref(), &d.trim);
-        crate::inside::stairs(b, bl, it, li, z, d.handrail_height, &d.trim);
+        crate::inside::stairs(b, bl, it, li, z, d.handrail_height, under.as_ref(), &d.trim);
+        furniture(b, lvl, z, under.as_ref(), kit, unknown_furniture, d)?;
         if let (Some(u), "attic") = (under.as_ref(), lvl.kind.as_str()) {
             crate::inside::attic(b, bl, lvl, z, u, &d.trim);
         }
@@ -49,7 +52,48 @@ pub fn draw(b: &mut Builder, bl: &Building, it: &Interior, defs: &crate::Defs) {
     if let Some(ground) = it.levels.iter().find(|l| l.kind != "basement" && l.kind != "crawlspace") {
         crate::inside::mats(b, bl, bl.base + ground.z, &d.trim);
     }
-    crate::inside::linings(b, bl, &d.trim);
+    crate::inside::linings(b, bl, under.as_ref(), &d.trim);
+    Ok(())
+}
+
+/// interior furniture drawn in the building's stand and clipped cleanly beneath `under` so no
+/// piece floats outside multi-part setbacks or pokes through sloped roofs
+fn furniture(b: &mut Builder, lvl: &Level, floor: f64, under: Option<&crate::inside::Under>, kit: &Kit, unknown: &mut BTreeMap<String, usize>, d: &Def) -> Result<()> {
+    for p in &lvl.furniture {
+        let mut nums: BTreeMap<String, f64> = p.attrs.iter().filter_map(|(k, v)| v.trim().parse::<f64>().ok().map(|x| (k.clone(), x))).collect();
+        nums.insert("h".into(), p.height);
+        for (from, to) in [("width", "w"), ("depth", "d")] {
+            if let Some(v) = nums.get(from).copied() {
+                nums.insert(to.into(), v);
+            }
+        }
+        let def_size = kit.table.kind.get(&p.kind).map_or([0.6, 0.6, 0.8], |k| k.size);
+        let fw = nums.get("w").copied().filter(|v| *v > 0.0).unwrap_or(def_size[0]);
+        let fd = nums.get("d").copied().filter(|v| *v > 0.0).unwrap_or(def_size[1]);
+        let fh = if p.height > 0.0 { p.height } else { def_size[2] };
+        let half = (fw.hypot(fd) * 0.5).max(0.15);
+        let ceiling_mount = p.attrs.get("mount").is_some_and(|m| m == "ceiling");
+        let z = if ceiling_mount {
+            let max_ceil = under.and_then(|u| u.cap(p.p, d.trim.roof_depth)).map_or(floor + lvl.height, |c| c.min(floor + lvl.height));
+            let z = max_ceil - fh;
+            if z < floor + 1.4 {
+                continue;
+            }
+            z
+        } else {
+            if let Some(u) = under {
+                if !u.fits(p.p, half, half, floor + fh, d.trim.roof_depth) {
+                    continue;
+                }
+            }
+            floor
+        };
+        let t = Thing { p: p.p, out: [p.yaw.sin(), p.yaw.cos()], z, nums, attrs: &p.attrs, colour: p.attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
+        if !kit.draw(b, &p.kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
+            *unknown.entry(p.kind.clone()).or_default() += 1;
+        }
+    }
+    Ok(())
 }
 
 /// a stair's plan: its walking line widened by its width
@@ -155,7 +199,7 @@ fn walls(b: &mut Builder, lvl: &Level, z: f64, under: Option<&crate::inside::Und
 }
 
 /// a stair's flights: a block per tread, each one riser higher, along the walking line
-fn stair(b: &mut Builder, s: &Stair, z: f64, d: &Def) {
+fn stair(b: &mut Builder, s: &Stair, z: f64, under: Option<&crate::inside::Under>, d: &Def) {
     let paint = Paint::new("stair", d.stair);
     let mut path = vec![s.from];
     path.extend(s.via.iter().copied());
@@ -167,6 +211,7 @@ fn stair(b: &mut Builder, s: &Stair, z: f64, d: &Def) {
     }
     let going = total / s.risers as f64;
     let mut k = 0;
+    let cap = |p: Pt| under.and_then(|u| u.cap(p, d.trim.roof_depth));
     for (a, c, len) in legs {
         let Some((u, _)) = dir(a, c) else { continue };
         let n = ((len / going).round() as usize).max(1);
@@ -175,15 +220,22 @@ fn stair(b: &mut Builder, s: &Stair, z: f64, d: &Def) {
         for j in 0..n {
             let m = (j as f64 + 0.5) * g;
             k += 1;
-            b.boxy([a[0] + u[0] * m, a[1] + u[1] * m], u, g, s.width, z, z + s.rise * k.min(s.risers) as f64, &paint);
+            let p = [a[0] + u[0] * m, a[1] + u[1] * m];
+            let tread_top = z + s.rise * k.min(s.risers) as f64;
+            if cap(p).is_some_and(|c| tread_top > c) {
+                continue;
+            }
+            b.boxy(p, u, g, s.width, z, tread_top, &paint);
         }
         // a handrail on the flight's left, at the rail height over the nosings (IRC R311.7.8)
         if n > 1 {
             let side = [-u[1] * s.width / 2.0, u[0] * s.width / 2.0];
             let at = |m: f64, step: usize| -> [f64; 3] { [a[0] + u[0] * m + side[0], a[1] + u[1] * m + side[1], z + s.rise * step.min(s.risers) as f64 + d.handrail_height] };
             let (p0, p1) = (at(g / 2.0, k0 + 1), at(len - g / 2.0, k));
-            let up = |p: [f64; 3]| [p[0], p[1], p[2] + d.handrail_size];
-            b.loft(&[(p0, up(p0)), (p1, up(p1))], true, &Paint::new("stair", d.handrail));
+            if cap([p0[0], p0[1]]).is_none_or(|c| p0[2] + d.handrail_size <= c) && cap([p1[0], p1[1]]).is_none_or(|c| p1[2] + d.handrail_size <= c) {
+                let up = |p: [f64; 3]| [p[0], p[1], p[2] + d.handrail_size];
+                b.loft(&[(p0, up(p0)), (p1, up(p1))], true, &Paint::new("stair", d.handrail));
+            }
         }
     }
 }

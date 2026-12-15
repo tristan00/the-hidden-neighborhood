@@ -55,9 +55,8 @@ frame = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow 
 trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, look = "rooms" }
 # glazing with the map's own interior behind it (render_buildings draws fill/interior's rooms):
-# seen through. Clear float glass transmits about 0.9 of visible light (EN 410 light
-# transmittance of 4 mm clear float, 0.89-0.90): opacity 0.1
-"glass/clear" = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, alpha = 0.1 }
+# seen through while keeping crisp architectural sky reflections from outside
+"glass/clear" = { roughness = 0.05, metallic = 0.0, reflectance = 0.65, wet = false, snow = false, solid = true, alpha = 0.22 }
 # keys the area crates draw with directly (render_ground, render_things): measured values as cited
 # at the top (asphalt, concrete 0.8-0.95, setts and flags 0.7-0.8, grass 0.8); water and glass smooth (under 0.1),
 # painted vehicle bodies and fabric as painted metal and cloth (0.3-0.6 and 0.8-0.9, Physically Based
@@ -182,8 +181,8 @@ pitch = -30.0
 tile = [2.4, 2.4]
 pixels = 512
 layer = [
-    { kind = "noise", size = 0.8, octaves = 4, tone = 0.09, relief = 0.0015, rough = 0.06 },
-    { kind = "noise", size = 0.04, octaves = 3, tone = 0.06, relief = 0.0008, rough = 0.04 },
+    { kind = "noise", size = 0.6, octaves = 4, tone = 0.11, relief = 0.006, rough = 0.08 },
+    { kind = "noise", size = 0.06, octaves = 3, tone = 0.09, relief = 0.0025, rough = 0.06 },
 ]
 
 [texture.brick]
@@ -191,8 +190,8 @@ layer = [
 tile = [0.9, 0.9]
 pixels = 512
 layer = [
-    { kind = "courses", unit = [0.225, 0.075], joint = [0.01, 0.01], offset = 0.5, spread = 0.12, joint_tone = 0.85, relief = 0.004, bevel = 0.002, rough = [0.85, 0.95] },
-    { kind = "noise", size = 0.05, octaves = 3, tone = 0.1, relief = 0.0005, rough = 0.05 },
+    { kind = "courses", unit = [0.225, 0.075], joint = [0.01, 0.01], offset = 0.5, spread = 0.15, joint_tone = 0.78, relief = 0.006, bevel = 0.002, rough = [0.85, 0.95] },
+    { kind = "noise", size = 0.05, octaves = 3, tone = 0.11, relief = 0.001, rough = 0.05 },
 ]
 
 [texture.brick_english]
@@ -201,8 +200,8 @@ layer = [
 tile = [0.9, 0.9]
 pixels = 512
 layer = [
-    { kind = "courses", unit = [0.225, 0.075], joint = [0.01, 0.01], offset = 0.0, odd = 0.1125, spread = 0.12, joint_tone = 0.85, relief = 0.004, bevel = 0.002, rough = [0.85, 0.95] },
-    { kind = "noise", size = 0.05, octaves = 3, tone = 0.1, relief = 0.0005, rough = 0.05 },
+    { kind = "courses", unit = [0.225, 0.075], joint = [0.01, 0.01], offset = 0.0, odd = 0.1125, spread = 0.15, joint_tone = 0.78, relief = 0.006, bevel = 0.002, rough = [0.85, 0.95] },
+    { kind = "noise", size = 0.05, octaves = 3, tone = 0.11, relief = 0.001, rough = 0.05 },
 ]
 
 [texture.rubble]
@@ -263,8 +262,8 @@ layer = [
 tile = [2.4, 2.4]
 pixels = 512
 layer = [
-    { kind = "noise", size = 0.6, octaves = 5, tone = 0.08, relief = 0.0005, rough = 0.06 },
-    { kind = "cells", per_m = 120.0, jitter = 0.9, joint = 0.0, share = 0.04, spread = 0.0, joint_tone = 1.0, relief = -0.002, rough = [0.9, 0.9] },
+    { kind = "noise", size = 0.6, octaves = 5, tone = 0.11, relief = 0.004, rough = 0.08 },
+    { kind = "cells", per_m = 110.0, jitter = 0.9, joint = 0.0, share = 0.05, spread = 0.0, joint_tone = 1.0, relief = -0.003, rough = [0.9, 0.9] },
 ]
 
 [texture.render]
@@ -272,8 +271,8 @@ layer = [
 tile = [2.0, 2.0]
 pixels = 512
 layer = [
-    { kind = "noise", size = 0.5, octaves = 3, tone = 0.06, relief = 0.001, rough = 0.06 },
-    { kind = "noise", size = 0.02, octaves = 2, tone = 0.05, relief = 0.0004, rough = 0.03 },
+    { kind = "noise", size = 0.5, octaves = 3, tone = 0.09, relief = 0.005, rough = 0.07 },
+    { kind = "noise", size = 0.03, octaves = 2, tone = 0.07, relief = 0.0015, rough = 0.04 },
 ]
 
 [texture.weatherboard]
@@ -291,8 +290,8 @@ layer = [
 tile = [0.8, 1.4]
 pixels = 512
 layer = [
-    { kind = "courses", unit = [0.2, 0.35], joint = [0.0, 0.01], offset = 0.0, spread = 0.12, joint_tone = 0.7, relief = 0.03, bevel = 0.0, profile = "barrel", rough = [0.7, 0.8] },
-    { kind = "noise", size = 0.2, octaves = 3, tone = 0.1, relief = 0.0005, rough = 0.05 },
+    { kind = "courses", unit = [0.2, 0.35], joint = [0.0, 0.01], offset = 0.0, spread = 0.15, joint_tone = 0.62, relief = 0.035, bevel = 0.0, profile = "barrel", rough = [0.7, 0.8] },
+    { kind = "noise", size = 0.2, octaves = 3, tone = 0.12, relief = 0.001, rough = 0.06 },
 ]
 
 [texture.slate]
@@ -300,8 +299,8 @@ layer = [
 tile = [1.0, 0.88]
 pixels = 512
 layer = [
-    { kind = "courses", unit = [0.25, 0.22], joint = [0.004, 0.006], offset = 0.5, spread = 0.08, joint_tone = 0.6, relief = 0.006, bevel = 0.0, profile = "lap", rough = [0.55, 0.7] },
-    { kind = "noise", size = 0.1, octaves = 3, tone = 0.06, relief = 0.0003, rough = 0.06 },
+    { kind = "courses", unit = [0.25, 0.22], joint = [0.004, 0.006], offset = 0.5, spread = 0.11, joint_tone = 0.55, relief = 0.010, bevel = 0.0, profile = "lap", rough = [0.55, 0.7] },
+    { kind = "noise", size = 0.1, octaves = 3, tone = 0.08, relief = 0.0008, rough = 0.06 },
 ]
 
 [texture.shingle]
@@ -323,12 +322,14 @@ layer = [
 ]
 
 [texture.asphalt]
-# asphalt concrete: 10-14 mm aggregate in a dark binder (EN 13108-1 AC 14 surf), and wear mottle
+# asphalt concrete: 10-14 mm aggregate in a dark binder (EN 13108-1 AC 14 surf), plus mid-scale
+# wheel-track wear mottle and tactile stone grain
 tile = [2.0, 2.0]
 pixels = 512
 layer = [
-    { kind = "noise", size = 1.0, octaves = 4, tone = 0.08, relief = 0.0, rough = 0.04 },
-    { kind = "cells", per_m = 80.0, jitter = 0.9, joint = 0.002, share = 1.0, spread = 0.25, joint_tone = 0.8, relief = 0.002, rough = [0.9, 0.98] },
+    { kind = "noise", size = 0.8, octaves = 4, tone = 0.14, relief = 0.004, rough = 0.08 },
+    { kind = "noise", size = 0.14, octaves = 3, tone = 0.10, relief = 0.0025, rough = 0.06 },
+    { kind = "cells", per_m = 65.0, jitter = 0.9, joint = 0.002, share = 1.0, spread = 0.28, joint_tone = 0.72, relief = 0.0035, rough = [0.85, 0.98] },
 ]
 
 [texture.sidewalk]
@@ -346,8 +347,8 @@ layer = [
 tile = [1.8, 1.8]
 pixels = 512
 layer = [
-    { kind = "courses", unit = [0.45, 0.45], joint = [0.005, 0.005], offset = 0.0, spread = 0.10, joint_tone = 0.76, relief = 0.004, bevel = 0.002, rough = [0.8, 0.9] },
-    { kind = "noise", size = 0.3, octaves = 3, tone = 0.07, relief = 0.0004, rough = 0.05 },
+    { kind = "courses", unit = [0.45, 0.45], joint = [0.005, 0.005], offset = 0.0, spread = 0.13, joint_tone = 0.68, relief = 0.007, bevel = 0.002, rough = [0.8, 0.9] },
+    { kind = "noise", size = 0.3, octaves = 3, tone = 0.09, relief = 0.0012, rough = 0.06 },
 ]
 
 [texture.setts]
@@ -364,9 +365,9 @@ layer = [
 tile = [2.0, 2.0]
 pixels = 512
 layer = [
-    { kind = "noise", size = 1.0, octaves = 3, tone = 0.18, relief = 0.002, rough = 0.04 },
-    { kind = "noise", size = 0.12, octaves = 3, tone = 0.14, relief = 0.006, rough = 0.06 },
-    { kind = "noise", size = 0.02, octaves = 2, tone = 0.16, relief = 0.004, rough = 0.05 },
+    { kind = "noise", size = 1.0, octaves = 3, tone = 0.22, relief = 0.005, rough = 0.05 },
+    { kind = "noise", size = 0.14, octaves = 3, tone = 0.18, relief = 0.012, rough = 0.07 },
+    { kind = "noise", size = 0.03, octaves = 2, tone = 0.20, relief = 0.006, rough = 0.06 },
 ]
 
 [texture.gravel]
@@ -479,8 +480,8 @@ anti_tile_m = 7.0
 # large-scale tonal and roughness variation across matte walls, roofs and ground (m, tone share,
 # roughness delta), breaking up flat expanses and creating patchy wet sheen in rain
 macro_m = 11.0
-macro_tone = 0.11
-macro_rough = 0.10
+macro_tone = 0.14
+macro_rough = 0.12
 
 [look.rooms]
 # a room 4 m along the pane and 5 m deep (a living room of 16-20 m2: Neufert, Architects' Data, 4th
@@ -541,7 +542,7 @@ shiver = [0.001, 4.0]
 # client's near fade) and seen within about 80 degrees of edge-on (facing under 0.2, the cosine of
 # 78 degrees: a card seen that thin is a sliver that flickers)
 fade_near = 1.0
-fade_edge = 0.2
+fade_edge = 0.10
 
 [look.wear]
 # rain streaks: how much a fully worn wall darkens under them, their spacing along it and length

@@ -92,18 +92,31 @@ impl RoofPatch {
         }
     }
 
-    fn dist(&self, p: Pt) -> f64 {
+    /// distance from `p` to this patch and the closest point on/in the patch (so boundary fallback
+    /// never extrapolates a sloped roof plane outside its polygon)
+    fn closest(&self, p: Pt) -> (f64, Pt) {
         let rings = self.rings();
         if inside(rings, p) {
-            return 0.0;
+            return (0.0, p);
         }
-        rings
-            .iter()
-            .flat_map(|r| {
-                let pts = open_ring(r);
-                (0..pts.len()).map(move |i| seg_dist(p, pts[i], pts[(i + 1) % pts.len()]))
-            })
-            .fold(f64::INFINITY, f64::min)
+        let mut best_d2 = f64::INFINITY;
+        let mut best_q = p;
+        for r in rings {
+            let pts = open_ring(r);
+            for i in 0..pts.len() {
+                let (a, c) = (pts[i], pts[(i + 1) % pts.len()]);
+                let (dx, dy) = (c[0] - a[0], c[1] - a[1]);
+                let l2 = dx * dx + dy * dy;
+                let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let q = [a[0] + dx * t, a[1] + dy * t];
+                let d2 = (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2);
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_q = q;
+                }
+            }
+        }
+        (best_d2.sqrt(), best_q)
     }
 }
 
@@ -168,13 +181,14 @@ impl Under {
         Some(Under { patches, min_eave })
     }
 
-    /// the roof's surface over p (maximum across overlapping patches; falls back to the nearest
-    /// patch within 0.5 m so boundary rounding never spikes an interior ceiling above the eave)
+    /// the roof's surface over p (maximum across overlapping patches; falls back to the closest
+    /// boundary point within 0.15 m without extrapolating sloped planes outside their polygon)
     pub fn z(&self, p: Pt) -> Option<f64> {
         let mut best: Option<f64> = None;
         for patch in &self.patches {
-            if patch.dist(p) <= 1e-4 {
-                let z = patch.eval(p);
+            let (d, q) = patch.closest(p);
+            if d <= 1e-4 {
+                let z = patch.eval(q);
                 best = Some(best.map_or(z, |b| b.max(z)));
             }
         }
@@ -183,14 +197,32 @@ impl Under {
         }
         self.patches
             .iter()
-            .map(|patch| (patch.dist(p), patch))
-            .filter(|(dist, _)| *dist <= 0.5)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, patch)| patch.eval(p))
+            .map(|patch| (patch.closest(p), patch))
+            .filter(|((dist, _), _)| *dist <= 0.15)
+            .min_by(|a, b| a.0 .0.total_cmp(&b.0 .0))
+            .map(|((_, q), patch)| patch.eval(q))
     }
 
     pub fn eave(&self) -> f64 {
         self.min_eave
+    }
+
+    /// roof underside height (`roof - roof_depth`) over `p`, if `p` lies beneath a roof patch
+    pub fn cap(&self, p: Pt, roof_depth: f64) -> Option<f64> {
+        self.z(p).map(|r| r - roof_depth)
+    }
+
+    /// whether a box centred at `p` with half-extents `(hx, hy)` and top `top_z` fits cleanly
+    /// beneath the roof underside at its centre and corners
+    pub fn fits(&self, p: Pt, hx: f64, hy: f64, top_z: f64, roof_depth: f64) -> bool {
+        let samples = [
+            p,
+            [p[0] - hx, p[1] - hy],
+            [p[0] + hx, p[1] - hy],
+            [p[0] + hx, p[1] + hy],
+            [p[0] - hx, p[1] + hy],
+        ];
+        samples.iter().all(|&q| self.cap(q, roof_depth).is_some_and(|c| c >= top_z))
     }
 
     /// clips a room's 2D rings against every roof patch, returning planar triangles whose roof
@@ -363,27 +395,37 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
                     let n = inward(&r.rings, a, u);
                     let off = |s: f64, k: f64| -> Pt { [a[0] + u[0] * s + n[0] * k, a[1] + u[1] * s + n[1] * k] };
                     for (s0, s1) in free(len, door_spans(lvl, a, c, u, t.frame[0] + t.wall_depth)) {
-                        let cz = ceiling(off(s0, 0.0)).min(ceiling(off(s1, 0.0)));
-                        if cz <= z {
-                            continue;
-                        }
-                        let band = |b: &mut Builder, depth: f64, z0: f64, z1: f64, colour: Rgb, material: &str| {
-                            let hi = z1.min(cz);
-                            if hi > z0 {
-                                b.bar(off(s0, depth / 2.0), off(s1, depth / 2.0), depth, z0, hi, &Paint::new(material, colour));
-                            }
+                        let p0 = off(s0, 0.0);
+                        let p1 = off(s1, 0.0);
+                        let spans: Vec<(Pt, Pt, f64, f64)> = if let Some(u_roof) = under.filter(|u| top > u.eave() - t.roof_depth) {
+                            u_roof.wall_spans(p0, p1, z, top, t.roof_depth)
+                        } else {
+                            vec![(p0, p1, top, top)]
                         };
-                        // the corner's darkening, step by step up from the floor, under the bands
-                        for (k, shade) in t.ao_shades.iter().enumerate() {
-                            let z0 = z + k as f64 * t.ao_step;
-                            band(b, t.ao_depth, z0, z0 + t.ao_step, scale(wall, *shade), "inner_wall");
-                        }
-                        if tiled {
-                            band(b, t.tile_depth, z, z + t.tile_height, t.tile_colour, "inner_wall/tile");
-                        }
-                        band(b, t.skirting[1], z, z + t.skirting[0], t.skirting_colour, "trim");
-                        if cz >= top - f64::EPSILON {
-                            band(b, t.crown[1], top - t.crown[0], top, t.skirting_colour, "trim");
+                        for (qa, qb, ta, tb) in spans {
+                            let cz = ta.min(tb);
+                            if cz <= z {
+                                continue;
+                            }
+                            let band = |b: &mut Builder, depth: f64, z0: f64, z1: f64, colour: Rgb, material: &str| {
+                                let hi = z1.min(cz);
+                                if hi > z0 {
+                                    let shift = |q: Pt| [q[0] + n[0] * depth / 2.0, q[1] + n[1] * depth / 2.0];
+                                    b.bar(shift(qa), shift(qb), depth, z0, hi, &Paint::new(material, colour));
+                                }
+                            };
+                            // the corner's darkening, step by step up from the floor, under the bands
+                            for (k, shade) in t.ao_shades.iter().enumerate() {
+                                let z0 = z + k as f64 * t.ao_step;
+                                band(b, t.ao_depth, z0, z0 + t.ao_step, scale(wall, *shade), "inner_wall");
+                            }
+                            if tiled {
+                                band(b, t.tile_depth, z, z + t.tile_height, t.tile_colour, "inner_wall/tile");
+                            }
+                            band(b, t.skirting[1], z, z + t.skirting[0], t.skirting_colour, "trim");
+                            if cz >= top - f64::EPSILON {
+                                band(b, t.crown[1], top - t.crown[0], top, t.skirting_colour, "trim");
+                            }
                         }
                     }
                 }
@@ -454,7 +496,12 @@ pub fn attic(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: &Under,
             };
             if let Some(k) = found.filter(|k| 2.0 * k < len) {
                 let p = |s: f64| -> Pt { [a[0] + u[0] * s + n[0] * k, a[1] + u[1] * s + n[1] * k] };
-                b.bar(p(k), p(len - k), rw, z, z + t.knee, &wall);
+                for (qa, qb, ta, tb) in under.wall_spans(p(k), p(len - k), z, z + t.knee, t.roof_depth) {
+                    let hi = ta.min(tb);
+                    if hi > z + 0.05 {
+                        b.bar(qa, qb, rw, z, hi, &wall);
+                    }
+                }
             }
         }
     }
@@ -509,9 +556,11 @@ pub fn mats(b: &mut Builder, bl: &Building, z: f64, t: &Trim) {
 
 /// balusters under a flight's handrail, guards round the wells at the level a stair reaches, and a
 /// stair lift's rail where the building states one (GAM71)
-pub fn stairs(b: &mut Builder, bl: &Building, it: &Interior, li: usize, z: f64, rail_h: f64, t: &Trim) {
+#[allow(clippy::too_many_arguments)]
+pub fn stairs(b: &mut Builder, bl: &Building, it: &Interior, li: usize, z: f64, rail_h: f64, under: Option<&Under>, t: &Trim) {
     let paint = Paint::new("stair", t.skirting_colour);
     let lift = bl.attrs.get("stair_lift").is_some_and(|v| v == "yes");
+    let cap = |p: Pt| under.and_then(|u| u.cap(p, t.roof_depth));
     for s in it.levels[li].stairs.iter().filter(|s| s.kind != "hatch") {
         for (a, c, z0, z1) in flights(s, z) {
             let Some((u, len)) = dir(a, c) else { continue };
@@ -521,13 +570,18 @@ pub fn stairs(b: &mut Builder, bl: &Building, it: &Interior, li: usize, z: f64, 
                 let f = k as f64 / n.max(1) as f64;
                 let p = [a[0] + u[0] * len * f + side[0], a[1] + u[1] * len * f + side[1]];
                 let zt = z0 + (z1 - z0) * f;
-                b.boxy(p, u, t.baluster[0], t.baluster[0], zt, zt + rail_h, &paint);
+                let hi = cap(p).map_or(zt + rail_h, |c| (zt + rail_h).min(c));
+                if hi > zt + 0.05 {
+                    b.boxy(p, u, t.baluster[0], t.baluster[0], zt, hi, &paint);
+                }
             }
             if lift {
                 let p = |f: f64, zz: f64| -> [f64; 3] { [a[0] + u[0] * len * f - side[0], a[1] + u[1] * len * f - side[1], zz] };
                 let (p0, p1) = (p(0.0, z0 + t.lift[0]), p(1.0, z1 + t.lift[0]));
-                let up = |q: [f64; 3]| [q[0], q[1], q[2] + t.lift[1]];
-                b.loft(&[(p0, up(p0)), (p1, up(p1))], true, &Paint::new("frame", t.lift_colour));
+                if cap([p0[0], p0[1]]).is_none_or(|c| p0[2] + t.lift[1] <= c) && cap([p1[0], p1[1]]).is_none_or(|c| p1[2] + t.lift[1] <= c) {
+                    let up = |q: [f64; 3]| [q[0], q[1], q[2] + t.lift[1]];
+                    b.loft(&[(p0, up(p0)), (p1, up(p1))], true, &Paint::new("frame", t.lift_colour));
+                }
             }
         }
     }
@@ -539,15 +593,26 @@ pub fn stairs(b: &mut Builder, bl: &Building, it: &Interior, li: usize, z: f64, 
             let pts = open_ring(r);
             for i in 0..pts.len() {
                 let (a, c) = (pts[i], pts[(i + 1) % pts.len()]);
-                let Some((u, len)) = dir(a, c) else { continue };
-                if seg_dist(s.to, a, c) < s.width / 2.0 {
+                if dir(a, c).is_none() || seg_dist(s.to, a, c) < s.width / 2.0 {
                     continue;
                 }
-                b.bar(a, c, t.baluster[0] * 2.0, level_z + t.guard_height - t.baluster[0], level_z + t.guard_height, &paint);
-                let n = (len / t.baluster[1]).ceil() as usize;
-                for k in 0..n {
-                    let f = (k as f64 + 0.5) / n as f64;
-                    b.boxy([a[0] + u[0] * len * f, a[1] + u[1] * len * f], u, t.baluster[0], t.baluster[0], level_z, level_z + t.guard_height, &paint);
+                let spans = match under {
+                    Some(u_roof) if level_z + t.guard_height > u_roof.eave() - t.roof_depth => u_roof.wall_spans(a, c, level_z, level_z + t.guard_height, t.roof_depth),
+                    _ => vec![(a, c, level_z + t.guard_height, level_z + t.guard_height)],
+                };
+                for (qa, qb, ta, tb) in spans {
+                    let gh = ta.min(tb);
+                    if gh < level_z + 0.15 {
+                        continue;
+                    }
+                    b.bar(qa, qb, t.baluster[0] * 2.0, gh - t.baluster[0], gh, &paint);
+                    if let Some((qu, qlen)) = dir(qa, qb) {
+                        let n = (qlen / t.baluster[1]).ceil() as usize;
+                        for k in 0..n {
+                            let f = (k as f64 + 0.5) / n as f64;
+                            b.boxy([qa[0] + qu[0] * qlen * f, qa[1] + qu[1] * qlen * f], qu, t.baluster[0], t.baluster[0], level_z, gh, &paint);
+                        }
+                    }
                 }
             }
         }
@@ -573,7 +638,7 @@ fn flights(s: &Stair, z: f64) -> Vec<(Pt, Pt, f64, f64)> {
 }
 
 /// window linings and sill boards on the inner face of the outer walls (GAM69)
-pub fn linings(b: &mut Builder, bl: &Building, t: &Trim) {
+pub fn linings(b: &mut Builder, bl: &Building, under: Option<&Under>, t: &Trim) {
     let paint = Paint::new("trim", t.skirting_colour);
     for o in bl.openings.iter().filter(|o| matches!(o.kind.as_str(), "window" | "shopfront") && o.part.is_none()) {
         let Some(ring) = bl.rings.get(o.ring) else { continue };
@@ -585,6 +650,11 @@ pub fn linings(b: &mut Builder, bl: &Building, t: &Trim) {
         let k = t.wall_depth + t.casing_depth;
         let at = |s: f64, k: f64| -> Pt { [a[0] + u[0] * (o.along + s) + n[0] * k, a[1] + u[1] * (o.along + s) + n[1] * k] };
         let (z0, z1, w) = (bl.base + o.sill, bl.base + o.sill + o.height, o.width);
+        if let Some(u_roof) = under {
+            if u_roof.cap(at(0.0, k), t.roof_depth).is_some_and(|cap| z1 + t.casing > cap) {
+                continue;
+            }
+        }
         let depth = t.casing_depth;
         b.boxy(at(-w / 2.0 - t.casing / 2.0, k), u, t.casing, depth, z0, z1 + t.casing, &paint);
         b.boxy(at(w / 2.0 + t.casing / 2.0, k), u, t.casing, depth, z0, z1 + t.casing, &paint);

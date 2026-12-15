@@ -109,7 +109,7 @@ impl Cam {
                 far: (top_height * 2.0) as f32,
                 ..OrthographicProjection::default_3d()
             }),
-            None => Projection::Perspective(PerspectiveProjection { fov: fov.to_radians() as f32, near: near as f32, far: far as f32, ..default() }),
+            None => Projection::Perspective(PerspectiveProjection { fov: fov.to_radians() as f32, near: near as f32, far: (far * 1.25).max(far + 1000.0) as f32, ..default() }),
         }
     }
 }

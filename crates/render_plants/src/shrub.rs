@@ -111,27 +111,27 @@ fn puff(b: &mut Builder, p: Pt, r: f64, z0: f64, z1: f64, sides: usize, phase: f
             [(1.0 - a.cos()) / 2.0, a.sin()]
         })
         .collect();
-    let core = Paint::new("foliage", scale(colour, 0.72));
-    b.revolve(p, r * 0.70, z0, z0 + h * 0.82, &outline, core_sides, &core);
+    let core = Paint::new("foliage", scale(colour, 0.76));
+    b.revolve(p, r * 0.66, z0, z0 + h * 0.78, &outline, core_sides, &core);
 
-    // outer airy layer of cut-out leaf cards arranged in a golden-angle spiral over the dome
+    // dense outer layer of cut-out leaf cards hugging the dome cleanly without a detached halo
     let centre: P3 = [p[0], p[1], z0 + h * 0.38];
-    let card_r = (r * 0.58).max(0.24);
-    let card_h = (h * 0.44).clamp(0.20, card_r * 1.15);
+    let card_r = (r * 0.44).max(0.18);
+    let card_h = (h * 0.36).clamp(0.16, card_r * 1.1);
     let golden = 2.399963229728653;
-    let count = 8usize;
+    let count = 12usize;
     for k in 0..count {
         let s = (k as f64 + 0.5) / count as f64;
         let a = phase + k as f64 * golden;
-        let elev = 0.16 + 0.78 * s;
-        let ring_r = r * (0.62 + 0.28 * (PI * elev).sin());
-        let cz = z0 + h * (0.20 + 0.68 * elev);
+        let elev = 0.14 + 0.80 * s;
+        let ring_r = r * (0.46 + 0.24 * (PI * elev).sin());
+        let cz = z0 + h * (0.18 + 0.66 * elev);
         let c: P3 = [p[0] + ring_r * a.cos(), p[1] + ring_r * a.sin(), cz];
         let yaw = a + PI * 0.5 + 0.35 * ((k % 3) as f64 - 1.0);
-        let tilt = 0.45 + 0.75 * (1.0 - s);
+        let tilt = 0.48 + 0.65 * (1.0 - s);
         let u: P3 = [yaw.cos(), yaw.sin(), 0.0];
         let v: P3 = [-yaw.sin() * tilt.cos(), yaw.cos() * tilt.cos(), tilt.sin()];
-        let tone = 0.86 + 0.24 * s;
+        let tone = 0.84 + 0.28 * s;
         let card_paint = Paint::new("foliage/oval", scale(colour, tone));
         leaf_card(b, c, centre, u, v, card_r, card_h, &card_paint);
     }
@@ -278,7 +278,7 @@ fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, colour: Rgb) {
                 for row in 0..rows {
                     let fz = if rows == 1 { 0.52 } else { 0.34 + 0.38 * row as f64 };
                     let cz = h * (fz + 0.06 * (q1 - 0.5));
-                    let off = w * (0.86 + 0.07 * q0);
+                    let off = w * (0.76 + 0.06 * q0);
                     let cp: P3 = [p[0] + side[0] * sg * off, p[1] + side[1] * sg * off, cz];
                     let yaw_jit = 0.20 * (q0 - 0.5);
                     let cu: P3 = [u[0] * yaw_jit.cos() - side[0] * yaw_jit.sin(), u[1] * yaw_jit.cos() - side[1] * yaw_jit.sin(), 0.0];

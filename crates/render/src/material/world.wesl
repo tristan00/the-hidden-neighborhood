@@ -393,30 +393,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let p3 = vec2<f32>(p1.x * 0.326 + p1.y * 0.946, -p1.x * 0.946 + p1.y * 0.326) * 4.3 + vec2<f32>(5.3, 17.9);
     let puddle_n = vnoise(p1) * 0.52 + vnoise(p2) * 0.32 + vnoise(p3) * 0.16;
     let flat_solid = select(0.0, 1.0, kind < 0.5 && !clear_glass);
-    let puddle = flat_solid * smoothstep(0.44, 0.76, puddle_n) * smoothstep(0.92, 0.99, up);
-    let wet = surface.weather.x * surface.answer.x * clamp(0.72 + 0.45 * macro01, 0.0, 1.0);
-    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.66, puddle);
-    let wet_rough = mix(max(surface.answer.z * 2.6, 0.26), surface.answer.z * 0.45, puddle);
+    let puddle = flat_solid * smoothstep(0.50, 0.68, puddle_n) * smoothstep(0.92, 0.99, up);
+    let wet = surface.weather.x * surface.answer.x * clamp(0.76 + 0.40 * macro01, 0.0, 1.0);
+    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.58, puddle);
+    let wet_rough = mix(max(surface.answer.z * 3.0, 0.30), 0.04, puddle);
     colour = mix(colour, colour * wet_albedo, wet);
     rough = mix(rough, min(rough, wet_rough), wet);
     let puddle_film = wet * puddle;
     if (puddle_film > 0.01) {
         // flatten ground micro-relief under standing water and add gentle rain ripple normals
         let flat_n = normalize(pbr_input.world_normal);
-        var pn = normalize(mix(pbr_input.N, flat_n, puddle_film * 0.85));
-        let rp = rain_ripple(p.xz, surface.ripples.x * 1.35, globals.time, length(fwidth(p.xz))) * 0.30 * puddle_film;
+        var pn = normalize(mix(pbr_input.N, flat_n, puddle_film * 0.92));
+        let rp = rain_ripple(p.xz, surface.ripples.x * 1.35, globals.time, length(fwidth(p.xz))) * 0.32 * puddle_film;
         pn = normalize(pn + vec3<f32>(-rp.x, 0.0, -rp.y));
         pbr_input.N = pn;
-        // Fresnel overcast/open skylight sheen on standing puddles (occluded under eaves/trees via sky)
+        // restrained Fresnel overcast sky reflection on standing water pools (occluded under eaves/trees via sky)
         let ndotv = clamp(dot(pn, pbr_input.V), 0.0, 1.0);
         let fres = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
-        let sky_lum = (surface.place.x / PI) * 0.09 * sky;
-        emit = emit + vec3<f32>(0.88, 0.92, 0.98) * sky_lum * fres * puddle_film;
+        let sky_lum = (surface.place.x / PI) * 0.028 * sky;
+        emit = emit + vec3<f32>(0.78, 0.84, 0.92) * sky_lum * fres * puddle_film;
     }
-    let snow = surface.weather.y * surface.answer.y * step(surface.weather.z, up);
+    let snow = surface.weather.y * surface.answer.y * smoothstep(surface.weather.z - 0.08, surface.weather.z + 0.08, up);
     colour = mix(colour, surface.snow.rgb, snow);
     rough = mix(rough, surface.answer.w, snow);
-    pbr_input.N = normalize(mix(pbr_input.N, normalize(pbr_input.world_normal), snow));
+    pbr_input.N = normalize(mix(pbr_input.N, normalize(pbr_input.world_normal), snow * 0.85));
     // clear glazing uses premultiplied alpha: scale diffuse tint by transmittance opacity while
     // keeping Fresnel sky reflections at full physical strength
     let diffuse_rgb = select(colour, colour * alpha, clear_glass);
