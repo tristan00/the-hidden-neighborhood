@@ -3,12 +3,13 @@
 //! reticle, and rich structured modals for Settings (F10) and Controls Reference (F1).
 
 use super::cutaway::Cutaway;
-use super::settings::{node_hovered, RowSlot, RowValue, Settings};
+use super::settings::{node_hovered, RowSlot, RowValue, Settings, SliderTrack};
 use super::video::Recording;
 use super::{
-    card_border, hud_suppressed, modal_bg, panel_bg, scrim_bg, text_color, UiFonts, COL_ACCENT,
-    COL_DANGER, COL_DIVIDER, COL_KEYCAP_BG, COL_KEYCAP_BORDER, COL_MUTED, COL_OK, COL_ROW_HOVER,
-    COL_ROW_SELECTED, COL_WARN, RADIUS_CARD, RADIUS_PILL,
+    card_border, hud_suppressed, modal_bg, panel_bg, scrim_bg, set_bc, set_bg, set_disp, set_tc,
+    set_text, spawn_keycap, text_color, UiFonts, COL_ACCENT, COL_DANGER, COL_DIVIDER,
+    COL_KEYCAP_BG, COL_KEYCAP_BORDER, COL_MUTED, COL_OK, COL_ROW_HOVER, COL_ROW_SELECTED, COL_WARN,
+    RADIUS_CARD, RADIUS_PILL,
 };
 use crate::audio;
 use crate::camera::controls::View;
@@ -121,6 +122,9 @@ impl Default for HudVisible {
 #[derive(Component)]
 pub struct ModalCard;
 
+const MAX_HELP_ROWS: usize = 8;
+const HINT_SLOTS: usize = 5;
+
 struct SlotEntities {
     section: Entity,
     section_text: Entity,
@@ -129,8 +133,15 @@ struct SlotEntities {
     conflict: Entity,
     slider_track: Entity,
     slider_fill: Entity,
+    slider_thumb: Entity,
     value_pill: Entity,
     value_text: Entity,
+}
+
+struct HelpGroupEntities {
+    container: Entity,
+    header: Entity,
+    rows: [(Entity, Entity, Entity); MAX_HELP_ROWS],
 }
 
 /// direct entity handles for every HUD and modal node spawned at startup (zero disjoint query boilerplate)
@@ -148,17 +159,18 @@ pub struct HudHandles {
     toast: Entity,
     toast_text: Entity,
     hint_bar: Entity,
-    hint_text: Entity,
+    hint_items: [(Entity, Entity, Entity); HINT_SLOTS],
     reticle: Entity,
     scrim: Entity,
     settings_card: Entity,
     settings_count: Entity,
     up_hint: Entity,
     down_hint: Entity,
+    scroll_thumb: Entity,
     slots: Vec<SlotEntities>,
     help_card: Entity,
     help_close: Entity,
-    help_groups: [(Entity, Entity, Entity); 4],
+    help_groups: [HelpGroupEntities; 4],
 }
 
 /// grouped controls reference sections built dynamically from the player's current bindings
@@ -168,12 +180,12 @@ pub fn help_sections(s: &Settings, play_mode: bool) -> (Vec<(&'static str, Vec<(
         (
             "MOVEMENT",
             vec![
-                (format!("{} / {} / {} / {}", k("forward"), k("left"), k("back"), k("right")), "Move"),
+                (format!("{} {} {} {}", k("forward"), k("left"), k("back"), k("right")), "Move"),
                 (k("run"), "Run / fast fly"),
                 (format!("{} / {}", k("up"), k("down")), "Fly up / down"),
                 (format!("{} / {}", k("turn_left"), k("turn_right")), "Turn left / right"),
-                ("Drag L/R or dbl-click".into(), "Look / lock mouse"),
-                ("Wheel / middle-click".into(), "Zoom / reset zoom"),
+                ("Drag L/R · dbl-click".into(), "Look / lock mouse"),
+                ("Wheel · middle-click".into(), "Zoom / reset zoom"),
             ],
         ),
         (
@@ -197,6 +209,7 @@ pub fn help_sections(s: &Settings, play_mode: bool) -> (Vec<(&'static str, Vec<(
             (k("fullscreen"), "Toggle fullscreen"),
             (k("debug"), "Toggle debug stats"),
             (format!("{} / {} / {}", k("screenshot"), k("mark"), k("record")), "Shot / mark / record"),
+            ("Esc".into(), if play_mode { "Pause / close overlays" } else { "Close overlays / quit" }),
         ],
     )];
     if play_mode {
@@ -204,12 +217,12 @@ pub fn help_sections(s: &Settings, play_mode: bool) -> (Vec<(&'static str, Vec<(
             "PLAY & ACTIONS",
             vec![
                 ("Click ground / map".into(), "Walk to point"),
-                ("0 – 4  /  Tab, Shift+Tab".into(), "Sim speed / follow wildlife"),
-                (format!("{}  /  {}  /  {}", k("pause"), k("save"), k("load")), "Pause / quick save / load"),
-                (format!("{}  {}  {}  {}", k("use"), k("knock"), k("carry"), k("drop")), "Use / knock / carry / drop"),
-                (format!("{}  {}  {}  {}", k("scent"), k("call"), k("swipe"), k("greet")), "Mark / call / swipe / greet"),
-                (format!("{}  /  {} ({})", k("jump"), k("sneak"), k("sneak_toggle")), "Jump / sneak (toggle)"),
-                (format!("{}  /  {}", k("skip"), k("reach")), "Skip time / reach overlay"),
+                ("0–4 · Tab / Shift+Tab".into(), "Sim speed / follow wildlife"),
+                (format!("{} / {} / {}", k("pause"), k("save"), k("load")), "Pause / quick save / load"),
+                (format!("{} {} {} {}", k("use"), k("knock"), k("carry"), k("drop")), "Use / knock / carry / drop"),
+                (format!("{} {} {} {}", k("scent"), k("call"), k("swipe"), k("greet")), "Mark / call / swipe / greet"),
+                (format!("{} · {} ({})", k("jump"), k("sneak"), k("sneak_toggle")), "Jump / sneak (toggle)"),
+                (format!("{} / {}", k("skip"), k("reach")), "Skip time / reach overlay"),
             ],
         ));
     }
@@ -230,11 +243,19 @@ pub fn help_text(s: &Settings, play_mode: bool) -> String {
     out.join("\n")
 }
 
-fn format_help_rows(rows: &[(String, &'static str)]) -> String {
-    rows.iter().map(|(keys, desc)| format!("{keys}   —   {desc}")).collect::<Vec<_>>().join("\n")
+/// concise human-readable triangle count for the F3 debug readout
+pub fn format_tris(n: usize) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
 }
 
-const SLIDER_W: f32 = 108.0;
+const SLIDER_W: f32 = 112.0;
+const SLIDER_THUMB: f32 = 10.0;
 
 pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let d = &defs.ui;
@@ -311,6 +332,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
             debug_block = card
                 .spawn((
                     Node {
+                        width: Val::Percent(100.0),
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(4.0),
                         margin: UiRect::top(Val::Px(4.0)),
@@ -322,7 +344,14 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     BorderColor::all(COL_DIVIDER),
                 ))
                 .with_children(|dbg| {
-                    debug_text = dbg.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(COL_MUTED))).id();
+                    debug_text = dbg
+                        .spawn((
+                            Text::new(""),
+                            TextLayout::no_wrap(),
+                            fonts.font_regular((fs - 2.0).max(11.0)),
+                            TextColor(COL_MUTED),
+                        ))
+                        .id();
                 })
                 .id();
         })
@@ -361,25 +390,47 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         })
         .id();
 
-    // 3. Minimal bottom-left hotkey strip
-    let mut hint_text = Entity::PLACEHOLDER;
+    // 3. Minimal bottom-left keycap hotkey strip
+    let mut hint_items = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); HINT_SLOTS];
     let hint_bar = commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 left: m,
                 bottom: m,
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(10.0),
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
                 border: b,
                 border_radius: BorderRadius::all(Val::Px(6.0)),
                 ..default()
             },
             card_border(d),
-            BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 188)),
+            BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 196)),
             GlobalZIndex(super::Z_HUD),
         ))
         .with_children(|bar| {
-            hint_text = bar.spawn((Text::new(""), fonts.font_regular((fs - 2.0).max(11.0)), TextColor(Color::srgb_u8(188, 200, 216)))).id();
+            let cap_fs = (fs - 2.5).max(10.5);
+            let lbl_fs = (fs - 2.0).max(11.0);
+            for slot in &mut hint_items {
+                let mut key_e = Entity::PLACEHOLDER;
+                let mut lbl_e = Entity::PLACEHOLDER;
+                let item_e = bar
+                    .spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(5.0),
+                        display: Display::None,
+                        ..default()
+                    })
+                    .with_children(|it| {
+                        (_, key_e) = spawn_keycap(it, &fonts, cap_fs, "", COL_ACCENT);
+                        lbl_e = it.spawn((Text::new(""), fonts.font_regular(lbl_fs), TextColor(Color::srgb_u8(188, 200, 216)))).id();
+                    })
+                    .id();
+                *slot = (item_e, key_e, lbl_e);
+            }
         })
         .id();
 
@@ -413,10 +464,15 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
     let mut settings_count = Entity::PLACEHOLDER;
     let mut up_hint = Entity::PLACEHOLDER;
     let mut down_hint = Entity::PLACEHOLDER;
+    let mut scroll_thumb = Entity::PLACEHOLDER;
     let mut slots = Vec::with_capacity(vis_slots);
     let mut help_card = Entity::PLACEHOLDER;
     let mut help_close = Entity::PLACEHOLDER;
-    let mut help_groups = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); 4];
+    let mut help_groups = std::array::from_fn(|_| HelpGroupEntities {
+        container: Entity::PLACEHOLDER,
+        header: Entity::PLACEHOLDER,
+        rows: [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); MAX_HELP_ROWS],
+    });
 
     let scrim = commands
         .spawn((full, scrim_bg(), GlobalZIndex(super::Z_MODAL)))
@@ -424,7 +480,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
             settings_card = sc
                 .spawn((
                     Node {
-                        width: Val::Px(640.0),
+                        width: Val::Px(660.0),
                         max_width: Val::Percent(92.0),
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(4.0),
@@ -463,102 +519,182 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                             Node { display: Display::None, margin: UiRect::bottom(Val::Px(2.0)), ..default() },
                         ))
                         .id();
-                    for slot in 0..vis_slots {
-                        let mut section_text = Entity::PLACEHOLDER;
-                        let section = card
-                            .spawn((
-                                Node {
-                                    margin: UiRect::new(Val::Px(4.0), Val::Px(0.0), Val::Px(6.0), Val::Px(2.0)),
-                                    display: Display::None,
-                                    ..default()
-                                },
-                            ))
-                            .with_children(|sec| {
-                                section_text = sec.spawn((Text::new(""), fonts.font_bold((fs - 2.5).max(10.5)), TextColor(COL_ACCENT))).id();
-                            })
-                            .id();
-                        let mut label = Entity::PLACEHOLDER;
-                        let mut conflict = Entity::PLACEHOLDER;
-                        let mut slider_track = Entity::PLACEHOLDER;
-                        let mut slider_fill = Entity::PLACEHOLDER;
-                        let mut value_pill = Entity::PLACEHOLDER;
-                        let mut value_text = Entity::PLACEHOLDER;
-                        let row = card
-                            .spawn((
-                                Node {
-                                    flex_direction: FlexDirection::Row,
-                                    justify_content: JustifyContent::SpaceBetween,
-                                    align_items: AlignItems::Center,
-                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
-                                    border: UiRect::left(Val::Px(3.0)),
-                                    border_radius: BorderRadius::all(Val::Px(5.0)),
-                                    display: Display::None,
-                                    ..default()
-                                },
-                                BackgroundColor(Color::NONE),
-                                BorderColor::all(Color::NONE),
-                                RowSlot(slot),
-                            ))
-                            .with_children(|r| {
-                                label = r.spawn((Text::new(""), fonts.font_regular(fs), TextColor(text_color(d)))).id();
-                                r.spawn(Node {
-                                    flex_direction: FlexDirection::Row,
-                                    align_items: AlignItems::Center,
-                                    column_gap: Val::Px(8.0),
-                                    ..default()
-                                })
-                                .with_children(|rhs| {
-                                    conflict = rhs
-                                        .spawn((
-                                            Text::new(""),
-                                            fonts.font_regular((fs - 2.0).max(11.0)),
-                                            TextColor(COL_WARN),
-                                            Node { display: Display::None, ..default() },
-                                        ))
-                                        .id();
-                                    slider_track = rhs
-                                        .spawn((
-                                            Node {
-                                                width: Val::Px(SLIDER_W),
-                                                height: Val::Px(6.0),
-                                                border_radius: BorderRadius::MAX,
-                                                overflow: Overflow::clip(),
-                                                display: Display::None,
-                                                ..default()
-                                            },
-                                            BackgroundColor(Color::srgba_u8(54, 66, 84, 210)),
-                                        ))
-                                        .with_children(|tr| {
-                                            slider_fill = tr
+                    card.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(10.0),
+                        align_items: AlignItems::Stretch,
+                        ..default()
+                    })
+                    .with_children(|body| {
+                        body.spawn(Node {
+                            flex_grow: 1.0,
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(3.0),
+                            ..default()
+                        })
+                        .with_children(|list| {
+                            for slot in 0..vis_slots {
+                                let mut section_text = Entity::PLACEHOLDER;
+                                let section = list
+                                    .spawn(Node {
+                                        margin: UiRect::new(Val::Px(4.0), Val::Px(0.0), Val::Px(6.0), Val::Px(2.0)),
+                                        display: Display::None,
+                                        ..default()
+                                    })
+                                    .with_children(|sec| {
+                                        section_text = sec.spawn((Text::new(""), fonts.font_bold((fs - 2.5).max(10.5)), TextColor(COL_ACCENT))).id();
+                                    })
+                                    .id();
+                                let mut label = Entity::PLACEHOLDER;
+                                let mut conflict = Entity::PLACEHOLDER;
+                                let mut slider_track = Entity::PLACEHOLDER;
+                                let mut slider_fill = Entity::PLACEHOLDER;
+                                let mut slider_thumb = Entity::PLACEHOLDER;
+                                let mut value_pill = Entity::PLACEHOLDER;
+                                let mut value_text = Entity::PLACEHOLDER;
+                                let row = list
+                                    .spawn((
+                                        Node {
+                                            flex_direction: FlexDirection::Row,
+                                            justify_content: JustifyContent::SpaceBetween,
+                                            align_items: AlignItems::Center,
+                                            padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                                            border: UiRect::left(Val::Px(3.0)),
+                                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                                            display: Display::None,
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::NONE),
+                                        BorderColor::all(Color::NONE),
+                                        RowSlot(slot),
+                                    ))
+                                    .with_children(|r| {
+                                        label = r.spawn((Text::new(""), fonts.font_regular(fs), TextColor(text_color(d)))).id();
+                                        r.spawn(Node {
+                                            flex_direction: FlexDirection::Row,
+                                            align_items: AlignItems::Center,
+                                            column_gap: Val::Px(8.0),
+                                            ..default()
+                                        })
+                                        .with_children(|rhs| {
+                                            conflict = rhs
                                                 .spawn((
-                                                    Node { width: Val::Px(0.0), height: Val::Percent(100.0), border_radius: BorderRadius::MAX, ..default() },
-                                                    BackgroundColor(COL_ACCENT),
+                                                    Text::new(""),
+                                                    fonts.font_regular((fs - 2.0).max(11.0)),
+                                                    TextColor(COL_WARN),
+                                                    Node { display: Display::None, ..default() },
                                                 ))
                                                 .id();
-                                        })
-                                        .id();
-                                    value_pill = rhs
-                                        .spawn((
-                                            Node {
-                                                min_width: Val::Px(54.0),
-                                                justify_content: JustifyContent::Center,
-                                                padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
-                                                border: UiRect::all(Val::Px(1.0)),
-                                                border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
-                                                ..default()
-                                            },
-                                            BackgroundColor(COL_KEYCAP_BG),
-                                            BorderColor::all(COL_KEYCAP_BORDER),
-                                        ))
-                                        .with_children(|pill| {
-                                            value_text = pill.spawn((Text::new(""), fonts.font_bold((fs - 1.5).max(11.5)), TextColor(text_color(d)))).id();
-                                        })
-                                        .id();
+                                            slider_track = rhs
+                                                .spawn((
+                                                    Node {
+                                                        width: Val::Px(SLIDER_W),
+                                                        height: Val::Px(18.0),
+                                                        align_items: AlignItems::Center,
+                                                        display: Display::None,
+                                                        ..default()
+                                                    },
+                                                    SliderTrack(slot),
+                                                ))
+                                                .with_children(|hit| {
+                                                    hit.spawn((
+                                                        Node {
+                                                            width: Val::Percent(100.0),
+                                                            height: Val::Px(5.0),
+                                                            border_radius: BorderRadius::MAX,
+                                                            overflow: Overflow::clip(),
+                                                            ..default()
+                                                        },
+                                                        BackgroundColor(Color::srgba_u8(54, 66, 84, 210)),
+                                                    ))
+                                                    .with_children(|tr| {
+                                                        slider_fill = tr
+                                                            .spawn((
+                                                                Node { width: Val::Px(0.0), height: Val::Percent(100.0), border_radius: BorderRadius::MAX, ..default() },
+                                                                BackgroundColor(COL_ACCENT),
+                                                            ))
+                                                            .id();
+                                                    });
+                                                    slider_thumb = hit
+                                                        .spawn((
+                                                            Node {
+                                                                position_type: PositionType::Absolute,
+                                                                left: Val::Px(0.0),
+                                                                top: Val::Px((18.0 - SLIDER_THUMB) * 0.5),
+                                                                width: Val::Px(SLIDER_THUMB),
+                                                                height: Val::Px(SLIDER_THUMB),
+                                                                border: UiRect::all(Val::Px(1.5)),
+                                                                border_radius: BorderRadius::MAX,
+                                                                ..default()
+                                                            },
+                                                            BackgroundColor(text_color(d)),
+                                                            BorderColor::all(Color::srgba_u8(16, 24, 36, 230)),
+                                                        ))
+                                                        .id();
+                                                })
+                                                .id();
+                                            value_pill = rhs
+                                                .spawn((
+                                                    Node {
+                                                        min_width: Val::Px(54.0),
+                                                        justify_content: JustifyContent::Center,
+                                                        padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                                                        border: UiRect::all(Val::Px(1.0)),
+                                                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                                                        ..default()
+                                                    },
+                                                    BackgroundColor(COL_KEYCAP_BG),
+                                                    BorderColor::all(COL_KEYCAP_BORDER),
+                                                ))
+                                                .with_children(|pill| {
+                                                    value_text = pill.spawn((Text::new(""), fonts.font_bold((fs - 1.5).max(11.5)), TextColor(text_color(d)))).id();
+                                                })
+                                                .id();
+                                        });
+                                    })
+                                    .id();
+                                slots.push(SlotEntities {
+                                    section,
+                                    section_text,
+                                    row,
+                                    label,
+                                    conflict,
+                                    slider_track,
+                                    slider_fill,
+                                    slider_thumb,
+                                    value_pill,
+                                    value_text,
                                 });
-                            })
-                            .id();
-                        slots.push(SlotEntities { section, section_text, row, label, conflict, slider_track, slider_fill, value_pill, value_text });
-                    }
+                            }
+                        });
+                        // slim vertical scrollbar rail indicating position within the full settings list
+                        body.spawn((
+                            Node {
+                                width: Val::Px(4.0),
+                                margin: UiRect::vertical(Val::Px(4.0)),
+                                border_radius: BorderRadius::MAX,
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba_u8(54, 66, 84, 130)),
+                        ))
+                        .with_children(|rail| {
+                            scroll_thumb = rail
+                                .spawn((
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: Val::Px(0.0),
+                                        right: Val::Px(0.0),
+                                        top: Val::Percent(0.0),
+                                        height: Val::Percent(25.0),
+                                        border_radius: BorderRadius::MAX,
+                                        ..default()
+                                    },
+                                    BackgroundColor(COL_ACCENT),
+                                ))
+                                .id();
+                        });
+                    });
                     down_hint = card
                         .spawn((
                             Text::new(""),
@@ -578,7 +714,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     ))
                     .with_children(|ft| {
                         ft.spawn((
-                            Text::new("Arrows / Wheel navigate  ·  Left / Right adjust  ·  Enter or click rebind  ·  Del reset row  ·  Esc close"),
+                            Text::new("Arrows / Wheel navigate  ·  Left / Right or drag sliders  ·  Enter / click rebind  ·  Del reset  ·  Esc close"),
                             fonts.font_regular((fs - 2.0).max(11.0)),
                             TextColor(COL_MUTED),
                         ));
@@ -589,10 +725,10 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
             help_card = sc
                 .spawn((
                     Node {
-                        width: Val::Px(740.0),
-                        max_width: Val::Percent(92.0),
+                        width: Val::Px(840.0),
+                        max_width: Val::Percent(94.0),
                         flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(10.0),
+                        row_gap: Val::Px(12.0),
                         padding: UiRect::axes(Val::Px(22.0), Val::Px(18.0)),
                         border: b,
                         border_radius: BorderRadius::all(Val::Px(10.0)),
@@ -621,11 +757,13 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                     });
                     card.spawn(Node {
                         flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(26.0),
+                        column_gap: Val::Px(28.0),
                         align_items: AlignItems::FlexStart,
                         ..default()
                     })
                     .with_children(|cols| {
+                        let cap_fs = (fs - 2.5).max(10.5);
+                        let desc_fs = (fs - 1.0).max(12.0);
                         for col_idx in 0..2 {
                             cols.spawn(Node {
                                 flex_grow: 1.0,
@@ -638,15 +776,34 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
                                 for sub_idx in 0..2 {
                                     let g_idx = col_idx * 2 + sub_idx;
                                     let mut hdr = Entity::PLACEHOLDER;
-                                    let mut body = Entity::PLACEHOLDER;
+                                    let mut rows = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); MAX_HELP_ROWS];
                                     let grp = col
                                         .spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), ..default() })
                                         .with_children(|g| {
                                             hdr = g.spawn((Text::new(""), fonts.font_bold((fs - 2.0).max(11.0)), TextColor(COL_ACCENT))).id();
-                                            body = g.spawn((Text::new(""), fonts.font_regular(fs - 0.5), TextColor(text_color(d)))).id();
+                                            for slot in &mut rows {
+                                                let mut key_e = Entity::PLACEHOLDER;
+                                                let mut desc_e = Entity::PLACEHOLDER;
+                                                let row_e = g
+                                                    .spawn(Node {
+                                                        flex_direction: FlexDirection::Row,
+                                                        justify_content: JustifyContent::SpaceBetween,
+                                                        align_items: AlignItems::Center,
+                                                        column_gap: Val::Px(10.0),
+                                                        padding: UiRect::vertical(Val::Px(2.0)),
+                                                        display: Display::None,
+                                                        ..default()
+                                                    })
+                                                    .with_children(|r| {
+                                                        (_, key_e) = spawn_keycap(r, &fonts, cap_fs, "", COL_ACCENT);
+                                                        desc_e = r.spawn((Text::new(""), fonts.font_regular(desc_fs), TextColor(text_color(d)))).id();
+                                                    })
+                                                    .id();
+                                                *slot = (row_e, key_e, desc_e);
+                                            }
                                         })
                                         .id();
-                                    help_groups[g_idx] = (grp, hdr, body);
+                                    help_groups[g_idx] = HelpGroupEntities { container: grp, header: hdr, rows };
                                 }
                             });
                         }
@@ -669,13 +826,14 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>) {
         toast,
         toast_text,
         hint_bar,
-        hint_text,
+        hint_items,
         reticle,
         scrim,
         settings_card,
         settings_count,
         up_hint,
         down_hint,
+        scroll_thumb,
         slots,
         help_card,
         help_close,
@@ -719,43 +877,6 @@ pub fn update(
     row_geo: Query<(&ComputedNode, &UiGlobalTransform)>,
     mut window: Query<&mut Window>,
 ) {
-    let set_disp = |nodes: &mut Query<&mut Node>, e: Entity, d: Display| {
-        if let Ok(mut n) = nodes.get_mut(e) {
-            if n.display != d {
-                n.display = d;
-            }
-        }
-    };
-    let set_text = |texts: &mut Query<&mut Text>, e: Entity, val: &str| {
-        if let Ok(mut t) = texts.get_mut(e) {
-            if t.0 != val {
-                t.0 = val.to_string();
-            }
-        }
-    };
-    let set_tc = |colors: &mut Query<&mut TextColor>, e: Entity, c: Color| {
-        if let Ok(mut tc) = colors.get_mut(e) {
-            if tc.0 != c {
-                tc.0 = c;
-            }
-        }
-    };
-    let set_bg = |bgs: &mut Query<&mut BackgroundColor>, e: Entity, c: Color| {
-        if let Ok(mut bg) = bgs.get_mut(e) {
-            if bg.0 != c {
-                bg.0 = c;
-            }
-        }
-    };
-    let set_bc = |borders: &mut Query<&mut BorderColor>, e: Entity, c: Color| {
-        let bc = BorderColor::all(c);
-        if let Ok(mut br) = borders.get_mut(e) {
-            if *br != bc {
-                *br = bc;
-            }
-        }
-    };
-
     let c = &s.view.cam;
     let refresh = cached_here.as_ref().is_none_or(|(hx, hy, _)| (c.x - hx).hypot(c.y - hy) >= 0.25);
     if refresh {
@@ -825,15 +946,22 @@ pub fn update(
 
     set_disp(&mut nodes, handles.debug_block, if s.debug.0 { Display::Flex } else { Display::None });
     if s.debug.0 {
+        let budget = if s.stats.draws > s.defs.stream.draw_call_budget {
+            format!(" (budget {})", s.defs.stream.draw_call_budget)
+        } else {
+            String::new()
+        };
         let dbg_str = format!(
-            "pos {:.1}, {:.1}, {:.1} m  ·  {:.5}, {:.5}  ·  sun {:.1}°\n{}\ndaylight {:.0} lux  ·  EV100 {:.2}  ·  lamps {}",
+            "pos {:.1}, {:.1}, {:.1} m  ·  {:.5}, {:.5}  ·  sun {:.1}°\n{} tris  ·  {} chunks{budget}  ·  built {:.1}s\ndaylight {:.0} lux  ·  EV100 {:.2}  ·  lamps {}",
             c.x,
             c.y,
             eye[2],
             h.lat,
             h.lon,
             l.elevation,
-            s.stats.line(&s.defs.stream),
+            format_tris(s.stats.triangles),
+            s.stats.draws,
+            s.stats.build_s,
             l.daylight_lux,
             l.ev100,
             if l.lamps_on { "on" } else { "off" }
@@ -851,17 +979,25 @@ pub fn update(
     let show_hint = !suppressed && !reach_on;
     set_disp(&mut nodes, handles.hint_bar, if show_hint { Display::Flex } else { Display::None });
     if show_hint {
-        set_text(
-            &mut texts,
-            handles.hint_text,
-            &format!(
-                "{} Controls   ·   {} HUD   ·   {} Settings   ·   {} Map",
-                s.settings.label("help"),
-                s.settings.label("hud"),
-                s.settings.label("settings"),
-                s.settings.label("map")
-            ),
-        );
+        let mut items: Vec<(String, &str)> = vec![
+            (s.settings.label("help"), "Controls"),
+            (s.settings.label("hud"), "HUD"),
+            (s.settings.label("settings"), "Settings"),
+            (s.settings.label("map"), "Map"),
+        ];
+        if s.play.is_some() {
+            items.push(("Esc".into(), "Pause"));
+        }
+        for (idx, &(item_e, key_e, lbl_e)) in handles.hint_items.iter().enumerate() {
+            match items.get(idx) {
+                Some((k, l)) => {
+                    set_disp(&mut nodes, item_e, Display::Flex);
+                    set_text(&mut texts, key_e, k);
+                    set_text(&mut texts, lbl_e, l);
+                }
+                None => set_disp(&mut nodes, item_e, Display::None),
+            }
+        }
     }
 
     let cursor = window.single().ok().and_then(|w| w.physical_cursor_position());
@@ -900,6 +1036,16 @@ pub fn update(
         if down_rem > 0 {
             set_text(&mut texts, handles.down_hint, &format!("↓ {down_rem} more below"));
         }
+        if let Ok(mut thumb) = nodes.get_mut(handles.scroll_thumb) {
+            let total = all.len().max(1) as f32;
+            let h_pct = ((vis as f32 / total) * 100.0).clamp(12.0, 100.0);
+            let max_scroll = all.len().saturating_sub(vis).max(1) as f32;
+            let t_pct = (top as f32 / max_scroll) * (100.0 - h_pct);
+            let (nt, nh) = (Val::Percent(t_pct), Val::Percent(h_pct));
+            if thumb.top != nt || thumb.height != nh {
+                (thumb.top, thumb.height) = (nt, nh);
+            }
+        }
         let norm_fg = text_color(&s.defs.ui);
         for (slot_idx, slot) in handles.slots.iter().enumerate() {
             let row_idx = top + slot_idx;
@@ -924,13 +1070,22 @@ pub fn update(
                 RowValue::Slider { frac, label, muted } => {
                     set_disp(&mut nodes, slot.conflict, Display::None);
                     set_disp(&mut nodes, slot.slider_track, Display::Flex);
+                    let f = frac.clamp(0.0, 1.0);
+                    let fill_px = (f * SLIDER_W).round();
                     if let Ok(mut fn_node) = nodes.get_mut(slot.slider_fill) {
-                        let w = Val::Px((frac.clamp(0.0, 1.0) * SLIDER_W).round());
+                        let w = Val::Px(fill_px);
                         if fn_node.width != w {
                             fn_node.width = w;
                         }
                     }
+                    if let Ok(mut th_node) = nodes.get_mut(slot.slider_thumb) {
+                        let left = Val::Px((fill_px - SLIDER_THUMB * 0.5).clamp(0.0, SLIDER_W - SLIDER_THUMB));
+                        if th_node.left != left {
+                            th_node.left = left;
+                        }
+                    }
                     set_bg(&mut bgs, slot.slider_fill, if *muted { COL_MUTED } else { COL_ACCENT });
+                    set_bg(&mut bgs, slot.slider_thumb, if *muted { COL_MUTED } else { norm_fg });
                     set_bg(&mut bgs, slot.value_pill, Color::srgba_u8(26, 34, 46, 220));
                     set_bc(&mut borders, slot.value_pill, Color::srgba_u8(96, 114, 140, 110));
                     set_text(&mut texts, slot.value_text, label);
@@ -984,14 +1139,23 @@ pub fn update(
         set_text(&mut texts, handles.help_close, &format!("Esc, {}, or click outside to close", s.settings.label("help")));
         let (left, right) = help_sections(&s.settings, s.play.is_some());
         let slots: [Option<&(&'static str, Vec<(String, &'static str)>)>; 4] = [left.first(), left.get(1), right.first(), right.get(1)];
-        for (slot, (grp, hdr, body)) in slots.iter().zip(handles.help_groups.iter()) {
+        for (slot, grp) in slots.iter().zip(handles.help_groups.iter()) {
             match slot {
                 Some((heading, rows)) => {
-                    set_disp(&mut nodes, *grp, Display::Flex);
-                    set_text(&mut texts, *hdr, heading);
-                    set_text(&mut texts, *body, &format_help_rows(rows));
+                    set_disp(&mut nodes, grp.container, Display::Flex);
+                    set_text(&mut texts, grp.header, heading);
+                    for (idx, &(row_e, key_e, desc_e)) in grp.rows.iter().enumerate() {
+                        match rows.get(idx) {
+                            Some((k, desc)) => {
+                                set_disp(&mut nodes, row_e, Display::Flex);
+                                set_text(&mut texts, key_e, k);
+                                set_text(&mut texts, desc_e, desc);
+                            }
+                            None => set_disp(&mut nodes, row_e, Display::None),
+                        }
+                    }
                 }
-                None => set_disp(&mut nodes, *grp, Display::None),
+                None => set_disp(&mut nodes, grp.container, Display::None),
             }
         }
     }

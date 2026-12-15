@@ -67,6 +67,13 @@ pub struct Said;
 #[derive(Component)]
 pub struct Coords;
 
+#[derive(Component, Clone, Copy)]
+pub enum MapBtn {
+    ZoomIn,
+    ZoomOut,
+    Center,
+}
+
 /// parses direct `lat, lon` or `lat lon` coordinates typed into the address field
 pub fn parse_latlon(s: &str) -> Option<(f64, f64)> {
     let parts: Vec<&str> = s.trim().split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()).collect();
@@ -135,8 +142,16 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                 choice(c, d, fonts, icons, "size", "Half side (m)", d.halves.iter().map(|h| format!("{h:.0}")).collect(), p.half, next());
                 primary_button(c, d, fonts, icons, "build", "Build this square", Icon::Build, next());
                 button(c, d, fonts, icons, "back", "Back (Esc)", Icon::Back, next());
-                c.spawn((muted_text(d, fonts, ""), Coords));
-                c.spawn((text(d, fonts, &menu.status), Said));
+                c.spawn(muted_text(
+                    d,
+                    fonts,
+                    "Drag pan  ·  Drag box / right-click / dbl-click place\nShift+arrows nudge  ·  +/− zoom  ·  Home recenter",
+                ));
+                c.spawn((
+                    text(d, fonts, &menu.status),
+                    Node { display: if menu.status.is_empty() { Display::None } else { Display::Flex }, ..default() },
+                    Said,
+                ));
             });
             row.spawn((
                 Node {
@@ -153,9 +168,9 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                 MapPanel,
             ))
             .with_children(|mp| {
-                let b = d.box_colour;
-                let col = Color::srgb_u8(b[0], b[1], b[2]);
-                let fill = Color::srgba_u8(b[0], b[1], b[2], 32);
+                let b_col = d.box_colour;
+                let col = Color::srgb_u8(b_col[0], b_col[1], b_col[2]);
+                let fill = Color::srgba_u8(b_col[0], b_col[1], b_col[2], 32);
                 let bar = Val::Px(d.border_px as f32);
                 let pin = Val::Px(d.icon_px as f32);
                 mp.spawn((
@@ -167,6 +182,69 @@ pub fn spawn(commands: &mut Commands, d: &MenuDef, fonts: &MenuFonts, icons: &Ic
                 .with_children(|bx| {
                     bx.spawn((Node { position_type: PositionType::Absolute, width: pin, height: bar, ..default() }, BackgroundColor(col)));
                     bx.spawn((Node { position_type: PositionType::Absolute, width: bar, height: pin, ..default() }, BackgroundColor(col)));
+                });
+                // corner zoom / recenter toolbar for mouse-only navigation
+                let pill_bg = Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 228);
+                mp.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: Val::Px(10.0),
+                        top: Val::Px(10.0),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(6.0),
+                        ..default()
+                    },
+                    ZIndex(3),
+                ))
+                .with_children(|bar_c| {
+                    for (btn, lbl) in [(MapBtn::ZoomIn, Some("+")), (MapBtn::ZoomOut, Some("−")), (MapBtn::Center, None)] {
+                        bar_c
+                            .spawn((
+                                Node {
+                                    width: Val::Px(32.0),
+                                    height: Val::Px(32.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    border: b,
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(pill_bg),
+                                BorderColor::all(border_col),
+                                btn,
+                            ))
+                            .with_children(|t| {
+                                match lbl {
+                                    Some(s) => {
+                                        t.spawn((Text::new(s), fonts.font_bold(d.font_size as f32), TextColor(Color::srgb_u8(d.text[0], d.text[1], d.text[2]))));
+                                    }
+                                    None => {
+                                        t.spawn((
+                                            ImageNode::new(icons.get(Icon::Pin)),
+                                            Node { width: Val::Px(d.icon_px as f32), height: Val::Px(d.icon_px as f32), ..default() },
+                                        ));
+                                    }
+                                }
+                            });
+                    }
+                });
+                // bottom-left live coordinates & build square size pill
+                mp.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(10.0),
+                        bottom: Val::Px(10.0),
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                        border: b,
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(pill_bg),
+                    BorderColor::all(border_col),
+                    ZIndex(3),
+                ))
+                .with_children(|cp| {
+                    cp.spawn((Text::new(""), fonts.font_regular((d.font_size * 0.85) as f32), TextColor(Color::srgb_u8(d.text[0], d.text[1], d.text[2])), Coords));
                 });
             });
         });
@@ -197,8 +275,8 @@ pub struct PickerInput<'w> {
     scroll: Res<'w, AccumulatedMouseScroll>,
 }
 
-/// dragging, the wheel, Shift and the arrows; the tiles asked for and placed, the box placed
-#[allow(clippy::too_many_arguments)]
+/// dragging, the wheel, Shift and the arrows; corner map buttons; tiles and build box
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update(
     mut commands: Commands,
     d: Res<MenuDef>,
@@ -208,10 +286,11 @@ pub fn update(
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     panel: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<MapPanel>>,
+    mut map_btns: Query<(&MapBtn, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor), Without<MapPanel>>,
     all_widgets: Query<(&Widget, Option<&Field>)>,
-    mut boxes: Query<&mut Node, (With<BoxNode>, Without<Tile>)>,
-    mut placed: Query<(Entity, &Tile, &mut Node), Without<BoxNode>>,
-    mut said: Query<&mut Text, (With<Said>, Without<Coords>)>,
+    mut boxes: Query<&mut Node, (With<BoxNode>, Without<Tile>, Without<Said>)>,
+    mut placed: Query<(Entity, &Tile, &mut Node), (Without<BoxNode>, Without<Said>)>,
+    mut said: Query<(&mut Node, &mut Text), (With<Said>, Without<Coords>, Without<BoxNode>, Without<Tile>)>,
     mut coords: Query<&mut Text, (With<Coords>, Without<Said>)>,
 ) {
     let (time, focus, keys, buttons, scroll) = (&inp.time, &mut inp.focus, &inp.keys, &inp.buttons, &inp.scroll);
@@ -239,8 +318,37 @@ pub fn update(
     // the box's half side in Mercator m: ground metres stretched by 1 / cos(latitude)
     let half_m = d.halves.get(p.half).copied().unwrap_or_default() / lat.to_radians().cos().max(0.05);
     let cursor = win.and_then(|w| over_panel(w, node, at));
+    let phys_cursor = win.and_then(|w| w.physical_cursor_position());
     let now = time.elapsed_secs_f64();
-    if let Some(c) = cursor {
+    let mut btn_clicked = false;
+    for (&btn, bn, bat, mut bg) in &mut map_btns {
+        let hovered = phys_cursor.is_some_and(|pt| bn.contains_point(*bat, pt));
+        let want_bg = if hovered {
+            Color::srgba_u8(d.button_hover[0], d.button_hover[1], d.button_hover[2], 240)
+        } else {
+            Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 228)
+        };
+        if bg.0 != want_bg {
+            bg.0 = want_bg;
+        }
+        if hovered && buttons.just_pressed(MouseButton::Left) {
+            btn_clicked = true;
+            match btn {
+                MapBtn::ZoomIn => {
+                    p.z = (p.z + 1).min(d.zoom_range[1]);
+                    k = p.m_per_px(&d);
+                }
+                MapBtn::ZoomOut => {
+                    p.z = p.z.saturating_sub(1).max(d.zoom_range[0]);
+                    k = p.m_per_px(&d);
+                }
+                MapBtn::Center => {
+                    p.centre = p.pin;
+                }
+            }
+        }
+    }
+    if let Some(c) = cursor.filter(|_| !btn_clicked) {
         let m = clamp_merc([p.centre[0] + c.x as f64 * k, p.centre[1] - c.y as f64 * k]);
         if buttons.just_pressed(MouseButton::Left) || buttons.just_pressed(MouseButton::Right) {
             // interacting with the map panel blurs the address box so +/-/Home/C map shortcuts work immediately
@@ -350,14 +458,18 @@ pub fn update(
             Err(e) => format!("not found: {e}"),
         };
     }
-    for mut t in &mut said {
+    let said_disp = if menu.status.is_empty() { Display::None } else { Display::Flex };
+    for (mut n, mut t) in &mut said {
+        if n.display != said_disp {
+            n.display = said_disp;
+        }
         if t.0 != menu.status {
             t.0 = menu.status.clone();
         }
     }
     let (plat, plon) = p.latlon();
     let side_m = d.halves.get(p.half).copied().unwrap_or_default() * 2.0;
-    let info = format!("{plat:.5}, {plon:.5} · {side_m:.0}x{side_m:.0} m · zoom {}\ndrag pan · drag box / right-click / dbl-click place\nShift+arrows nudge · +/- zoom · Home recenter", p.z);
+    let info = format!("{plat:.5}, {plon:.5}  ·  {side_m:.0} × {side_m:.0} m  ·  zoom {}", p.z);
     for mut t in &mut coords {
         if t.0 != info {
             t.0 = info.clone();

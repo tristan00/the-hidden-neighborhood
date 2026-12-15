@@ -478,6 +478,41 @@ impl Settings {
     pub fn is_slider(line: usize) -> bool {
         matches!(line, 0 | 1 | 2 | 4 | 5)
     }
+
+    /// sets the currently selected slider row directly from a normalized 0..=1 track fraction, snapped to its step
+    pub fn set_slider_frac(&mut self, frac: f64, d: &Defs) -> bool {
+        let u = &d.ui;
+        let f = frac.clamp(0.0, 1.0);
+        let snap = |r: [f64; 3]| -> f64 {
+            let raw = r[0] + (r[1] - r[0]) * f;
+            let step = r[2].max(1e-9);
+            let steps = ((raw - r[0]) / step).round();
+            (r[0] + steps * step).clamp(r[0], r[1])
+        };
+        let assign = |slot: &mut f64, next: f64| -> bool {
+            if (next - *slot).abs() <= 1e-9 {
+                return false;
+            }
+            *slot = next;
+            true
+        };
+        match self.line {
+            0 => assign(&mut self.volume, snap(u.volume)),
+            1 => assign(&mut self.ambient_volume, snap(u.volume)),
+            2 => assign(&mut self.sensitivity, snap(u.sensitivity)),
+            4 => {
+                let cur = self.fov.unwrap_or(d.camera.fov);
+                let next = snap(u.fov);
+                if self.fov.is_some() && (next - cur).abs() <= 1e-9 {
+                    return false;
+                }
+                self.fov = Some(next);
+                true
+            }
+            5 => assign(&mut self.ui_scale, snap(u.ui_scale)),
+            _ => false,
+        }
+    }
 }
 
 /// tracks held arrow key repeat timing so scrolling long lists or sweeping sliders is effortless
@@ -516,13 +551,24 @@ impl KeyRepeat {
 #[derive(Component, Clone, Copy)]
 pub struct RowSlot(pub usize);
 
+/// directly clickable/draggable slider track for a Settings row slot
+#[derive(Component, Clone, Copy)]
+pub struct SliderTrack(pub usize);
+
 /// hit-test a UI node against the window's physical cursor position
 pub fn node_hovered(cursor: Option<Vec2>, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform) -> bool {
     cursor.is_some_and(|p| node.contains_point(*at, p))
 }
 
-/// the settings screen's keys, mouse clicks on rows/scrim, and fullscreen hotkey
-#[allow(clippy::too_many_arguments)]
+/// horizontal 0..=1 fraction of physical cursor `p` across a UI node's bounding width
+pub fn track_frac(p: Vec2, node: &ComputedNode, at: &bevy::ui::UiGlobalTransform) -> f64 {
+    let w = node.size.x.max(1.0);
+    let left = at.translation.x - w * 0.5;
+    ((p.x - left) / w).clamp(0.0, 1.0) as f64
+}
+
+/// the settings screen's keys, mouse clicks/slider drags on rows/scrim, and fullscreen hotkey
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
@@ -533,10 +579,12 @@ pub fn keys(
     mut help: Option<ResMut<super::hud::Help>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     rows_q: Query<(&RowSlot, &ComputedNode, &bevy::ui::UiGlobalTransform)>,
-    cards_q: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), With<super::hud::ModalCard>>,
+    sliders_q: Query<(&SliderTrack, &ComputedNode, &bevy::ui::UiGlobalTransform), Without<RowSlot>>,
+    cards_q: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform), (With<super::hud::ModalCard>, Without<RowSlot>, Without<SliderTrack>)>,
     mut sound: MessageWriter<audio::Play>,
     mut repeat: Local<KeyRepeat>,
     mut scroll_acc: Local<f64>,
+    mut dragging_slider: Local<Option<usize>>,
 ) {
     s.closed_frame = false;
     let open_key = s.keys.get("settings").copied();
@@ -544,6 +592,7 @@ pub fn keys(
     let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position());
     let over_card = cards_q.iter().any(|(n, at)| n.size.x > 0.0 && n.size.y > 0.0 && node_hovered(cursor, n, at));
     if let Some(action) = s.binding.clone() {
+        *dragging_slider = None;
         if keys.just_pressed(KeyCode::Escape) {
             s.binding = None;
             s.closed_frame = true;
@@ -562,6 +611,7 @@ pub fn keys(
         s.open = !s.open;
         s.confirm_reset = false;
         *scroll_acc = 0.0;
+        *dragging_slider = None;
         if s.open {
             if let Some(h) = help.as_mut() {
                 h.0 = false;
@@ -583,6 +633,7 @@ pub fn keys(
     }
     if !s.open {
         repeat.key = None;
+        *dragging_slider = None;
         if fs_key.is_some_and(|k| keys.just_pressed(k)) {
             s.fullscreen = !s.fullscreen;
             save(&s);
@@ -597,6 +648,7 @@ pub fn keys(
         s.open = false;
         s.confirm_reset = false;
         *scroll_acc = 0.0;
+        *dragging_slider = None;
         s.closed_frame = true;
         sound.write(audio::Play::ui("ui_close"));
         return;
@@ -606,11 +658,47 @@ pub fn keys(
     let vis = defs.ui.settings_visible.max(1).min(n.max(1));
     let top = s.scroll.min(n.saturating_sub(vis));
     let prev_line = s.line;
-    // mouse click on a visible settings row selects & adjusts/activates it (right-click steps sliders down)
+    if !buttons.pressed(MouseButton::Left) {
+        *dragging_slider = None;
+    }
     let left_click = buttons.just_pressed(MouseButton::Left);
     let right_click = buttons.just_pressed(MouseButton::Right);
+    let mut slider_handled = false;
+    if left_click {
+        if let Some(p) = cursor {
+            for (SliderTrack(slot), node, at) in &sliders_q {
+                if node.size.x > 0.0 && node.size.y > 0.0 && node.contains_point(*at, p) {
+                    let target = top + *slot;
+                    if target < n && Settings::is_slider(target) {
+                        s.line = target;
+                        s.keep_visible(n, vis);
+                        *dragging_slider = Some(target);
+                        slider_handled = true;
+                        if s.set_slider_frac(track_frac(p, node, at), &defs) {
+                            save(&s);
+                            sound.write(audio::Play::ui_soft("ui_tick", 0.7));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    } else if let (Some(target), Some(p)) = (*dragging_slider, cursor) {
+        if target >= top && target < top + vis {
+            let want_slot = target - top;
+            if let Some((_, node, at)) = sliders_q.iter().find(|(SliderTrack(sl), _, _)| *sl == want_slot) {
+                s.line = target;
+                slider_handled = true;
+                if s.set_slider_frac(track_frac(p, node, at), &defs) {
+                    save(&s);
+                    sound.write(audio::Play::ui_soft("ui_tick", 0.55));
+                }
+            }
+        }
+    }
+    // mouse click on a visible settings row selects & adjusts/activates it (right-click steps sliders down)
     let mut clicked_step: Option<(f64, bool)> = None;
-    if left_click || right_click {
+    if !slider_handled && (left_click || right_click) {
         for (RowSlot(slot), node, at) in &rows_q {
             if node.size.y > 0.0 && node_hovered(cursor, node, at) {
                 let target = top + *slot;

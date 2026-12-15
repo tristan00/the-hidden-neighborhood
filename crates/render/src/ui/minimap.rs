@@ -6,7 +6,10 @@
 
 use super::hud::{compass, Help, HudVisible};
 use super::settings::Settings;
-use super::{card_border, panel_bg, scrim_bg, text_color, UiDef, UiFonts, COL_MUTED, RADIUS_CARD, RADIUS_PILL};
+use super::{
+    card_border, panel_bg, scrim_bg, set_disp, set_text, text_color, UiDef, UiFonts, COL_MUTED,
+    RADIUS_CARD, RADIUS_PILL,
+};
 use crate::audio;
 use crate::camera::controls::View;
 use crate::camera::{bearing, to_bevy};
@@ -14,8 +17,10 @@ use crate::defs::Defs;
 use crate::TheMap;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{RenderTarget, ScalingMode};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
+use render_kit::plane::line_near;
 
 #[derive(Resource)]
 pub struct Plan {
@@ -45,10 +50,20 @@ pub struct MinimapHandles {
     inset: Entity,
     image: Entity,
     arrow: Entity,
+    scale_pill: Entity,
+    scale_bar: Entity,
+    scale_text: Entity,
     mini_hint: Entity,
     mini_hint_text: Entity,
     big_hint: Entity,
     big_hint_text: Entity,
+    big_legend: Entity,
+}
+
+/// picks a clean cartographic scale-bar distance (m) not exceeding `target_m`
+pub fn nice_scale_m(target_m: f64) -> f64 {
+    const STEPS: [f64; 8] = [10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0];
+    STEPS.iter().copied().rev().find(|&m| m <= target_m).unwrap_or(STEPS[0])
 }
 
 /// cursor position converted into UI-scaled logical pixels (matching `Val::Px` under `UiScale`)
@@ -207,10 +222,15 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
     let badge_fs = (d.font_size * 0.78).max(11.0) as f32;
     let mut image_e = Entity::PLACEHOLDER;
     let mut arrow_e = Entity::PLACEHOLDER;
+    let mut scale_pill = Entity::PLACEHOLDER;
+    let mut scale_bar = Entity::PLACEHOLDER;
+    let mut scale_text = Entity::PLACEHOLDER;
     let mut mini_hint = Entity::PLACEHOLDER;
     let mut mini_hint_text = Entity::PLACEHOLDER;
     let mut big_hint = Entity::PLACEHOLDER;
     let mut big_hint_text = Entity::PLACEHOLDER;
+    let mut big_legend = Entity::PLACEHOLDER;
+    let pdef = &defs.play;
     let inset = commands
         .spawn((
             Node {
@@ -242,6 +262,39 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                         pill.spawn((Text::new("N"), fonts.font_bold(badge_fs), TextColor(text_color(d))));
                     });
                 });
+            // dynamic distance scale bar
+            scale_pill = c
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(6.0),
+                        bottom: Val::Px(6.0),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::FlexStart,
+                        row_gap: Val::Px(2.0),
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba_u8(10, 14, 20, 205)),
+                    ZIndex(3),
+                ))
+                .with_children(|sc| {
+                    scale_text = sc.spawn((Text::new("50 m"), fonts.font_bold((badge_fs - 1.0).max(10.0)), TextColor(text_color(d)))).id();
+                    scale_bar = sc
+                        .spawn((
+                            Node {
+                                width: Val::Px(48.0),
+                                height: Val::Px(3.0),
+                                border: UiRect::horizontal(Val::Px(1.5)),
+                                ..default()
+                            },
+                            BackgroundColor(text_color(d)),
+                            BorderColor::all(text_color(d)),
+                        ))
+                        .id();
+                })
+                .id();
             mini_hint = c
                 .spawn((
                     Node {
@@ -275,22 +328,67 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                 .with_children(|h| {
                     h.spawn((
                         Node {
-                            padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            row_gap: Val::Px(5.0),
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
                             border: b,
                             border_radius: BorderRadius::all(Val::Px(6.0)),
                             ..default()
                         },
                         card_border(d),
-                        BackgroundColor(Color::srgba_u8(10, 14, 22, 232)),
+                        BackgroundColor(Color::srgba_u8(10, 14, 22, 236)),
                     ))
                     .with_children(|pill| {
                         big_hint_text = pill.spawn((Text::new(""), fonts.font_regular((d.font_size * 0.88) as f32), TextColor(text_color(d)))).id();
+                        let rgb = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
+                        let legend_items = [
+                            (pdef.icon_goal.as_str(), rgb(pdef.cue_dropped), "Goal"),
+                            (pdef.icon_follow.as_str(), Color::srgb_u8(110, 210, 255), "Followed"),
+                            (pdef.icon_seat.as_str(), rgb(pdef.cue_seat_ally), "Home seat"),
+                            (pdef.icon_rival_seat.as_str(), rgb(pdef.cue_seat_rival), "Rival seat"),
+                            (pdef.icon_contested.as_str(), rgb(pdef.cue_seat_contested), "Contested"),
+                            ("^", Color::srgb_u8(240, 216, 128), "Ruler"),
+                            ("●", Color::srgb_u8(110, 214, 134), "Wildlife"),
+                        ];
+                        big_legend = pill
+                            .spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                flex_wrap: FlexWrap::Wrap,
+                                justify_content: JustifyContent::Center,
+                                column_gap: Val::Px(12.0),
+                                row_gap: Val::Px(3.0),
+                                ..default()
+                            })
+                            .with_children(|leg| {
+                                for (sym, col, lbl) in legend_items {
+                                    leg.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(4.0), ..default() })
+                                        .with_children(|it| {
+                                            it.spawn((Text::new(sym), fonts.font_bold(badge_fs), TextColor(col)));
+                                            it.spawn((Text::new(lbl), fonts.font_regular(badge_fs), TextColor(COL_MUTED)));
+                                        });
+                                }
+                            })
+                            .id();
                     });
                 })
                 .id();
         })
         .id();
-    commands.insert_resource(MinimapHandles { scrim, inset, image: image_e, arrow: arrow_e, mini_hint, mini_hint_text, big_hint, big_hint_text });
+    commands.insert_resource(MinimapHandles {
+        scrim,
+        inset,
+        image: image_e,
+        arrow: arrow_e,
+        scale_pill,
+        scale_bar,
+        scale_text,
+        mini_hint,
+        mini_hint_text,
+        big_hint,
+        big_hint_text,
+        big_legend,
+    });
 }
 
 /// the plan camera is despawned once the minimap image has settled, freeing its GPU targets
@@ -315,18 +413,24 @@ pub fn settle(
     }
 }
 
+#[derive(SystemParam)]
+pub struct FollowCtx<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    settings: Res<'w, Settings>,
+    help: Option<Res<'w, Help>>,
+    hud_visible: Option<Res<'w, HudVisible>>,
+    play: Option<Res<'w, crate::play::Play>>,
+    map: Res<'w, TheMap>,
+    defs: Res<'w, Defs>,
+    view: Res<'w, View>,
+    windows: Query<'w, 's, &'static Window>,
+    viewport: Option<Res<'w, super::ViewportSize>>,
+    handles: Res<'w, MinimapHandles>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn follow(
-    keys: Res<ButtonInput<KeyCode>>,
-    settings: Res<Settings>,
-    help: Option<Res<Help>>,
-    hud_visible: Option<Res<HudVisible>>,
-    play: Option<Res<crate::play::Play>>,
-    defs: Res<Defs>,
-    view: Res<View>,
-    windows: Query<&Window>,
-    viewport: Option<Res<super::ViewportSize>>,
-    handles: Res<MinimapHandles>,
+    ctx: FollowCtx,
     mut plan: ResMut<Plan>,
     mut nodes: Query<&mut Node>,
     mut z_indices: Query<&mut GlobalZIndex>,
@@ -334,18 +438,27 @@ pub fn follow(
     mut texts: Query<&mut Text>,
     mut sound: MessageWriter<audio::Play>,
 ) {
-    let modal = super::modal_open(&settings, help.as_deref()) || play.as_ref().is_some_and(|p| p.blocking_overlay());
+    let keys = &ctx.keys;
+    let settings = &ctx.settings;
+    let help = ctx.help.as_deref();
+    let hud_visible = ctx.hud_visible.as_deref();
+    let play = ctx.play.as_deref();
+    let map = &ctx.map;
+    let defs = &ctx.defs;
+    let view = &ctx.view;
+    let handles = &ctx.handles;
+    let modal = super::modal_open(settings, help) || play.is_some_and(|p| p.blocking_overlay());
     if !modal && settings.keys.get("map").is_some_and(|k| keys.just_pressed(*k)) {
         plan.big = !plan.big;
         sound.write(audio::Play::ui(if plan.big { "ui_open" } else { "ui_close" }));
     }
     let d: &UiDef = &defs.ui;
-    let win = windows.iter().next();
+    let win = ctx.windows.iter().next();
     let (win_w, win_h) = win
         .map(|w| (w.width() as f64, w.height() as f64))
-        .or_else(|| viewport.map(|v| (v.0.x as f64, v.0.y as f64)))
+        .or_else(|| ctx.viewport.as_deref().map(|v| (v.0.x as f64, v.0.y as f64)))
         .unwrap_or((d.minimap_px + 2.0 * d.margin, d.minimap_px + 2.0 * d.margin));
-    let has_sidebar = play.as_ref().is_some_and(|p| p.has_kingdoms());
+    let has_sidebar = play.is_some_and(|p| p.has_kingdoms());
     let r = rect(win_w, win_h, settings.ui_scale, plan.big, has_sidebar, d);
     let (box_left, box_top, side) = r;
     let (shown, centre) = match (plan.big, plan.fit) {
@@ -399,25 +512,30 @@ pub fn follow(
             t.rotation = rot;
         }
     }
+    // update dynamic cartographic scale bar (bottom-left on small minimap, top-left on expanded map)
+    let scale_m = nice_scale_m(shown * if plan.big { 0.22 } else { 0.34 });
+    let bar_w = Val::Px((scale_m * k).clamp(18.0, side * 0.45).round() as f32);
+    if let Ok(mut sp) = nodes.get_mut(handles.scale_pill) {
+        let (want_top, want_bot) = if plan.big { (Val::Px(8.0), Val::Auto) } else { (Val::Auto, Val::Px(6.0)) };
+        let want_left = Val::Px(if plan.big { 8.0 } else { 6.0 });
+        if sp.top != want_top || sp.bottom != want_bot || sp.left != want_left {
+            (sp.top, sp.bottom, sp.left) = (want_top, want_bot, want_left);
+        }
+    }
+    if let Ok(mut sb) = nodes.get_mut(handles.scale_bar) {
+        if sb.width != bar_w {
+            sb.width = bar_w;
+        }
+    }
+    set_text(&mut texts, handles.scale_text, &format!("{scale_m:.0} m"));
+
     let mini_disp = if !plan.big && !hide { Display::Flex } else { Display::None };
     let map_key = settings.label("map");
-    if let Ok(mut n) = nodes.get_mut(handles.mini_hint) {
-        if n.display != mini_disp {
-            n.display = mini_disp;
-        }
-    }
-    if let Ok(mut t) = texts.get_mut(handles.mini_hint_text) {
-        if t.0 != map_key {
-            t.0 = map_key.clone();
-        }
-    }
+    set_disp(&mut nodes, handles.mini_hint, mini_disp);
+    set_text(&mut texts, handles.mini_hint_text, &map_key);
     let show_hint = plan.big && !hide;
-    let hint_disp = if show_hint { Display::Flex } else { Display::None };
-    if let Ok(mut n) = nodes.get_mut(handles.big_hint) {
-        if n.display != hint_disp {
-            n.display = hint_disp;
-        }
-    }
+    set_disp(&mut nodes, handles.big_hint, if show_hint { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.big_legend, if show_hint && play.is_some() { Display::Flex } else { Display::None });
     if show_hint {
         let hover_prefix = win
             .and_then(|w| cursor_in_ui(w, settings.ui_scale))
@@ -426,26 +544,24 @@ pub fn follow(
                 let (dx, dy) = (p[0] - view.cam.x, p[1] - view.cam.y);
                 let dist = dx.hypot(dy);
                 let dir = compass(bearing(dx.atan2(dy).to_degrees()));
-                format!("{dist:.0} m {dir}  ·  ")
+                let street = map
+                    .0
+                    .streets
+                    .iter()
+                    .filter(|s| !s.name.is_empty())
+                    .filter_map(|s| line_near(&s.line, p).map(|(d, _, _)| (d, s.name.as_str())))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .filter(|(d, _)| *d <= 45.0)
+                    .map(|(_, n)| format!("{n}  ·  "))
+                    .unwrap_or_default();
+                format!("{street}{dist:.0} m {dir}  ·  ")
             })
             .unwrap_or_default();
         let hint_text = if play.is_some() {
-            let p = &defs.play;
-            format!(
-                "{hover_prefix}Click map to walk  ·  {map_key} / Esc / click outside closes\n{} goal   {} followed   {} home seat   {} rival seat   {} contested",
-                p.icon_goal,
-                p.icon_follow,
-                p.icon_seat,
-                p.icon_rival_seat,
-                p.icon_contested,
-            )
+            format!("{hover_prefix}Click map to walk  ·  {map_key} / Esc / click outside closes")
         } else {
             format!("{hover_prefix}Click map to glide there  ·  {map_key} / Esc / click outside closes")
         };
-        if let Ok(mut t) = texts.get_mut(handles.big_hint_text) {
-            if t.0 != hint_text {
-                t.0 = hint_text;
-            }
-        }
+        set_text(&mut texts, handles.big_hint_text, &hint_text);
     }
 }
