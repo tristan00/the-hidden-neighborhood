@@ -246,12 +246,14 @@ fn building(at: &At, floor: f64) -> Filled {
         f.overhang = Some(spec.roof.overhang);
     }
     f.wells = Some(wells(spec, b));
-    // the entrances the map does not hold, on the ground body
+    // the entrances the map does not hold, evaluated on the whole building footprint so multi-part
+    // buildings see every exterior ring and every concave wing
     let mut doors: Vec<Door> = b.doors.clone();
-    if let Some(body) = bs.iter().find(|x| x.grounded) {
+    if !b.rings.is_empty() && bs.iter().any(|x| x.grounded) {
+        let foot = Body { part: None, rings: &b.rings, base: b.base, eave: b.eave, ridge: b.ridge, levels: b.levels, roof: &b.roof, roof_dir: b.roof_dir, material: &b.wall_material, grounded: true };
         let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
-        let g = entrances::Ground::new(spec, map, index, bi, body, floor + size.height);
-        let area = body.rings.iter().map(|r| signed_area(open(r))).sum::<f64>().abs();
+        let g = entrances::Ground::new(spec, map, index, bi, &foot, floor + size.height);
+        let area = foot.rings.iter().map(|r| signed_area(open(r))).sum::<f64>().abs();
         f.doors = entrances::added(spec, map, bi, &g, &doors, at.back, area);
         doors.extend(f.doors.iter().cloned());
     }

@@ -50,7 +50,8 @@
  "rules": [
   {
    "match": {
-    "object": "Building"
+    "object": "Building",
+    "function": "!51002_1220|51002_1250|51002_1251|51002_1252|51002_1260"
    },
    "kind": "building",
    "geom": "area",
@@ -327,13 +328,18 @@
      [
       "51009_1611",
       "carport"
+     ],
+     [
+      "51002_*",
+      "industrial"
      ]
     ]
    }
   },
   {
    "match": {
-    "object": "BuildingPart"
+    "object": "BuildingPart",
+    "function": "!51002_1220|51002_1250|51002_1251|51002_1252|51002_1260"
    },
    "kind": "building_part",
    "geom": "area",
@@ -611,6 +617,10 @@
      [
       "51009_1611",
       "carport"
+     ],
+     [
+      "51002_*",
+      "industrial"
      ]
     ]
    }

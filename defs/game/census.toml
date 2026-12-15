@@ -85,6 +85,37 @@ names = [
 dog_names = ["Rocky", "Max", "Ruby", "Tango", "Nala", "Lucky", "Oslo", "Tina"]
 cat_names = ["Tigrou", "Minou", "Félix", "Nala", "Simba", "Caramel", "Plume", "Oslo"]
 
+[country.DEU]
+# Destatis Mikrozensus 2022 (Privathaushalte nach Haushaltsgroesse: 1 person 41.1 %, 2: 33.6 %,
+# 3: 11.9 %, 4: 9.5 %, 5+: 3.9 %); Destatis Bevoelkerungsfortschreibung 2022 (under 18: 16.9 %,
+# 65+: 22.1 %); IVH / ZZF Heimtierpopulation 2022 (21 % of households with a dog, 25 % with a cat);
+# Mobilitat in Deutschland (MiD) 2017 (22 % of households without a car, 25 % with two or more);
+# Destatis Mikrozensus 2022 (employment & home-office share ~13 % regular, shift work ~12 %);
+# KMK school day typically 08:00-14:00 (08:00-15:00 with Ganztag); Zensus 2022 Wohnungen
+# (mean floor area of flats in multi-family buildings ~72 m2, overridden by local census_cell when present)
+size = [0.411, 0.336, 0.119, 0.095, 0.039]
+size5 = 5.4
+children = 0.169
+seniors = 0.221
+dogs = 0.21
+cats = 0.25
+cars = [0.22, 0.25]
+roles = { commuter = 0.51, home_worker = 0.11, shift = 0.11, at_home = 0.27 }
+students = 0.45
+student_age = 25
+school = [8.0, 14.5]
+weekend = [6, 7]
+apartment_m2 = 72.0
+# Vornamen nach Geburtsjahr: GfdS / Knud Bielefeld beliebte Vornamen (1960er, 1990er, 2020er)
+names = [
+  { from = 1900, male = ["Thomas", "Michael", "Andreas", "Stefan", "Peter", "Frank", "Christian", "Markus"], female = ["Sabine", "Susanne", "Petra", "Birgit", "Andrea", "Claudia", "Monika", "Karin"] },
+  { from = 1980, male = ["Daniel", "Tobias", "Sebastian", "Jan", "Philipp", "Alexander", "Dennis", "Florian"], female = ["Julia", "Katharina", "Sarah", "Lisa", "Laura", "Anna", "Christina", "Nadine"] },
+  { from = 2010, male = ["Noah", "Matteo", "Elias", "Leon", "Paul", "Theo", "Emil", "Felix"], female = ["Emilia", "Hannah", "Sophia", "Emma", "Mia", "Lina", "Mila", "Ella"] },
+]
+# TASSO e.V. beliebteste Hunde- und Katzennamen 2023
+dog_names = ["Bella", "Luna", "Balu", "Milo", "Buddy", "Nala", "Rocky", "Bruno"]
+cat_names = ["Luna", "Leo", "Milo", "Nala", "Simba", "Lilly", "Findus", "Mimi"]
+
 # ages and bodies, the same everywhere
 [ages]
 # adults 18-64, seniors 65 up to `oldest`, children 0-17: drawn evenly within each band (the

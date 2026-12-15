@@ -125,15 +125,24 @@ pub fn place(it: &mut Interior, d: &Def, hall: &str, step: f64, pass: f64, fille
             continue;
         }
         if b.kind == "attic" {
-            // a hatch in the top storey's hall (else any room but a bathroom) under the attic floor
+            // a hatch in the top storey's hall (else any room but a bathroom) under each attic
+            // polygon part, using the overlap polygon's interior point so inset attics are found
             let attic = gx::poly_of(&b.outline);
-            let under = |k: &str| -> Option<Pt> {
-                a.rooms.iter().filter(|r| k.is_empty() && r.kind != "bathroom" || r.kind == k).find_map(|r| {
-                    let p = gx::poly_of(&r.rings).interior_point()?;
-                    attic.contains(&p).then_some([p.x(), p.y()])
-                })
-            };
-            if let Some(p) = under(hall).or_else(|| under("")) {
+            let mut hatches: Vec<Pt> = vec![];
+            for part in &attic.0 {
+                let part_mp = gx::mp(part.clone());
+                let under = |k: &str| -> Option<Pt> {
+                    a.rooms.iter().filter(|r| (k.is_empty() && r.kind != "bathroom") || r.kind == k).find_map(|r| {
+                        let overlap = gx::inter(&gx::poly_of(&r.rings), &part_mp);
+                        let p = overlap.interior_point()?;
+                        Some([p.x(), p.y()])
+                    })
+                };
+                if let Some(p) = under(hall).or_else(|| under("")) {
+                    hatches.push(p);
+                }
+            }
+            for p in hatches {
                 let s = Stair { from: p, to: p, width: d.hatch[0], to_level: hi, kind: "hatch".into(), filled_by: filled_by.into(), ..Default::default() };
                 it.levels[lo].stairs.push(s);
             }

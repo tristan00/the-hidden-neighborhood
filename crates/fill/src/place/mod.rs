@@ -62,6 +62,10 @@ pub struct Row {
     /// its tree): not asked of check
     #[serde(default)]
     pub unchecked: bool,
+    /// sits at an existing object's anchor (e.g. leaf litter under a tree): still kept out of
+    /// buildings, carriageways, paths and door clearances, only allowed to overlap objects
+    #[serde(default)]
+    pub allow_overlap: bool,
     /// width, depth, height (m)
     #[serde(default)]
     pub size: [f64; 3],
@@ -278,11 +282,18 @@ pub(crate) fn place_row(c: &mut Ctx, row: &Row, check: &mut Check, map_crowns: O
             *refused.entry("Building".into()).or_default() += 1;
             continue;
         }
-        let radius = if row.radius > 0.0 { row.radius } else if matches!(row.emit.as_str(), "prop" | "shrub" | "surface") { crate::check::def().object_radius } else { 0.0 };
-        if radius > 0.0 && !row.unchecked {
-            if let Err(e) = check.claim(s.p, radius) {
-                *refused.entry(format!("{e:?}")).or_default() += 1;
-                continue;
+        let radius = if row.radius > 0.0 { row.radius } else if !row.allow_overlap && matches!(row.emit.as_str(), "prop" | "shrub" | "surface") { crate::check::def().object_radius } else { 0.0 };
+        if !row.unchecked {
+            if row.allow_overlap {
+                if let Some(e) = check.fault(s.p, radius).filter(|f| *f != crate::check::Fault::Object) {
+                    *refused.entry(format!("{e:?}")).or_default() += 1;
+                    continue;
+                }
+            } else if radius > 0.0 {
+                if let Err(e) = check.claim(s.p, radius) {
+                    *refused.entry(format!("{e:?}")).or_default() += 1;
+                    continue;
+                }
             }
         }
         let kind = if row.kinds.is_empty() { row.name.clone() } else { kinds_mix.draw().unwrap_or_else(|| row.name.clone()) };

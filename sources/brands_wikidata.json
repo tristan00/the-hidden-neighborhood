@@ -19,7 +19,9 @@
  ],
  "tile_zoom": 0,
  "reads": [
-  "osm"
+  "osm",
+  "atp_places",
+  "overture_places"
  ],
  "params": {
   "api": "https://www.wikidata.org/w/api.php",
@@ -46,7 +48,7 @@
    "kind": "shop",
    "geom": "point",
    "attrs": {
-    "brand_colour": "colour",
+    "colour": "colour",
     "brand": "brand"
    }
   },
@@ -57,7 +59,7 @@
    "kind": "shop",
    "geom": "area",
    "attrs": {
-    "brand_colour": "colour",
+    "colour": "colour",
     "brand": "brand"
    }
   }

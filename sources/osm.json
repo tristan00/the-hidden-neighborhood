@@ -202,6 +202,22 @@
   },
   {
    "match": {
+    "public_transport": "platform",
+    "bus": "yes"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "shelter": "shelter",
+    "bench": "bench"
+   },
+   "set": {
+    "type": "bus_stop"
+   },
+   "group": "hwnode"
+  },
+  {
+   "match": {
     "highway": "speed_camera|milestone|elevator"
    },
    "kind": "furniture",
@@ -263,6 +279,20 @@
    "geom": "area",
    "set": {
     "type": "water"
+   },
+   "group": "water"
+  },
+  {
+   "match": {
+    "landuse": "basin"
+   },
+   "kind": "water",
+   "geom": "area",
+   "attrs": {
+    "name": "name"
+   },
+   "set": {
+    "type": "basin"
    },
    "group": "water"
   },

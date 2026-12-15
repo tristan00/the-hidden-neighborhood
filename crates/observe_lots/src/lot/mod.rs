@@ -174,16 +174,42 @@ pub fn run(w: &mut World) -> Result<()> {
     // dwelling decisions and main buildings
     let rd: observe_buildings::roof::Def = w.def("roof")?;
     let (learnt, _) = observe_buildings::roof::learnt_shapes(&w.bld, &rd);
-    let (mut reclassed, mut from_building, mut handed) = (0, 0, std::collections::BTreeMap::<&str, usize>::new());
+    // land-use areas ordered by source priority so parcels without a stated use take the land use
+    // covering their interior point (cadastre landuse > OSM > coarse land cover)
+    let mut landuses: Vec<(i64, String, geo::Rect, MultiPolygon)> = w
+        .facts
+        .get("landuse")
+        .iter()
+        .filter_map(|c| {
+            let a = c.area()?;
+            let u = c.s("use")?.trim();
+            if u.is_empty() {
+                return None;
+            }
+            Some((c.priority, u.to_string(), a.bounding_rect()?, a.clone()))
+        })
+        .collect();
+    landuses.sort_by(|a, b| b.0.cmp(&a.0));
+    let (mut reclassed, mut from_landuse, mut from_building, mut handed) = (0, 0, 0, std::collections::BTreeMap::<&str, usize>::new());
     for (li, lot) in lots.iter_mut().enumerate() {
         let mut mine: Vec<usize> = (0..w.bld.len()).filter(|&b| owner[b] == Some(li)).collect();
         mine.sort_by(|a, b| w.bld[*b].poly.unsigned_area().total_cmp(&w.bld[*a].poly.unsigned_area()).then(a.cmp(b)));
         lot.rec.buildings = mine.clone();
         let main = mine.iter().copied().find(|&b| bd.class.get(&w.bld[b].b.class).is_some_and(|k| k.main));
         let mut dw = dwelling(&d, &lot.rec.land_use);
-        // a lot with no stated use takes the use its main building's source states (no reclass from it:
-        // that would be the building deciding its own class)
+        // a lot with no parcel use takes the mapped land-use zone covering it, else its main
+        // building's stated use (no reclass from building use: that would be circular)
         let stated = dw.is_some();
+        if lot.rec.land_use.is_empty() {
+            if let Some(pt) = lot.poly.interior_point() {
+                if let Some((_, u, _, _)) = landuses.iter().find(|(_, _, r, a)| r.contains(&pt) && a.contains(&pt)) {
+                    dw = dwelling(&d, u);
+                    lot.rec.land_use = u.clone();
+                    lot.flag("use_from_landuse");
+                    from_landuse += 1;
+                }
+            }
+        }
         if lot.rec.land_use.is_empty() {
             if let Some(u) = main.map(|m| w.bld[m].b.use_.clone()).filter(|u| !u.is_empty()) {
                 dw = dwelling(&d, &u);
@@ -217,6 +243,7 @@ pub fn run(w: &mut World) -> Result<()> {
         lot.rec.dwelling = dw.or(lot.house.map(|_| true));
     }
     w.ledger.infer("building classes changed by their lot", reclassed);
+    w.ledger.observe("lots whose use comes from a mapped land-use zone (no parcel use)", from_landuse);
     w.ledger.observe("lots whose use is their main building's stated use (no parcel use)", from_building);
     for (a, n) in handed {
         w.ledger.observe(&format!("main buildings given the {a} their parcel states"), n);

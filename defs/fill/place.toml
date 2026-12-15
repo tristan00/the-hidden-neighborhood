@@ -762,7 +762,7 @@ observed = ["leaf_litter"]
 attrs = { genus = "@genus", crown = "@crown" }
 default = [{ value = 1.0, source = "Ferrari & Sugita 1996, Can. J. For. Res. 26: most leaf litter falls within about a crown radius of the stem" }]
 why = "VEG72"
-unchecked = true
+allow_overlap = true
 reach = 5.0
 min_samples = 10
 
@@ -841,6 +841,6 @@ observed = ["puddle"]
 size = [1.2, 0.8, 0.0]
 default = [{ value = 1.0, source = "CD 526 (Highways England, 2020): surface water collects at the sag points of kerbed carriageways" }]
 why = "LOT148"
-unchecked = true
+allow_overlap = true
 reach = 5.0
 min_samples = 10

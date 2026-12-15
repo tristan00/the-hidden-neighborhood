@@ -91,6 +91,7 @@ pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: L
             }
         }
     }
+    census_rates(&mut w);
     if let Some(dir) = std::env::var_os("MAPMAKER_DUMP_RASTERS") {
         std::fs::create_dir_all(&dir)?;
         for r in &w.rasters {
@@ -118,6 +119,43 @@ pub fn assemble_until(place: Place, mut fetched: sources::Fetched, mut ledger: L
 }
 
 /// Keep buildings reaching into the square, renumber them, and write the lots.
+fn census_rates(w: &mut World) {
+    let cells: Vec<&map::claims::Claim> = w.facts.get("census_cell").iter().chain(w.evidence.get("census_cell")).collect();
+    if cells.is_empty() {
+        return;
+    }
+    let src = cells[0].source.clone();
+    let wmean = |pick: &dyn Fn(&map::claims::Claim) -> Option<(f64, f64)>| -> Option<f64> {
+        let (mut num, mut den) = (0.0, 0.0);
+        for c in &cells {
+            if let Some((v, wt)) = pick(c) {
+                if v.is_finite() && wt.is_finite() && wt > 0.0 {
+                    num += v * wt;
+                    den += wt;
+                }
+            }
+        }
+        (den > 0.0).then(|| num / den)
+    };
+    let pop = |c: &map::claims::Claim| c.f("population").filter(|x| *x > 0.0);
+    let hh = |c: &map::claims::Claim| c.f("households").filter(|x| *x > 0.0).or_else(|| pop(c));
+    let mut added = 0usize;
+    for (key, val) in [
+        ("household_size", wmean(&|c| c.f("household_size").filter(|x| *x > 0.0).map(|v| (v, hh(c).unwrap_or(1.0))).or_else(|| Some((pop(c)? / c.f("households").filter(|x| *x > 0.0)?, c.f("households")?))))),
+        ("children_share", wmean(&|c| Some((c.f("share_age_0_17")?.clamp(0.0, 1.0), pop(c)?)))),
+        ("seniors_share", wmean(&|c| Some((c.f("share_age_65_plus")?.clamp(0.0, 1.0), pop(c)?)))),
+        ("owner_share", wmean(&|c| c.f("owner_share").map(|v| (v.clamp(0.0, 1.0), hh(c).unwrap_or(1.0))).or_else(|| Some(((c.f("households_owner")? / c.f("households").filter(|x| *x > 0.0)?).clamp(0.0, 1.0), c.f("households")?))))),
+        ("dwelling_m2", wmean(&|c| Some((c.f("dwelling_m2").filter(|x| *x > 0.0)?, hh(c).unwrap_or(1.0))))),
+    ] {
+        if let Some(v) = val {
+            w.map.meta.rates.insert(key.to_string(), (v, src.clone()));
+            added += 1;
+        }
+    }
+    w.ledger.observe("census grid cells aggregated into local demographic rates", cells.len());
+    w.ledger.observe("local demographic rates from census grid cells", added);
+}
+
 fn finish(w: &mut World) {
     let mut remap = vec![usize::MAX; w.bld.len()];
     for (i, b) in w.bld.iter().enumerate() {

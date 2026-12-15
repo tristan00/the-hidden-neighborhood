@@ -575,12 +575,19 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("sidewalk lines merged into the street beside them", used_walk.iter().filter(|x| **x).count());
     w.ledger.observe("street edges", edges.len());
     w.ledger.infer("street sides given sidewalks or none by how built up they are (fitted on stated sides)", by_front);
-    // the side traffic keeps to
+    // the side traffic keeps to: observed road geometry first, else the place_facts claim
     let (right, left) = (rb_right + dual_right, rb_left + dual_left);
     w.ledger.observe("roundabout ways and divided-road carriageways showing right-hand traffic", right);
     w.ledger.observe("roundabout ways and divided-road carriageways showing left-hand traffic", left);
-    match tags::side_of(right, left, &d.side) {
-        Some(s) => w.map.meta.driving_side = s.to_string(),
+    let geom_side = tags::side_of(right, left, &d.side);
+    let place_side = w.facts.get("place").iter().find_map(|c| c.s("driving_side")).filter(|s| *s == "right" || *s == "left");
+    match geom_side.or(place_side) {
+        Some(s) => {
+            if geom_side.is_none() {
+                w.ledger.observe("driving side from place_facts", 1);
+            }
+            w.map.meta.driving_side = s.to_string();
+        }
         None => w.ledger.gap("driving side", format!("{right} ways show right-hand traffic, {left} left-hand: too few or too mixed")),
     }
     // roads beyond the map square: a context ring, drawn and never built on
