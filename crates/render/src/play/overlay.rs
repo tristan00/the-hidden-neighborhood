@@ -121,9 +121,14 @@ pub fn update(
             }
         }
     }
-    // the feed: what the journal said about the player
+    // the feed: what the journal said about the player or the player's kingdom
     let me = if a.name.is_empty() { a.body.t.kind.clone() } else { a.name.clone() };
-    let fresh: Vec<String> = s.journal[play.journal_read.min(s.journal.len())..].iter().filter(|l| l.contains(&me)).cloned().collect();
+    let my_kingdom = a.kingdom.map(|k| sim::kingdom::name_of(&s.layer, k));
+    let fresh: Vec<String> = s.journal[play.journal_read.min(s.journal.len())..]
+        .iter()
+        .filter(|l| l.contains(&me) || my_kingdom.is_some_and(|kn| l.contains(kn)))
+        .cloned()
+        .collect();
     play.journal_read = s.journal.len();
     play.feed.extend(fresh.into_iter().map(|l| (now, l)));
     play.feed.retain(|(t, _)| now - *t < d.feed_s);
@@ -176,6 +181,16 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         }
         let colour = if me.kingdom == Some(m.kingdom) { d.cue_mark_ally } else { d.cue_mark_rival };
         ring(&mut gizmos, m.p, ground(m.p), d.mark_ring * strength, colour);
+    }
+    for k in 0..s.kingdoms.len() {
+        let is_mine = me.kingdom == Some(k);
+        if !is_mine && s.kingdoms[k].stash == 0 {
+            continue;
+        }
+        let Some(seat) = sim::kingdom::seat_of(&s.layer, k) else { continue };
+        if (seat[0] - me.body.p[0]).hypot(seat[1] - me.body.p[1]) <= d.seat_reach {
+            ring(&mut gizmos, seat, ground(seat), d.seat_ring, if is_mine { d.cue_seat_ally } else { d.cue_seat_rival });
+        }
     }
     for o in s.agents.iter().filter(|o| o.present && o.id != me.id) {
         if o.mind.react.as_ref().is_some_and(|r| r.at == me.id && d.strike_does.contains(&r.does)) {

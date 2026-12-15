@@ -88,12 +88,13 @@ pub struct Agent {
     pub has_mind: bool,
     /// where it started: the centre of its wanderings when it has no den
     pub base: Pt,
-    /// portions it carries, their energy each (kcal), and when it may eat, mark, or strike again
+    /// portions it carries, their energy each (kcal), and when it may eat, mark, strike, or defend again
     pub cargo: u32,
     pub cargo_kcal: f64,
     pub next_eat: f64,
     pub next_mark: f64,
     pub next_contact: f64,
+    pub next_defence: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -200,6 +201,8 @@ pub struct Sim {
     pub nav: Option<Nav>,
     pub agents: Vec<Agent>,
     pub things: Vec<ThingState>,
+    /// indices of things currently marked with an unfound raid mess (fast scan for find_mess)
+    pub mess_things: Vec<usize>,
     pub cameras: Vec<Camera>,
     pub homes: Vec<HomeState>,
     /// per kingdom: shunned things, seat food stash, territorial influence and activity counts
@@ -239,7 +242,7 @@ impl Sim {
         let homes = vec![HomeState::default(); layer.homes.len()];
         let kingdoms = vec![KingdomState::default(); layer.kingdoms.len()];
         let traffic = Traffic::new(&spec.routes);
-        let mut sim = Sim { map, layer, spec, clock, solids, senses, nav, agents: vec![], things, cameras, homes, kingdoms, marks: vec![], drops: vec![], noises: vec![], traffic, rng, controls: Controls::default(), player: None, journal: vec![], watch: false, fence_use: BTreeMap::new() };
+        let mut sim = Sim { map, layer, spec, clock, solids, senses, nav, agents: vec![], things, mess_things: vec![], cameras, homes, kingdoms, marks: vec![], drops: vec![], noises: vec![], traffic, rng, controls: Controls::default(), player: None, journal: vec![], watch: false, fence_use: BTreeMap::new() };
         sim.populate()?;
         Ok(sim)
     }
@@ -256,7 +259,7 @@ impl Sim {
         let mut b = Body::new(t, at, z);
         b.yaw = r.range(-std::f64::consts::PI, std::f64::consts::PI);
         let vit = Vitals::start(r.f(), r.f());
-        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_contact: 0.0 });
+        self.agents.push(Agent { id, name, role: role.to_string(), body: b, mind: Mind { nerve: 1.0, ..Mind::default() }, vitals: vit, home: None, den: None, dens: vec![], kingdom: None, present: true, seed: r.next_u64(), script: None, has_mind: true, base: at, cargo: 0, cargo_kcal: 0.0, next_eat: 0.0, next_mark: 0.0, next_contact: 0.0, next_defence: 0.0 });
         Ok(id as usize)
     }
 
@@ -328,8 +331,19 @@ impl Sim {
         if let Some(p) = self.spec.player.clone() {
             let i = self.add(&p.kind, "", p.age, p.at, if p.name.is_empty() { "player".into() } else { p.name.clone() })?;
             self.agents[i].has_mind = false;
-            if !self.agents[i].body.t.person {
-                self.agents[i].kingdom = kingdom::kingdom_at(&self.layer, self.agents[i].body.p);
+            if !self.agents[i].body.t.person && self.agents[i].body.t.kind != "dog" && self.agents[i].body.t.kind != "cat" {
+                let k = kingdom::kingdom_at(&self.layer, self.agents[i].body.p).or_else(|| kingdom::nearest_kingdom(&self.layer, self.agents[i].body.p));
+                self.agents[i].kingdom = k;
+                if let Some(ki) = k {
+                    let mut dens: Vec<usize> = self.layer.kingdoms[ki].seat.into_iter().collect();
+                    for (di, d) in self.layer.dens.iter().enumerate() {
+                        if !dens.contains(&di) && kingdom::in_rings(d.p, &self.layer.kingdoms[ki].rings) {
+                            dens.push(di);
+                        }
+                    }
+                    self.agents[i].den = dens.first().copied();
+                    self.agents[i].dens = dens;
+                }
             }
             self.player = Some(i);
         }
@@ -352,9 +366,16 @@ impl Sim {
         if !self.clock.dark() {
             return v;
         }
+        let mut awake = vec![false; self.layer.homes.len()];
+        for a in &self.agents {
+            if let Some(h) = a.home {
+                if a.present && a.body.indoor.is_some() && a.mind.activity().is_none_or(|x| x.pose != "sleep") {
+                    awake[h] = true;
+                }
+            }
+        }
         for (h, home) in self.layer.homes.iter().enumerate() {
-            let awake = self.agents.iter().any(|a| a.home == Some(h) && a.present && a.body.indoor.is_some() && a.mind.activity().is_none_or(|x| x.pose != "sleep"));
-            if awake {
+            if awake[h] {
                 v.extend(choose::windows(self, home.building).into_iter().map(|(p, z)| Light::Window { p, z }));
             }
             if self.homes[h].light.is_some_and(|t| t > self.now()) {
@@ -369,10 +390,11 @@ impl Sim {
     pub fn step(&mut self, cmds: &[Command]) {
         let dt = self.clock.dt;
         let now = self.now();
-        let extra = self.lights();
         for c in cmds {
             act::command(self, c);
         }
+        let need_lights = self.agents.iter().any(|a| a.present && a.has_mind && now >= a.mind.next_think);
+        let extra = if need_lights { self.lights() } else { vec![] };
         self.noises.retain(|n| now - n.t <= crate::senses::def().sight.think_s);
         let mut nav = self.nav.take();
         for i in 0..self.agents.len() {
@@ -423,9 +445,11 @@ impl Sim {
     }
 
     fn after_step(&mut self, i: usize, ev: &[Event]) {
+        let at_den = !self.agents[i].body.t.person && self.agents[i].body.speed == 0.0 && kingdom::at_friendly_den(self, i);
+        let nerve_mult = if at_den { crate::mind::def().needs.den_nerve_mult } else { 1.0 };
         let a = &mut self.agents[i];
-        a.vitals.step(self.clock.dt, a.body.gait);
-        a.mind.nerve = (a.mind.nerve + act::def().blow.regain * self.clock.dt).min(1.0);
+        a.vitals.step(self.clock.dt, a.body.gait, at_den, true);
+        a.mind.nerve = (a.mind.nerve + act::def().blow.regain * nerve_mult * self.clock.dt).min(1.0);
         let mut notes = vec![];
         for e in ev {
             if let Event::Landed { hurt, drop } = e {
@@ -588,6 +612,7 @@ impl Sim {
             h.u64(k.overmarks as u64);
             h.u64(k.skirmishes as u64);
             h.u64(k.rallies as u64);
+            h.u64(k.raids as u64);
         }
         for m in &self.marks {
             h.f64(m.p[0]);
@@ -613,8 +638,12 @@ impl Sim {
         let end = self.now() + max_s;
         while self.now() < end && !until(self) {
             self.clock.jump(step);
-            for a in &mut self.agents {
-                a.vitals.step(step as f64 * self.clock.dt, Gait::Still);
+            let at_dens: Vec<bool> = (0..self.agents.len()).map(|i| !self.agents[i].body.t.person && kingdom::at_friendly_den(self, i)).collect();
+            for (a, at_den) in self.agents.iter_mut().zip(at_dens) {
+                a.vitals.step(step as f64 * self.clock.dt, Gait::Still, at_den, false);
+                if at_den {
+                    a.mind.nerve = 1.0;
+                }
                 a.mind.until = None;
                 a.mind.walker = None;
                 a.mind.next_think = 0.0;

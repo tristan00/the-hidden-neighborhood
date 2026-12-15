@@ -23,6 +23,8 @@
   "names_table": "species",
   "match_url": "https://api.gbif.org/v1/species/match?name={name}&rank=SPECIES&kingdom=Animalia&strict=true",
   "count_url": "https://api.gbif.org/v1/occurrence/search?decimalLatitude={s},{n}&decimalLongitude={w},{e}&{taxa}&occurrenceStatus=PRESENT&limit=0&facet=speciesKey&facetLimit=100",
-  "min_confidence": 90
+  "min_confidence": 90,
+  "min_total_records": 500,
+  "widen_m": [25000.0, 75000.0]
  }
 }

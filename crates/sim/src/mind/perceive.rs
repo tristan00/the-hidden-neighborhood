@@ -60,6 +60,10 @@ pub fn think(sim: &mut Sim, i: usize, extra: &[Light]) {
                             rallied = true;
                         }
                         rally = Some((n.p, now + kd.rally_s));
+                        if let Some(tid) = n.threat {
+                            let e = aware.entry(tid).or_insert(0.0);
+                            *e = e.max(kd.alarm_aware);
+                        }
                     }
                     _ => {}
                 }
@@ -105,6 +109,8 @@ fn feared(sim: &Sim, i: usize) -> Option<(usize, f64)> {
     let me = &sim.agents[i];
     let th = &def().threat;
     let kd = kingdom::def();
+    let mut my_eff: Option<f64> = None;
+    let eff = |slot: &mut Option<f64>| *slot.get_or_insert_with(|| me.body.t.mass * kingdom::pack_factor(sim, i));
     me.mind
         .aware
         .iter()
@@ -118,14 +124,14 @@ fn feared(sim: &Sim, i: usize) -> Option<(usize, f64)> {
             let d = geom::dist(me.body.p, o.body.p);
             let person = o.body.t.kind == PERSON;
             let pet = o.role == "dog" || o.role == "cat";
-            let pet_scary = pet && d <= th.pet_m && me.body.t.mass < o.body.t.mass * kd.bold_mass_ratio;
+            let pet_scary = pet && d <= th.pet_m && eff(&mut my_eff) < o.body.t.mass * kd.bold_mass_ratio;
             let predator = d <= kd.predator_m && is_predator(o, me);
             let rival_scary = d <= kd.predator_m
                 && me.kingdom.is_some()
                 && o.kingdom.is_some()
                 && me.kingdom != o.kingdom
                 && me.mind.nerve < kd.flee_nerve
-                && o.body.t.mass > me.body.t.mass;
+                && o.body.t.mass * kingdom::pack_factor(sim, j) > eff(&mut my_eff);
             ((person && d <= me.body.t.flight) || pet_scary || predator || rival_scary).then_some((j, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -142,10 +148,13 @@ fn fear(sim: &mut Sim, i: usize, now: f64) {
             a.mind.rally = None;
             let cornered = d <= th.corner_m && a.body.t.defence != "flee";
             if cornered && now >= a.mind.defence_until {
-                a.mind.defence_until = now + th.defence_s;
+                if !kingdom::trigger_defence(sim, i) {
+                    sim.agents[i].mind.defence_until = now + th.defence_s;
+                }
             }
             // the kingdom remembers where it was frightened
-            if let (Some(k), Some(Target::Thing(t))) = (a.kingdom, a.mind.target.clone()) {
+            let (ak, atarget) = (sim.agents[i].kingdom, sim.agents[i].mind.target.clone());
+            if let (Some(k), Some(Target::Thing(t))) = (ak, atarget) {
                 kingdom::shun(sim, k, t, now + th.shun_h * crate::clock::Clock::hour_secs());
             }
             if was.is_none() {
@@ -203,11 +212,20 @@ fn reaction(sim: &mut Sim, i: usize, now: f64) {
             {
                 return false;
             }
-            if r.own_turf && (me.kingdom.is_none() || kingdom::kingdom_at(&sim.layer, o.body.p) != me.kingdom) {
+            if r.own_turf && (me.kingdom.is_none() || kingdom::controller_at(sim, o.body.p) != me.kingdom) {
                 return false;
             }
-            if r.does == "chase" && r.relation.as_deref() == Some("rival_kingdom") && (me.body.t.mass < o.body.t.mass * kd.challenge_mass_ratio || me.mind.nerve < kd.flee_nerve) {
-                return false;
+            if r.does == "chase" && r.relation.as_deref() == Some("rival_kingdom") {
+                // do not farm a rival who is already beaten/fleeing, sheltering in its own den, or dead
+                let j = *id as usize;
+                if o.vitals.health <= 0.0 || o.mind.threat.is_some() || now < o.mind.hide_until || kingdom::at_friendly_den(sim, j) {
+                    return false;
+                }
+                let my_eff = me.body.t.mass * kingdom::pack_factor(sim, i);
+                let other_eff = o.body.t.mass * kingdom::pack_factor(sim, j);
+                if my_eff < other_eff * kd.challenge_mass_ratio || me.mind.nerve < kd.flee_nerve {
+                    return false;
+                }
             }
             if r.does == "greet" && r.relation.as_deref() == Some("same_kingdom") && (now < me.mind.greet_until || now < o.mind.greet_until) {
                 return false;

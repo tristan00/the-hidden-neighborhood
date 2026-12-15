@@ -19,6 +19,12 @@ pub struct NeedsDef {
     pub recover: f64,
     pub heal_per_day: f64,
     pub drink: f64,
+    pub starve_at: f64,
+    pub starve_hurt_per_day: f64,
+    pub dehydrate_hurt_per_day: f64,
+    pub hungry_recover_mult: f64,
+    pub den_heal_mult: f64,
+    pub den_nerve_mult: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,13 +53,22 @@ impl Vitals {
         Vitals { hunger, thirst, ..Vitals::default() }
     }
 
-    pub fn step(&mut self, dt: f64, gait: Gait) {
+    pub fn step(&mut self, dt: f64, gait: Gait, at_den: bool, live: bool) {
         let n = &def().needs;
         let day = Clock::day_secs();
         self.hunger = (self.hunger + dt / day).min(1.0);
         self.thirst = (self.thirst + dt * n.thirst_per_day / day).min(1.0);
-        self.stamina = if gait == Gait::Run { (self.stamina - n.run_drain * dt).max(0.0) } else { (self.stamina + n.recover * dt).min(1.0) };
-        self.health = (self.health + dt * n.heal_per_day / day).min(1.0);
+        let starving = self.hunger >= n.starve_at;
+        let dehydrated = self.thirst >= n.starve_at;
+        let rec_mult = if starving || dehydrated { n.hungry_recover_mult } else { 1.0 };
+        self.stamina = if gait == Gait::Run { (self.stamina - n.run_drain * dt).max(0.0) } else { (self.stamina + n.recover * rec_mult * dt).min(1.0) };
+        if live && (starving || dehydrated) {
+            let drain = (if starving { n.starve_hurt_per_day } else { 0.0 }) + (if dehydrated { n.dehydrate_hurt_per_day } else { 0.0 });
+            self.health = (self.health - dt * drain / day).max(0.0);
+        } else {
+            let heal_mult = if at_den { n.den_heal_mult } else { 1.0 };
+            self.health = (self.health + dt * n.heal_per_day * heal_mult / day).min(1.0);
+        }
     }
 
     /// eat `kcal`: hunger falls by the share of the day's need it covers

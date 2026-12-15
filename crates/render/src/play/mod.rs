@@ -44,9 +44,10 @@ use std::sync::Arc;
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PlayDef {
-    /// the body the player plays and its age
+    /// the body the player plays and its age (person vs wild animal)
     pub player_kind: String,
     pub player_age: f64,
+    pub player_animal_age: f64,
     /// the run's seed
     pub seed: u64,
     /// sim seconds per real second on the keys 0, 1, 2, ...
@@ -113,6 +114,10 @@ pub struct PlayDef {
     pub cue_mark_rival: [u8; 3],
     pub mark_ring: f64,
     pub mark_reach: f64,
+    pub cue_seat_ally: [u8; 3],
+    pub cue_seat_rival: [u8; 3],
+    pub seat_ring: f64,
+    pub seat_reach: f64,
     pub strike_does: Vec<String>,
     /// the explored map: radius explored round the player (m), cell (m), the grey over the rest,
     /// the most icons and their glyphs
@@ -123,6 +128,8 @@ pub struct PlayDef {
     pub icon_goal: String,
     pub icon_follow: String,
     pub icon_view: String,
+    pub icon_seat: String,
+    pub icon_rival_seat: String,
     /// the reach overlay: plate radius and lift (m), the dimming of what is not reached, the colour
     /// of each kind of route node
     pub reach_plate: f32,
@@ -213,7 +220,8 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
         boot::cap_residents(&mut layer, n);
     }
     let kind = boot.kind.clone().unwrap_or_else(|| d.player_kind.clone());
-    let player = Spawn { kind, at: [cam.x, cam.y], age: d.player_age, name: d.player_name.clone(), ..Default::default() };
+    let age = if kind == sim::mind::traits::PERSON { d.player_age } else { d.player_animal_age };
+    let player = Spawn { kind, at: [cam.x, cam.y], age, name: d.player_name.clone(), ..Default::default() };
     let base = boot.scenario()?.unwrap_or_else(|| Spec { start: stamp(t.year, t.day, t.minutes_utc), weather: air.map(|air_c| Weather { air_c, rain }), ..Default::default() });
     let spec = Spec { seed: boot.seed.unwrap_or(d.seed), player: Some(player), ..base };
     let mut explored = explore::Explored::new(map.meta.half_size, d.explore_cell);
@@ -471,13 +479,15 @@ fn readout(play: Res<Play>, defs: Res<Defs>, plan: Option<Res<Plan>>, mut q: Que
         let a = &s.agents[i];
         let place = sim::act::place(s, i);
         lines.push(if play.sneaking { format!("{place} · sneaking") } else { place.to_string() });
-        let turf = sim::kingdom::turf_label(&s.layer, a.body.p, a.kingdom);
+        let turf = sim::kingdom::turf_label(s, a.body.p, a.kingdom);
         if !turf.is_empty() {
             lines.push(turf);
         }
         if let Some(k) = a.kingdom.filter(|&k| k < s.kingdoms.len()) {
             let st = &s.kingdoms[k];
-            lines.push(format!("kingdom {} · standing {} · stash {}", sim::kingdom::name_of(&s.layer, k), st.influence, st.stash));
+            let rank = sim::kingdom::rank_of(s, k);
+            let marks = sim::kingdom::active_marks_of(s, k);
+            lines.push(format!("kingdom {} · #{rank} (standing {}) · stash {} · marks {marks}", sim::kingdom::name_of(&s.layer, k), st.influence, st.stash));
         }
     }
     if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
