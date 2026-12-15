@@ -16,6 +16,7 @@ use geo::MultiPolygon;
 use map::gx;
 use map::layers::{InnerWall, Interior, Room};
 use map::schema::{Building, Pt};
+use rayon::prelude::*;
 use std::collections::BTreeSet;
 
 pub const NAME: &str = "interior/rooms";
@@ -40,17 +41,41 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let d = Def::load()?;
     let fp = FloorPlans::load()?;
     let sd: stairs::Def = super::connect::Def::load()?.stair;
+    let levels_def = super::levels::Def::load()?;
     let p = params(&d, &fp)?;
-    let mut t = Tally::default();
     let mut its = std::mem::take(&mut c.map.interiors);
-    let drives: Vec<MultiPolygon> = c.map.surfaces.iter().filter(|s| s.filled_by.is_empty() && d.garage.drive.contains(&s.kind)).map(|s| gx::poly_of(&s.rings)).collect();
+    let drives: Vec<([f64; 4], MultiPolygon)> = c
+        .map
+        .surfaces
+        .iter()
+        .filter(|s| s.filled_by.is_empty() && d.garage.drive.contains(&s.kind))
+        .map(|s| {
+            let poly = gx::poly_of(&s.rings);
+            (geom::bbox(&poly), poly)
+        })
+        .collect();
     // a lot whose garage stands apart has its car there: no garage inside its house
     let detached: std::collections::BTreeSet<usize> = c.map.lots.iter().filter(|l| l.buildings.iter().any(|k| c.map.buildings.get(*k).is_some_and(|g| d.layout_of(g).0 == d.garage.detached))).flat_map(|l| l.buildings.iter().copied()).collect();
-    for it in &mut its {
-        let b = &c.map.buildings[it.building];
-        let Some(f) = Frame::of(b) else { continue };
-        let drive = if detached.contains(&it.building) { None } else { drive_at(b, &drives, d.garage.reach) }.map(|(q, n)| (f.local(q), [n[0] * f.u[0] + n[1] * f.u[1], n[0] * f.v[0] + n[1] * f.v[1]]));
-        plan_building(it, b, &f, drive, &d, &fp, &sd, &p, &mut t)?;
+    let buildings = &c.map.buildings;
+    let tallies: Vec<Tally> = its
+        .par_iter_mut()
+        .map(|it| -> Result<Tally> {
+            let mut t = Tally::default();
+            let b = &buildings[it.building];
+            let Some(f) = Frame::of(b) else { return Ok(t) };
+            let drive = if detached.contains(&it.building) { None } else { drive_at(b, &drives, d.garage.reach) }.map(|(q, n)| (f.local(q), [n[0] * f.u[0] + n[1] * f.u[1], n[0] * f.v[0] + n[1] * f.v[1]]));
+            plan_building(it, b, &f, drive, &d, &fp, &sd, &levels_def, &p, &mut t)?;
+            Ok(t)
+        })
+        .collect::<Result<_>>()?;
+    let mut t = Tally::default();
+    for x in tallies {
+        t.rooms += x.rooms;
+        t.dwellings += x.dwellings;
+        t.left += x.left;
+        t.cores += x.cores;
+        t.no_access += x.no_access;
+        t.garages += x.garages;
     }
     c.map.interiors = its;
     c.ledger.infer("interiors: rooms (fill/interior/rooms)", t.rooms);
@@ -67,9 +92,8 @@ pub fn run(c: &mut Ctx) -> Result<()> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, Pt)>, d: &Def, fp: &FloorPlans, sd: &stairs::Def, p: &Params, t: &mut Tally) -> Result<()> {
+fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, Pt)>, d: &Def, fp: &FloorPlans, sd: &stairs::Def, levels_def: &super::levels::Def, p: &Params, t: &mut Tally) -> Result<()> {
     let (_, layout) = d.layout_of(b);
-    let levels_def = super::levels::Def::load()?;
     // rooms lit from one side are kept within a multiple of the storey's clear height deep
     let tall = it.levels.iter().filter(|l| l.kind == "storey").map(|l| l.height).fold(0.0, f64::max);
     let p = &Params { max_depth: d.max_depth_per_height * tall, ..*p };
@@ -188,17 +212,27 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
 
 /// where a mapped drive meets a building's outer wall: the wall point nearest the drive and the
 /// wall's inward normal
-fn drive_at(b: &Building, drives: &[MultiPolygon], reach: f64) -> Option<(Pt, Pt)> {
+fn drive_at(b: &Building, drives: &[([f64; 4], MultiPolygon)], reach: f64) -> Option<(Pt, Pt)> {
     let ring: Vec<gx::P> = b.rings.first()?.iter().map(|q| gx::P { x: q[0], y: q[1] }).collect();
     if ring.len() < 4 {
         return None;
+    }
+    let (mut bx0, mut by0, mut bx1, mut by1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for q in &ring {
+        bx0 = bx0.min(q.x);
+        by0 = by0.min(q.y);
+        bx1 = bx1.max(q.x);
+        by1 = by1.max(q.y);
     }
     let n = (ring.len() - 1) as f64;
     let ctr = ring[..ring.len() - 1].iter().fold(gx::P { x: 0.0, y: 0.0 }, |s, q| gx::add(s, gx::mul(*q, 1.0 / n)));
     // the drive's corners within reach of the wall, on the wall nearest them: the garage stands
     // across the middle of where they meet it
     let mut near: Vec<(f64, gx::P, usize)> = vec![];
-    for dr in drives {
+    for (db, dr) in drives {
+        if db[2] + reach < bx0 || db[0] - reach > bx1 || db[3] + reach < by0 || db[1] - reach > by1 {
+            continue;
+        }
         for q in dr.0.iter().flat_map(|p| p.exterior().0.iter()) {
             let (on, _, edge) = gx::line_closest(*q, &ring);
             let dist = gx::dist(on, *q);
@@ -235,16 +269,14 @@ fn units_on(b: &Building, storeys: usize, cap: f64, fp: &FloorPlans) -> usize {
     }
 }
 
-/// where a dwelling's door is: the middle of the longest stretch of its edge along the shared halls
-fn door_of(unit: &MultiPolygon, shared: &MultiPolygon, p: &Params) -> Option<Pt> {
-    use geo::algorithm::buffer::{BufferStyle, LineJoin};
-    use geo::{BooleanOps, Buffer, Euclidean, Length, InterpolatableLine, MultiLineString};
-    if shared.0.is_empty() {
+/// where a dwelling's door is: the middle of the longest stretch of its edge along the pre-buffered shared halls
+fn door_of(unit: &MultiPolygon, shared_near: &MultiPolygon) -> Option<Pt> {
+    use geo::{BooleanOps, Euclidean, InterpolatableLine, Length, MultiLineString};
+    if shared_near.0.is_empty() {
         return None;
     }
-    let near = shared.buffer_with_style(BufferStyle::new(p.sliver / 2.0).line_join(LineJoin::Bevel));
     let edge = MultiLineString(unit.0.iter().map(|q| q.exterior().clone()).collect());
-    let along = near.clip(&edge, false);
+    let along = shared_near.clip(&edge, false);
     let best = along.0.iter().max_by(|a, c| Euclidean.length(*a).total_cmp(&Euclidean.length(*c)))?;
     let m = best.point_at_ratio_from_start(&Euclidean, 0.5)?;
     Some([m.x(), m.y()])
@@ -252,7 +284,14 @@ fn door_of(unit: &MultiPolygon, shared: &MultiPolygon, p: &Params) -> Option<Pt>
 
 /// each dwelling piece of a storey of flats cut into its rooms, entered from the shared halls
 fn units(pieces: Vec<Piece>, b: &Building, d: &Def, fp: &FloorPlans, p: &Params, t: &mut Tally) -> Result<Vec<Piece>> {
+    use geo::algorithm::buffer::{BufferStyle, LineJoin};
+    use geo::Buffer;
     let shared = gx::union_all(&pieces.iter().filter(|pc| pc.unit.is_none()).map(|pc| pc.poly.clone()).collect::<Vec<_>>());
+    let shared_near = if shared.0.is_empty() {
+        MultiPolygon(vec![])
+    } else {
+        shared.buffer_with_style(BufferStyle::new(p.sliver / 2.0).line_join(LineJoin::Bevel))
+    };
     let mut out = vec![];
     for pc in pieces {
         if pc.kind != "unit" {
@@ -260,7 +299,7 @@ fn units(pieces: Vec<Piece>, b: &Building, d: &Def, fp: &FloorPlans, p: &Params,
             continue;
         }
         let u = pc.unit.unwrap_or_default();
-        let e = door_of(&pc.poly, &shared, p).unwrap_or_else(|| {
+        let e = door_of(&pc.poly, &shared_near).unwrap_or_else(|| {
             let bb = geom::bbox(&pc.poly);
             [(bb[0] + bb[2]) / 2.0, bb[1]]
         });
@@ -280,7 +319,14 @@ pub(super) fn walls(rooms: &[Room], outline: &MultiPolygon) -> Vec<[Pt; 2]> {
     let tol = 1.0 / map::units::decimal_scale(gx::gd().decimals);
     let rings: Vec<&Vec<Pt>> = rooms.iter().flat_map(|r| r.rings.iter()).collect();
     let corners: Vec<Pt> = rings.iter().flat_map(|r| r.iter().copied()).collect();
-    let border: Vec<Vec<gx::P>> = gx::rings_of(outline).iter().map(|r| r.iter().map(|p| gx::P { x: p[0], y: p[1] }).collect()).collect();
+    let border: Vec<([f64; 4], Vec<gx::P>)> = gx::rings_of(outline)
+        .iter()
+        .map(|r| {
+            let pts: Vec<gx::P> = r.iter().map(|p| gx::P { x: p[0], y: p[1] }).collect();
+            let bb = pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]);
+            (bb, pts)
+        })
+        .collect();
     let key = |p: Pt| ((p[0] / tol).round() as i64, (p[1] / tol).round() as i64);
     let mut seen = BTreeSet::new();
     let mut out = vec![];
@@ -291,12 +337,17 @@ pub(super) fn walls(rooms: &[Room], outline: &MultiPolygon) -> Vec<[Pt; 2]> {
             if l <= tol {
                 continue;
             }
+            let (ex0, ex1) = (a.x.min(b.x) - tol, a.x.max(b.x) + tol);
+            let (ey0, ey1) = (a.y.min(b.y) - tol, a.y.max(b.y) + tol);
             let mut ts: Vec<f64> = corners
                 .iter()
                 .filter_map(|c| {
+                    if c[0] < ex0 || c[0] > ex1 || c[1] < ey0 || c[1] > ey1 {
+                        return None;
+                    }
                     let q = gx::P { x: c[0], y: c[1] };
-                    let (_, t) = gx::seg_closest(q, a, b);
-                    (gx::seg_dist(q, a, b) < tol && t * l > tol && (1.0 - t) * l > tol).then_some(t)
+                    let (on, t) = gx::seg_closest(q, a, b);
+                    (gx::dist(q, on) < tol && t * l > tol && (1.0 - t) * l > tol).then_some(t)
                 })
                 .collect();
             ts.push(0.0);
@@ -308,7 +359,7 @@ pub(super) fn walls(rooms: &[Room], outline: &MultiPolygon) -> Vec<[Pt; 2]> {
                     continue;
                 }
                 let m = gx::lerp(p, q, 0.5);
-                if border.iter().any(|ring| gx::line_dist(m, ring) < tol) {
+                if border.iter().any(|(bb, ring)| m.x >= bb[0] - tol && m.x <= bb[2] + tol && m.y >= bb[1] - tol && m.y <= bb[3] + tol && gx::line_dist(m, ring) < tol) {
                     continue;
                 }
                 let (kp, kq) = (key([p.x, p.y]), key([q.x, q.y]));

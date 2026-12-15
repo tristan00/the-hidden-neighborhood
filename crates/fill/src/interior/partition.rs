@@ -183,11 +183,29 @@ fn wings(floor: &MultiPolygon, p: &Params) -> Option<Vec<MultiPolygon>> {
         return None;
     }
     let b = bbox(floor);
+    let floor_area = area(floor);
+    let min_wing_area = p.depth * p.depth;
     let mut best: Option<(f64, Vec<MultiPolygon>)> = None;
-    for c in floor.0.iter().flat_map(|q| q.exterior().0.iter().chain(q.interiors().iter().flat_map(|r| r.0.iter()))) {
-        for axis in 0..2 {
-            let v = if axis == 0 { c.x } else { c.y };
-            if v - b[axis] < p.sliver || b[axis + 2] - v < p.sliver {
+    // step candidate cuts by at least `p.sliver` (cuts closer than a sliver cannot separate distinct
+    // wings and would otherwise trigger thousands of boolean clips on dense/curved footprints)
+    let min_step = p.sliver.max(gx::gd().eps_len);
+    for axis in 0..2 {
+        let mut cuts: Vec<f64> = floor
+            .0
+            .iter()
+            .flat_map(|q| q.exterior().0.iter().chain(q.interiors().iter().flat_map(|r| r.0.iter())))
+            .map(|c| if axis == 0 { c.x } else { c.y })
+            .filter(|&v| v - b[axis] >= p.depth && b[axis + 2] - v >= p.depth)
+            .collect();
+        cuts.sort_by(f64::total_cmp);
+        let mut prev = f64::NEG_INFINITY;
+        for v in cuts {
+            if v - prev < min_step {
+                continue;
+            }
+            prev = v;
+            let a_lo = super::geom::area_below(floor, axis, v);
+            if a_lo < min_wing_area || floor_area - a_lo < min_wing_area {
                 continue;
             }
             let parts: Vec<MultiPolygon> = [band(floor, axis, -INF, v), band(floor, axis, v, INF)].into_iter().flat_map(|m| m.0.into_iter().map(gx::mp)).collect();
@@ -199,7 +217,7 @@ fn wings(floor: &MultiPolygon, p: &Params) -> Option<Vec<MultiPolygon>> {
             if parts.iter().any(thin) {
                 continue;
             }
-            let score = parts.iter().map(|m| area(m) * fill(m)).sum::<f64>() / area(floor);
+            let score = parts.iter().map(|m| area(m) * fill(m)).sum::<f64>() / floor_area;
             if score > own && best.as_ref().is_none_or(|(s, _)| score > *s) {
                 best = Some((score, parts));
             }

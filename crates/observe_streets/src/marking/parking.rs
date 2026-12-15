@@ -69,7 +69,12 @@ struct Stall {
 
 pub fn run(w: &mut World, md: &MDef, depth: &BTreeMap<String, f64>, rgb: &dyn Fn(P) -> Option<[f64; 3]>, out: &mut Vec<Marking>) {
     let d = &md.parking;
-    let areas: Vec<geo::MultiPolygon> = d.area_kinds.iter().flat_map(|k| w.facts.get(k).iter().filter_map(|c| c.area().cloned()).collect::<Vec<_>>()).collect();
+    let areas: Vec<(Option<geo::Rect>, geo::MultiPolygon)> = d
+        .area_kinds
+        .iter()
+        .flat_map(|k| w.facts.get(k).iter().filter_map(|c| c.area().cloned()).collect::<Vec<_>>())
+        .map(|a| (geo::BoundingRect::bounding_rect(&a), a))
+        .collect();
     let cars = w.raster(&d.cars.raster).and_then(|r| Some((r.clone(), r.band(&d.cars.band)?, d.cars.classes.iter().position(|c| *c == d.cars.car)? as f32)));
     // the depth halfway between a parallel and an angled row
     let (par, ang) = (depth.get("parallel").copied().unwrap_or_default(), depth.get("diagonal").copied().unwrap_or_default());
@@ -91,14 +96,23 @@ pub fn run(w: &mut World, md: &MDef, depth: &BTreeMap<String, f64>, rgb: &dyn Fn
                 // a mapped area along the kerb: its depth across it at each station
                 let mut deps = vec![];
                 let mut inside = 0;
-                for k in 0..=n {
-                    let (p, t) = at(k);
-                    let nn = gx::mul(gx::perp(t), sg);
+                if !areas.is_empty() {
                     let probe: Vec<f64> = (0..=(2.0 * d.max_depth / d.probe) as usize).map(|i| e.hw[s] - d.max_depth + i as f64 * d.probe).collect();
-                    let hit: Vec<f64> = probe.iter().copied().filter(|o| areas.iter().any(|a| a.contains(&geo::Point(gx::add(p, gx::mul(nn, *o)))))).collect();
-                    if let (Some(lo), Some(hi)) = (hit.first(), hit.last()) {
-                        deps.push(hi - lo);
-                        inside += (*lo < e.hw[s]) as usize;
+                    for k in 0..=n {
+                        let (p, t) = at(k);
+                        let nn = gx::mul(gx::perp(t), sg);
+                        let hit: Vec<f64> = probe
+                            .iter()
+                            .copied()
+                            .filter(|o| {
+                                let q = gx::add(p, gx::mul(nn, *o));
+                                areas.iter().any(|(bb, a)| bb.is_some_and(|r| q.x >= r.min().x && q.x <= r.max().x && q.y >= r.min().y && q.y <= r.max().y) && a.contains(&geo::Point(q)))
+                            })
+                            .collect();
+                        if let (Some(lo), Some(hi)) = (hit.first(), hit.last()) {
+                            deps.push(hi - lo);
+                            inside += (*lo < e.hw[s]) as usize;
+                        }
                     }
                 }
                 if deps.len() as f64 >= d.share * (n + 1) as f64 {
@@ -150,7 +164,7 @@ pub fn run(w: &mut World, md: &MDef, depth: &BTreeMap<String, f64>, rgb: &dyn Fn
     w.ledger.infer("parking-lane edge lines with no paint seen", edge_lines.1);
     // stall lines in car parks
     let mut stalls = 0;
-    for a in &areas {
+    for (_, a) in &areas {
         if a.unsigned_area() > d.stall.max_area || !w.in_bounds(geo::Centroid::centroid(a).map(|c| c.0).unwrap_or_default()) {
             continue;
         }

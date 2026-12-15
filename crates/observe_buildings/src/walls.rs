@@ -95,7 +95,8 @@ pub fn attached_groups(polys: &[geo::MultiPolygon], touch: f64, shared_min: f64)
         }
         r
     }
-    let grown: Vec<geo::MultiPolygon> = polys.iter().map(|p| geo::Buffer::buffer(p, touch)).collect();
+    use rayon::prelude::*;
+    let grown: Vec<geo::MultiPolygon> = polys.par_iter().map(|p| geo::Buffer::buffer(p, touch)).collect();
     let boxes: Vec<Option<geo::Rect>> = grown.iter().map(|g| g.bounding_rect()).collect();
     for i in 0..polys.len() {
         for j in i + 1..polys.len() {

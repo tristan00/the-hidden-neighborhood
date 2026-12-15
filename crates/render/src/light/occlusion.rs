@@ -64,7 +64,7 @@ pub fn raster(solids: &[&Mesh], cell: f64) -> Option<Raster> {
             for i in 0..=n {
                 for j in 0..=n - i {
                     let (s, u) = (i as f64 / n as f64, j as f64 / n as f64);
-                    let p: Vec<f64> = (0..3).map(|k| a[k] + s * (b[k] - a[k]) + u * (c[k] - a[k])).collect();
+                    let p = [a[0] + s * (b[0] - a[0]) + u * (c[0] - a[0]), a[1] + s * (b[1] - a[1]) + u * (c[1] - a[1]), a[2] + s * (b[2] - a[2]) + u * (c[2] - a[2])];
                     let (ci, cj) = (((p[0] - r.x0) / cell) as usize, ((p[1] - r.y0) / cell) as usize);
                     let at = cj.min(ny - 1) * nx + ci.min(nx - 1);
                     r.z[at] = r.z[at].max(p[2] as f32);
@@ -88,9 +88,10 @@ pub fn sky_seen(r: &Raster, p: [f64; 3], n: [f64; 3], d: &OcclusionDef) -> f64 {
         let cos_off = (1.0 - sin_off * sin_off).sqrt();
         for k in 0..d.bearings {
             let a = TAU * (k as f64 + 0.5) / d.bearings as f64;
-            let dir: Vec<f64> = (0..3).map(|i| t[i] * sin_off * a.cos() + b[i] * sin_off * a.sin() + n[i] * cos_off).collect();
+            let (sa, ca) = (sin_off * a.sin(), sin_off * a.cos());
+            let dir = [t[0] * ca + b[0] * sa + n[0] * cos_off, t[1] * ca + b[1] * sa + n[1] * cos_off, t[2] * ca + b[2] * sa + n[2] * cos_off];
             all += 1.0;
-            if dir[2] <= 0.0 || !blocked(r, start, &dir, d) {
+            if dir[2] <= 0.0 || !blocked(r, start, dir, d) {
                 open += 1.0;
             }
         }
@@ -102,7 +103,7 @@ pub fn sky_seen(r: &Raster, p: [f64; 3], n: [f64; 3], d: &OcclusionDef) -> f64 {
     }
 }
 
-fn blocked(r: &Raster, s: [f64; 3], dir: &[f64], d: &OcclusionDef) -> bool {
+fn blocked(r: &Raster, s: [f64; 3], dir: [f64; 3], d: &OcclusionDef) -> bool {
     let mut t = d.cell;
     while t <= d.reach {
         let q = [s[0] + dir[0] * t, s[1] + dir[1] * t, s[2] + dir[2] * t];

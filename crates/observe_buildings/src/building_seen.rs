@@ -125,13 +125,13 @@ struct Small {
 
 /// multi-source breadth-first split of a part's cells among its cores
 fn split(mask: &Mask, part: &[usize], erode: f64, min_core: f64) -> Vec<Vec<usize>> {
-    let one = Mask::from_cells(mask, part);
+    let (one, i0, j0) = Mask::crop(mask, part, 1);
     let core = one.shrink(erode);
     let cores: Vec<Vec<usize>> = core.parts().into_iter().filter(|c| c.len() as f64 * mask.cell * mask.cell >= min_core).collect();
     if cores.len() < 2 {
         return vec![part.to_vec()];
     }
-    let mut label = vec![usize::MAX; mask.v.len()];
+    let mut label = vec![usize::MAX; one.v.len()];
     let mut q = VecDeque::new();
     for (l, c) in cores.iter().enumerate() {
         for &k in c {
@@ -140,21 +140,26 @@ fn split(mask: &Mask, part: &[usize], erode: f64, min_core: f64) -> Vec<Vec<usiz
         }
     }
     while let Some(k) = q.pop_front() {
-        let (i, j) = (k % mask.nx, k / mask.nx);
-        let mut nb = vec![];
+        let (i, j) = (k % one.nx, k / one.nx);
+        let mut nb = [0usize; 4];
+        let mut nn = 0;
         if i > 0 {
-            nb.push(k - 1);
+            nb[nn] = k - 1;
+            nn += 1;
         }
-        if i + 1 < mask.nx {
-            nb.push(k + 1);
+        if i + 1 < one.nx {
+            nb[nn] = k + 1;
+            nn += 1;
         }
         if j > 0 {
-            nb.push(k - mask.nx);
+            nb[nn] = k - one.nx;
+            nn += 1;
         }
-        if j + 1 < mask.ny {
-            nb.push(k + mask.nx);
+        if j + 1 < one.ny {
+            nb[nn] = k + one.nx;
+            nn += 1;
         }
-        for n in nb {
+        for &n in &nb[..nn] {
             if one.v[n] && label[n] == usize::MAX {
                 label[n] = label[k];
                 q.push_back(n);
@@ -163,8 +168,9 @@ fn split(mask: &Mask, part: &[usize], erode: f64, min_core: f64) -> Vec<Vec<usiz
     }
     let mut out = vec![vec![]; cores.len()];
     for &k in part {
-        if label[k] != usize::MAX {
-            out[label[k]].push(k);
+        let lk = (k / mask.nx - j0) * one.nx + (k % mask.nx - i0);
+        if label[lk] != usize::MAX {
+            out[label[lk]].push(k);
         }
     }
     out
@@ -274,7 +280,7 @@ pub fn run(w: &mut World) -> Result<()> {
         splits += pieces.len() - 1;
         for piece in pieces {
             k += 1;
-            let poly = Mask::from_cells(&roof, &piece).polys(d.simplify);
+            let poly = Mask::cells_polys(&roof, &piece, d.simplify);
             if poly.unsigned_area() < d.min_area {
                 continue;
             }

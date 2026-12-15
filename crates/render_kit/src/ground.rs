@@ -4,17 +4,24 @@
 
 use crate::plane::clip3;
 use crate::{Pt, P3};
+use std::sync::Arc;
 
 /// ground heights at the nodes of a square grid: flat on the two triangles of each cell, split
 /// from its south-west to its north-east corner; z runs along x first, south row first
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Grid {
     pub cell: f64,
     pub x0: f64,
     pub y0: f64,
     pub nx: usize,
     pub ny: usize,
-    pub z: Vec<f32>,
+    pub z: Arc<[f32]>,
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        Grid { cell: 0.0, x0: 0.0, y0: 0.0, nx: 0, ny: 0, z: Arc::from([]) }
+    }
 }
 
 impl Grid {
@@ -47,7 +54,12 @@ impl Grid {
             [-gx, -gy, 1.0]
         };
         let (n00, n10, n01, n11) = (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
-        let n: Vec<f64> = (0..3).map(|k| n00[k] * (1.0 - u) * (1.0 - v) + n10[k] * u * (1.0 - v) + n01[k] * (1.0 - u) * v + n11[k] * u * v).collect();
+        let (w00, w10, w01, w11) = ((1.0 - u) * (1.0 - v), u * (1.0 - v), (1.0 - u) * v, u * v);
+        let n = [
+            n00[0] * w00 + n10[0] * w10 + n01[0] * w01 + n11[0] * w11,
+            n00[1] * w00 + n10[1] * w10 + n01[1] * w01 + n11[1] * w11,
+            n00[2] * w00 + n10[2] * w10 + n01[2] * w01 + n11[2] * w11,
+        ];
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         [n[0] / l, n[1] / l, n[2] / l]
     }

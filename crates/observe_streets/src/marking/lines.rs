@@ -84,7 +84,8 @@ enum Paint {
     White,
 }
 
-pub fn run(w: &mut World, d: &Def, rgb: &dyn Fn(P) -> Option<[f64; 3]>, pixel: f64, out: &mut Vec<Marking>) {
+pub fn run(w: &mut World, d: &Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync), pixel: f64, out: &mut Vec<Marking>) {
+    use rayon::prelude::*;
     let cont_cos = d.continue_turn.to_radians().cos();
     let hidden_at = |p: P| w.cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| map::claims::matches(Some(k), &d.hidden));
     // centrelines of every edge, to tell junctions: a station is in a junction when another
@@ -93,15 +94,19 @@ pub fn run(w: &mut World, d: &Def, rgb: &dyn Fn(P) -> Option<[f64; 3]>, pixel: f
     for (i, e) in w.net.edges.iter().enumerate() {
         centre.add_line(&e.pts, i);
     }
-    let edges = w.net.edges.clone();
-    let reach = w.net.edges.iter().map(|e| e.hw[0].max(e.hw[1])).fold(0.0, f64::max);
-    let (mut yellow_n, mut white_n, mut edges_read, mut hidden_n) = (0, 0, 0, 0);
-    for (ei, e) in edges.iter().enumerate() {
-        let total = gx::length(&e.pts);
-        // a street with no traffic lanes has no lane paint
-        if e.shared || total < 2.0 * d.end_skip + d.step * d.min_stations as f64 || w.map.streets[e.street].attrs.get("lane_markings").is_some_and(|v| map::claims::matches(Some(v), &d.no_markings)) {
-            continue;
-        }
+    let edges = &w.net.edges;
+    let reach = edges.iter().map(|e| e.hw[0].max(e.hw[1])).fold(0.0, f64::max);
+    let per_edge: Vec<(Vec<Marking>, usize, usize, usize, usize)> = edges
+        .par_iter()
+        .enumerate()
+        .map(|(ei, e)| {
+            let mut local_out = vec![];
+            let (mut yellow_n, mut white_n, mut edges_read, mut hidden_n) = (0, 0, 0, 0);
+            let total = gx::length(&e.pts);
+            // a street with no traffic lanes has no lane paint
+            if e.shared || total < 2.0 * d.end_skip + d.step * d.min_stations as f64 || w.map.streets[e.street].attrs.get("lane_markings").is_some_and(|v| map::claims::matches(Some(v), &d.no_markings)) {
+                return (local_out, 0, 0, 0, 0);
+            }
         // per station: painted runs (offset, width, paint)
         let mut stations: Vec<Vec<(f64, f64, Paint)>> = vec![];
         let mut at: Vec<f64> = vec![];
@@ -192,9 +197,9 @@ pub fn run(w: &mut World, d: &Def, rgb: &dyn Fn(P) -> Option<[f64; 3]>, pixel: f
             seen_len += d.step;
             seen_at.push(seen_len);
         }
-        if stations.len() < d.min_stations {
-            continue;
-        }
+            if stations.len() < d.min_stations {
+                return (local_out, 0, 0, 0, 0);
+            }
         edges_read += 1;
         // follow each colour's runs along the street
         for paint in [Paint::Yellow, Paint::White] {
@@ -311,12 +316,22 @@ pub fn run(w: &mut World, d: &Def, rgb: &dyn Fn(P) -> Option<[f64; 3]>, pixel: f
                     let inner: Vec<P> = (a..=b).map(|k| { let (p, t) = gx::along(&e.pts, at[k]); gx::add(p, gx::mul(gx::perp(t), offset_at(k))) }).collect();
                     if inner.len() >= 2 {
                         hidden_n += h as usize;
-                        out.push(Marking { kind: kind.into(), line: gx::line_of(&inner), width, dash, color: if paint == Paint::Yellow { "yellow".into() } else { "white".into() }, inferred: h, filled_by: String::new(), attrs: Default::default() });
+                        local_out.push(Marking { kind: kind.into(), line: gx::line_of(&inner), width, dash, color: if paint == Paint::Yellow { "yellow".into() } else { "white".into() }, inferred: h, filled_by: String::new(), attrs: Default::default() });
                     }
                     i = j + 1;
                 }
             }
         }
+        (local_out, yellow_n, white_n, edges_read, hidden_n)
+    })
+    .collect();
+    let (mut yellow_n, mut white_n, mut edges_read, mut hidden_n) = (0, 0, 0, 0);
+    for (m, yn, wn, er, hn) in per_edge {
+        out.extend(m);
+        yellow_n += yn;
+        white_n += wn;
+        edges_read += er;
+        hidden_n += hn;
     }
     w.ledger.observe("street edges read for markings", edges_read);
     w.ledger.infer("marking line pieces continued under crowns", hidden_n);

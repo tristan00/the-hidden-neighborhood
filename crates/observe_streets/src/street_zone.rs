@@ -185,6 +185,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut narrowed = 0;
     let mut walled = 0;
     let (mut kerb_kept, mut stated_cut, mut shared_tight) = (0, 0, 0);
+    let bld_boxes: Vec<Option<geo::Rect>> = w.bld.iter().map(|b| geo::BoundingRect::bounding_rect(&b.poly)).collect();
     for e in edges.iter_mut() {
         let st = &mut w.map.streets[e.street];
         let line = geo::LineString::new(e.pts.clone());
@@ -194,8 +195,8 @@ pub fn run(w: &mut World) -> Result<()> {
         let far = e.outer(0).max(e.outer(1)) + d.wall.reach;
         let lb = geo::BoundingRect::bounding_rect(&line);
         let total_len = gx::length(&e.pts);
-        for b in w.bld.iter() {
-            let near = match (lb, geo::BoundingRect::bounding_rect(&b.poly)) {
+        for (b, bb) in w.bld.iter().zip(&bld_boxes) {
+            let near = match (lb, *bb) {
                 (Some(a), Some(c)) => a.min().x - far <= c.max().x && c.min().x <= a.max().x + far && a.min().y - far <= c.max().y && c.min().y <= a.max().y + far,
                 _ => false,
             };
@@ -303,29 +304,34 @@ pub fn run(w: &mut World) -> Result<()> {
         at.entry(key(e.pts[0], d.node_snap)).or_default().push(ei);
         at.entry(key(*e.pts.last().unwrap(), d.node_snap)).or_default().push(ei);
     }
-    let zone = |off: &dyn Fn(&Edge, usize) -> f64| -> MultiPolygon {
-        let mut parts: Vec<MultiPolygon> = edges.iter().map(|e| gx::strip(&e.pts, off(e, 0), off(e, 1))).collect();
-        for (k, es) in &at {
-            let p = P { x: k.0 as f64 * d.node_snap, y: k.1 as f64 * d.node_snap };
-            let tc_r = tc.iter().find(|q| gx::dist(q.0, p) <= d.node_snap).map(|q| q.1);
-            let is_tc = tc_r.is_some();
-            if es.len() < 2 && !is_tc {
-                continue;
-            }
-            let min_hw = es.iter().map(|&i| edges[i].hw[0].min(edges[i].hw[1])).fold(f64::INFINITY, f64::min);
-            let max_off = es.iter().map(|&i| off(&edges[i], 0).max(off(&edges[i], 1))).fold(0.0, f64::max);
-            let min_off = es.iter().map(|&i| off(&edges[i], 0).min(off(&edges[i], 1))).fold(f64::INFINITY, f64::min);
-            if is_tc && es.len() == 1 {
-                parts.push(geo::Buffer::buffer(&geo::Point(p), tc_r.unwrap_or(d.turning_circle_radius) + (min_off - min_hw)));
-                continue;
-            }
-            // concentric corners: each zone's radius is the curb's plus its own offset from the curb
-            let r = d.curb_ratio * min_hw + (min_off - min_hw);
-            let disc = geo::Buffer::buffer(&geo::Point(p), d.joint_reach * (max_off + r));
-            let local = gx::union_all(&es.iter().map(|&i| gx::strip(&edges[i].pts, off(&edges[i], 0), off(&edges[i], 1))).collect::<Vec<_>>());
-            let joint = gx::union_all(&[local, geo::Buffer::buffer(&geo::Point(p), min_off)]);
-            parts.push(gx::inter(&gx::close(&gx::inter(&joint, &disc), r), &disc));
-        }
+    let at_list: Vec<((i64, i64), Vec<usize>)> = at.into_iter().collect();
+    let zone = |off: &(dyn Fn(&Edge, usize) -> f64 + Sync)| -> MultiPolygon {
+        use rayon::prelude::*;
+        let mut parts: Vec<MultiPolygon> = edges.par_iter().map(|e| gx::strip(&e.pts, off(e, 0), off(e, 1))).collect();
+        let joints: Vec<MultiPolygon> = at_list
+            .par_iter()
+            .filter_map(|(k, es)| {
+                let p = P { x: k.0 as f64 * d.node_snap, y: k.1 as f64 * d.node_snap };
+                let tc_r = tc.iter().find(|q| gx::dist(q.0, p) <= d.node_snap).map(|q| q.1);
+                let is_tc = tc_r.is_some();
+                if es.len() < 2 && !is_tc {
+                    return None;
+                }
+                let min_hw = es.iter().map(|&i| edges[i].hw[0].min(edges[i].hw[1])).fold(f64::INFINITY, f64::min);
+                let max_off = es.iter().map(|&i| off(&edges[i], 0).max(off(&edges[i], 1))).fold(0.0, f64::max);
+                let min_off = es.iter().map(|&i| off(&edges[i], 0).min(off(&edges[i], 1))).fold(f64::INFINITY, f64::min);
+                if is_tc && es.len() == 1 {
+                    return Some(geo::Buffer::buffer(&geo::Point(p), tc_r.unwrap_or(d.turning_circle_radius) + (min_off - min_hw)));
+                }
+                // concentric corners: each zone's radius is the curb's plus its own offset from the curb
+                let r = d.curb_ratio * min_hw + (min_off - min_hw);
+                let disc = geo::Buffer::buffer(&geo::Point(p), d.joint_reach * (max_off + r));
+                let local = gx::union_all(&es.iter().map(|&i| gx::strip(&edges[i].pts, off(&edges[i], 0), off(&edges[i], 1))).collect::<Vec<_>>());
+                let joint = gx::union_all(&[local, geo::Buffer::buffer(&geo::Point(p), min_off)]);
+                Some(gx::inter(&gx::close(&gx::inter(&joint, &disc), r), &disc))
+            })
+            .collect();
+        parts.extend(joints);
         gx::clean(gx::union_all(&parts))
     };
     // (closed by a sliver's width: the union of near-parallel strip pieces can leave a zero-width

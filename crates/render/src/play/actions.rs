@@ -21,12 +21,11 @@ fn slot_command(offered: &[(&'static str, Command, String)], slot: &str) -> Opti
     offered.iter().find(|(s, _, _)| *s == slot).map(|(_, c, _)| c.clone())
 }
 
-/// immediate feedback sound for a player command (sim noises also play bin/lid/vocal sounds)
+/// immediate feedback sound for a player command (sim noises also play bin/lid/vocal/threaten sounds)
 fn action_sound(c: &Command) -> Option<&'static str> {
     match c {
         Command::Eat | Command::Drink => Some("eat"),
         Command::Swipe => Some("swipe"),
-        Command::Threaten => Some("hiss"),
         Command::Greet => Some("chatter"),
         _ => None,
     }
@@ -115,9 +114,11 @@ pub fn load(play: &mut Play, explored: &mut Explored, folder: &std::path::Path, 
     .ok_or_else(|| anyhow::anyhow!("no save in {}", folder.display()))?;
     let text = std::fs::read_to_string(&path)?;
     let s = &play.rec.sim;
-    play.rec = log::resume(s.map.clone(), s.layer.clone(), &play.files, &text)?;
+    play.rec = log::resume(std::sync::Arc::clone(&s.map), s.layer.clone(), &play.files, &text)?;
     play.rec.sim.watch = true;
     explored.load(&path.with_extension(fog_ext));
     play.goal = None;
+    play.noise_at = -1.0;
+    play.step_clock = 0.0;
     Ok(slot)
 }

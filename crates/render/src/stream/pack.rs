@@ -21,18 +21,40 @@ pub struct Vertices {
 
 /// the mesh with each distinct vertex once and the triangles as indices
 pub fn indexed(v: &Vertices) -> Packed {
-    let mut seen: HashMap<Vec<u32>, u32> = HashMap::new();
-    let mut out = Vertices { positions: vec![], normals: vec![], uvs: vec![], tangents: vec![], colours: vec![], wear: vec![] };
-    let mut indices = Vec::with_capacity(v.positions.len());
-    for k in 0..v.positions.len() {
-        let key: Vec<u32> = v.positions[k].iter().chain(&v.normals[k]).chain(&v.uvs[k]).chain(&v.tangents[k]).chain(&v.colours[k]).chain(&v.wear[k]).map(|x| x.to_bits()).collect();
+    let n = v.positions.len();
+    let mut seen: HashMap<[u32; 18], u32> = HashMap::with_capacity(n);
+    let cap = n / 2;
+    let mut out = Vertices {
+        positions: Vec::with_capacity(cap),
+        normals: Vec::with_capacity(cap),
+        uvs: Vec::with_capacity(cap),
+        tangents: Vec::with_capacity(cap),
+        colours: Vec::with_capacity(cap),
+        wear: Vec::with_capacity(cap),
+    };
+    let mut indices = Vec::with_capacity(n);
+    for k in 0..n {
+        let p = v.positions[k];
+        let nm = v.normals[k];
+        let uv = v.uvs[k];
+        let tg = v.tangents[k];
+        let co = v.colours[k];
+        let wr = v.wear[k];
+        let key: [u32; 18] = [
+            p[0].to_bits(), p[1].to_bits(), p[2].to_bits(),
+            nm[0].to_bits(), nm[1].to_bits(), nm[2].to_bits(),
+            uv[0].to_bits(), uv[1].to_bits(),
+            tg[0].to_bits(), tg[1].to_bits(), tg[2].to_bits(), tg[3].to_bits(),
+            co[0].to_bits(), co[1].to_bits(), co[2].to_bits(), co[3].to_bits(),
+            wr[0].to_bits(), wr[1].to_bits(),
+        ];
         let i = *seen.entry(key).or_insert_with(|| {
-            out.positions.push(v.positions[k]);
-            out.normals.push(v.normals[k]);
-            out.uvs.push(v.uvs[k]);
-            out.tangents.push(v.tangents[k]);
-            out.colours.push(v.colours[k]);
-            out.wear.push(v.wear[k]);
+            out.positions.push(p);
+            out.normals.push(nm);
+            out.uvs.push(uv);
+            out.tangents.push(tg);
+            out.colours.push(co);
+            out.wear.push(wr);
             out.positions.len() as u32 - 1
         });
         indices.push(i);

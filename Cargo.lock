@@ -2809,6 +2809,7 @@ dependencies = [
  "anyhow",
  "geo",
  "map",
+ "rayon",
  "serde",
  "serde_json",
  "sources",
@@ -4674,6 +4675,7 @@ dependencies = [
  "geo",
  "map",
  "observe",
+ "rayon",
  "serde",
  "serde_json",
 ]
