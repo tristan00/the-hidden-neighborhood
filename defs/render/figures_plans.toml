@@ -54,9 +54,9 @@ bones = [
   { name = "thigh_l", parent = "root", at = [0, "hip_w", 0] },
   { name = "shin_l", parent = "thigh_l", at = [0, 0, "-thigh"] },
   { name = "foot_l", parent = "shin_l", at = [0, 0, "-shin"], tail = ["foot*0.75", 0, "-ankle"] },
-  { name = "upperarm_l", parent = "chest", at = [0, "shoulder", "trunk*0.3 - head*0.12"] },
-  { name = "forearm_l", parent = "upperarm_l", at = [0, "upper_arm*0.12", "-upper_arm"] },
-  { name = "hand_l", parent = "forearm_l", at = [0, "forearm*0.08", "-forearm"], tail = [0, 0, "-hand"] },
+  { name = "upperarm_l", parent = "chest", at = [0, "shoulder", "trunk*0.3 - head*0.14"] },
+  { name = "forearm_l", parent = "upperarm_l", at = ["upper_arm*0.04", "upper_arm*0.06", "-upper_arm"] },
+  { name = "hand_l", parent = "forearm_l", at = ["forearm*0.12", "-forearm*0.02", "-forearm"], tail = ["hand*0.1", 0, "-hand"] },
 ]
 legs = [
   { upper = "thigh_l", lower = "shin_l", foot = "foot_l", key = "l", bend = 1.0 },
@@ -80,7 +80,7 @@ parts = [
   { bone = "root", r = ["hips*0.95", "waist"], aspect = "waist_aspect", cap = [0.5, 1.0], colour = "skin", material = "figure_skin", tag = "waist" },
   { bone = "spine", r = ["waist", "chest*0.98"], aspect = "chest_aspect", colour = "skin", material = "figure_skin", tag = "belly" },
   { bone = "chest", r = ["chest", "chest*0.8"], aspect = "chest_aspect", colour = "skin", material = "figure_skin", tag = "chest" },
-  { bone = "chest", shape = "ellipsoid", at = [0, 0, "trunk*0.22"], radii = ["chest*0.75", "shoulder*1.05", "head*0.32"], colour = "skin", material = "figure_skin", tag = "chest" },
+  { bone = "chest", shape = "ellipsoid", at = [0, 0, "trunk*0.2"], radii = ["chest*0.78", "shoulder*0.98", "head*0.26"], colour = "skin", material = "figure_skin", tag = "chest" },
   { bone = "neck", r = ["neck_r", "neck_r"], colour = "skin", material = "figure_skin", tag = "neck" },
   { bone = "head", shape = "ellipsoid", at = ["head*0.05", 0, "head*0.5"], radii = ["head*0.43", "head*0.34", "head*0.52"], colour = "skin", material = "figure_skin", tag = "head" },
   { bone = "head", shape = "ellipsoid", at = ["head*0.43", 0, "head*0.42"], radii = ["head*0.07", "head*0.045", "head*0.1"], colour = "skin", material = "figure_skin" },

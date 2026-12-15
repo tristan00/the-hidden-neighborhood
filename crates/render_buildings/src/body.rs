@@ -87,7 +87,24 @@ pub fn key(role: &str, material: &str) -> String {
 }
 
 pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
-    let wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
+    let base_wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
+    // subtle deterministic per-building tonal micro-variation (±4.5% value, ±2.5% warmth) when
+    // the map states no explicit wall colour so neighbouring houses read as distinct structures
+    let wall_c = if body.wall_colour.len() >= 3 {
+        base_wall_c
+    } else if let Some(p) = body.rings.first().and_then(|r| r.first()) {
+        let h0 = ((p[0] * 12.9898 + p[1] * 78.233).sin() * 43758.5453).fract().abs();
+        let h1 = ((p[0] * 39.3468 + p[1] * 11.1353).sin() * 24634.6345).fract().abs();
+        let val = 1.0 + 0.09 * (h0 - 0.5);
+        let warm = 0.04 * (h1 - 0.5);
+        [
+            (base_wall_c[0] as f64 * (val + warm)).clamp(0.0, 255.0).round() as u8,
+            (base_wall_c[1] as f64 * val).clamp(0.0, 255.0).round() as u8,
+            (base_wall_c[2] as f64 * (val - warm)).clamp(0.0, 255.0).round() as u8,
+        ]
+    } else {
+        base_wall_c
+    };
     // the material table draws each wall and roof material with its own texture
     let s = &d.walls.structure;
     let glasshouse = body.structure == Kind::Glass;
@@ -147,7 +164,7 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             }
             if let Kind::Decks(n) = body.structure {
                 // the decks between the ground floor and the roof
-                let deck = Paint::new("concrete", s.deck_colour);
+                let deck = Paint::new("floor/concrete", s.deck_colour);
                 for k in 1..n {
                     let z = floor + (body.eave - floor) * k as f64 / n as f64;
                     b.cap(&poly, &|_| z, &deck);
@@ -193,16 +210,18 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             b.tri(at(*a, 0.0), at(*c, 0.0), at(*e, 0.0), &roof);
         }
         if body.overhang > 0.0 {
-            // the roof's thickness where it reaches past the walls: painted eaves trim soffit and fascia
+            // the roof's thickness where it reaches past the walls: painted fascia board and slightly
+            // shaded soffit underneath for crisp architectural overhang definition
             let t = d.roofs.thickness;
-            let eaves = Paint::new("trim", d.openings.sill.colour);
+            let fascia = Paint::new("trim", d.openings.sill.colour);
+            let soffit = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.84));
             for [a, c, e] in &pieces {
-                b.tri(at(*a, -t), at(*e, -t), at(*c, -t), &eaves);
+                b.tri(at(*a, -t), at(*e, -t), at(*c, -t), &soffit);
             }
             let edge = bent(open_ring(&grown));
             for i in 0..edge.len() {
                 let (p, q) = (edge[i], edge[(i + 1) % edge.len()]);
-                b.quad(at(p, -t), at(q, -t), at(q, 0.0), at(p, 0.0), &eaves);
+                b.quad(at(p, -t), at(q, -t), at(q, 0.0), at(p, 0.0), &fascia);
             }
         }
         for (k, pts) in &walls {

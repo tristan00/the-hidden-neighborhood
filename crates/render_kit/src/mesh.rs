@@ -36,6 +36,12 @@ impl Mesh {
 
     /// a triangle with optional per-corner normals and per-corner colours
     pub fn push_nc(&mut self, a: P3, b: P3, c: P3, normals: Option<[P3; 3]>, cols: [Rgb; 3]) {
+        self.push_nc_uv(a, b, c, normals, cols, None);
+    }
+
+    /// a triangle with optional per-corner normals, per-corner colours, and explicit per-corner UVs
+    /// (preserving rest-space texture mapping on skinned/animated meshes instead of world projection)
+    pub fn push_nc_uv(&mut self, a: P3, b: P3, c: P3, normals: Option<[P3; 3]>, cols: [Rgb; 3], uvs: Option<[[f32; 2]; 3]>) {
         let n = cross(sub(b, a), sub(c, a));
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         if !(l > 0.0) {
@@ -47,7 +53,7 @@ impl Mesh {
         let (ax, ay, az) = (n[0].abs(), n[1].abs(), n[2].abs());
         let hl = n[0].hypot(n[1]);
         let (tx, ty) = if hl > f64::EPSILON { (-n[1] / hl, n[0] / hl) } else { (1.0, 0.0) };
-        let uv = |p: P3| -> [f32; 2] {
+        let proj_uv = |p: P3| -> [f32; 2] {
             if az >= ax && az >= ay {
                 [p[0] as f32, p[1] as f32]
             } else {
@@ -56,10 +62,11 @@ impl Mesh {
         };
         let f = |n: P3| [n[0] as f32, n[1] as f32, n[2] as f32];
         let ns = normals.map(|v| v.map(f)).unwrap_or([f(n); 3]);
-        for ((p, nv), col) in [a, b, c].into_iter().zip(ns).zip(cols) {
+        let uv_tri = uvs.unwrap_or_else(|| [proj_uv(a), proj_uv(b), proj_uv(c)]);
+        for (((p, nv), uv), col) in [a, b, c].into_iter().zip(ns).zip(uv_tri).zip(cols) {
             self.positions.push([p[0] as f32, p[1] as f32, p[2] as f32]);
             self.normals.push(nv);
-            self.uvs.push(uv(p));
+            self.uvs.push(uv);
             self.colours.push(col);
             self.wear.push([0.0, 0.0]);
         }

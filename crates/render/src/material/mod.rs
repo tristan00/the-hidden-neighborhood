@@ -51,6 +51,9 @@ pub struct Row {
     /// slopes) and its repeat broken by a second, shifted sample
     #[serde(default)]
     pub triplanar: bool,
+    /// whether chunk meshes in this row cast shadows (false for flat ground sheets, markings, water)
+    #[serde(default = "yes")]
+    pub cast_shadows: bool,
 }
 
 fn yes() -> bool {

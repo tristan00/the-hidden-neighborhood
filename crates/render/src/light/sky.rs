@@ -122,16 +122,21 @@ pub fn surround(elevation: f64, day: &Daylight, albedo: f64) -> f64 {
 }
 
 /// effective illuminance (lux) for camera exposure: horizontal daylight plus a low-sun vertical
-/// facade / glowing-horizon share so golden hour keeps warm contrast instead of washing out
+/// facade and glowing-horizon share so golden hour keeps rich amber contrast instead of washing out
 pub fn metered_lux(elevation: f64, day: &Daylight) -> f64 {
-    if elevation <= 0.0 {
+    if elevation <= -6.0 {
         return day.global;
+    }
+    if elevation <= 0.0 {
+        let twi = ((elevation + 6.0) / 6.0).clamp(0.0, 1.0);
+        return day.global + 6500.0 * day.direct * twi.powi(3);
     }
     let el = elevation.to_radians();
     let sin_el = el.sin().max(1e-3);
     let direct = (day.global - day.sky).max(0.0);
     let vertical_beam = (direct / sin_el) * el.cos();
-    day.global + 0.35 * vertical_beam * (1.0 - sin_el)
+    let horizon_glow = 6500.0 * day.direct * (-elevation / 5.0).exp();
+    day.global + 0.45 * vertical_beam * (1.0 - sin_el) + horizon_glow
 }
 
 /// the exposure value (EV at the def's ISO) an incident-light meter gives for `lux`, never below

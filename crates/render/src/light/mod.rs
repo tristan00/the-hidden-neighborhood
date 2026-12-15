@@ -166,9 +166,9 @@ pub fn camera(d: &LightDef) -> impl Bundle {
     )
 }
 
-/// wraps RGBA8 equirectangular sky pixels with seamless horizontal repeat and clamped poles
-fn sky_image(w: usize, h: usize, data: Vec<u8>) -> Image {
-    let mut img = Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8Unorm, bevy::asset::RenderAssetUsages::RENDER_WORLD);
+/// wraps equirectangular sky pixels with seamless horizontal repeat and clamped poles
+fn sky_image(w: usize, h: usize, data: Vec<u8>, format: TextureFormat) -> Image {
+    let mut img = Image::new(Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, format, bevy::asset::RenderAssetUsages::RENDER_WORLD);
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::ClampToEdge,
@@ -215,58 +215,75 @@ fn cloud_image(d: &SkyDef) -> Image {
             row[p..p + 4].copy_from_slice(&[b, b, b, u8::MAX]);
         }
     });
-    sky_image(w, h, data)
+    sky_image(w, h, data, TextureFormat::Rgba8Unorm)
 }
 
-/// clear night sky gradient: deep midnight indigo zenith rising smoothly to subtle cool urban
-/// horizon skyglow with crisp sparse stars in the upper sky (equirectangular, v = 0 zenith, v = 0.5 horizon)
+/// clear night sky gradient: deep midnight indigo zenith rising smoothly to cool urban horizon
+/// skyglow with crisp HDR stars in the upper sky (equirectangular Rgba32Float, v = 0 zenith, v = 0.5 horizon)
 fn night_image(d: &SkyDef) -> Image {
     use rayon::prelude::*;
-    let [w, h] = [(d.cloud_pixels[0] * 5).max(1920), (d.cloud_pixels[1] * 5).max(960)];
-    let mut data = vec![0u8; w * h * 4];
-    let to_u8 = |x: f32| (x.clamp(0.0, 1.0) * u8::MAX as f32).round() as u8;
-    data.par_chunks_mut(w * 4).enumerate().for_each(|(j, row)| {
+    let [w, h] = [(d.cloud_pixels[0] * 5).max(2560), (d.cloud_pixels[1] * 5).max(1280)];
+    let mut pixels = vec![0.0f32; w * h * 4];
+    pixels.par_chunks_mut(w * 4).enumerate().for_each(|(j, row)| {
         let v = (j as f32 + 0.5) / h as f32;
         let theta = std::f32::consts::PI * v;
         let sin_el = theta.cos().max(0.0);
         let cos_el = theta.sin();
-        // horizon urban skyglow band fading smoothly toward dark zenith
-        let horizon = (1.0 - sin_el).powf(2.8);
-        let base_r = 0.06 + 0.30 * horizon;
-        let base_g = 0.11 + 0.40 * horizon;
-        let base_b = 0.24 + 0.58 * horizon;
-        // stars fade out toward the urban horizon glow and away from the pinched zenith pole
-        let star_vis = ((sin_el - 0.12) / 0.32).clamp(0.0, 1.0) * ((1.0 - sin_el) * 10.0).clamp(0.0, 1.0);
-        // scale horizontal star density by cos(el) so stars stay evenly spaced near zenith
+        // deep midnight indigo zenith fading to restrained cool urban horizon skyglow
+        let horizon = (1.0 - sin_el).powf(3.2);
+        let base_r = 0.014 + 0.12 * horizon;
+        let base_g = 0.026 + 0.18 * horizon;
+        let base_b = 0.072 + 0.33 * horizon;
+        // stars fade out gently into urban horizon haze and away from the pinched zenith pole
+        let star_vis = ((sin_el - 0.08) / 0.22).clamp(0.0, 1.0) * ((1.0 - sin_el) * 12.0).clamp(0.0, 1.0);
         let cols = ((w as f32 * cos_el).round() as i32).max(16);
         for i in 0..w {
             let mut r = base_r;
             let mut g = base_g;
             let mut b = base_b;
-            if star_vis > 0.0 && v < 0.48 {
+            if star_vis > 0.0 && v < 0.49 {
                 let u = (i as f32 + 0.5) / w as f32;
-                let si = (u * cols as f32).floor() as i32;
-                let sj = j as i32 / 2;
+                let fx_all = u * cols as f32;
+                let si = fx_all.floor() as i32;
+                let sj = j as i32;
                 let h0 = material::noise::hash(si, sj, 911);
-                if h0 > 0.9988 {
-                    let fx = (u * cols as f32).fract() - 0.5;
-                    let fy = ((j as i32 % 2) as f32 - 0.5) * 0.6;
-                    let core = (1.0 - fx.hypot(fy) * 1.8).clamp(0.0, 1.0);
+                if h0 > 0.9984 {
+                    let fx = fx_all.fract() - 0.5;
+                    let core = (-fx * fx * 14.0).exp();
                     let h1 = material::noise::hash(si, sj, 1307);
-                    let mag = ((h0 - 0.9988) / 0.0012).powf(1.3) * (0.5 + 0.5 * h1) * star_vis * core * 2.2;
-                    // subtle natural stellar colour temperature (warm gold to cool blue-white)
-                    let tint_r = 0.85 + 0.30 * h1;
-                    let tint_b = 1.15 - 0.25 * h1;
+                    let rank = (h0 - 0.9984) / 0.0016;
+                    // crisp pinpoint stars with realistic power-law brightness distribution
+                    let mag = (0.35 + 8.5 * rank.powf(2.6)) * (0.6 + 0.4 * h1) * star_vis * core;
+                    let tint_r = 0.82 + 0.36 * h1;
+                    let tint_b = 1.18 - 0.30 * h1;
                     r += mag * tint_r;
                     g += mag;
                     b += mag * tint_b;
                 }
             }
             let p = i * 4;
-            row[p..p + 4].copy_from_slice(&[to_u8(r), to_u8(g), to_u8(b), u8::MAX]);
+            row[p] = r;
+            row[p + 1] = g;
+            row[p + 2] = b;
+            row[p + 3] = 1.0;
         }
     });
-    sky_image(w, h, data)
+    let to_f16 = |v: f32| -> u16 {
+        let bits = v.clamp(0.0, 65504.0).to_bits();
+        let exp = ((bits >> 23) & 0xff) as i32 - 112;
+        if exp <= 0 {
+            0
+        } else if exp >= 31 {
+            0x7bff
+        } else {
+            ((exp as u16) << 10) | ((bits >> 13) as u16 & 0x03ff)
+        }
+    };
+    let mut data = Vec::with_capacity(pixels.len() * 2);
+    for v in pixels {
+        data.extend_from_slice(&to_f16(v).to_le_bytes());
+    }
+    sky_image(w, h, data, TextureFormat::Rgba16Float)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -294,13 +311,15 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
     // so only emissive_texture renders, not fogged
     let cloud_tex = images.add(cloud_image(&d.sky));
     let deck = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: Some(cloud_tex), emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
-    // beyond everything the map draws (Sphere radius 0.5 -> world radius 0.92 * lens.far, well inside camera far 1.25 * lens.far)
+    // beyond everything the map draws (Sphere radius 0.5 -> world radius 0.92 * lens.far, well inside camera far 1.25 * lens.far);
+    // Bevy's UV sphere places its v=0 pole on +Z, so rotate -90 deg around X to put v=0 at +Y (zenith) and v=0.5 on the horizon
     let scale = (1.84 * lens.far) as f32;
     let sphere = meshes.add(Sphere::default().mesh().uv(64, 32));
-    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(deck.clone()), Transform::from_scale(Vec3::splat(scale)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
+    let dome_rot = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(deck.clone()), Transform::from_rotation(dome_rot).with_scale(Vec3::splat(scale)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
     let night_tex = images.add(night_image(&d.sky));
     let night = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: Some(night_tex), emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
-    commands.spawn((Mesh3d(sphere), MeshMaterial3d(night.clone()), Transform::from_scale(Vec3::splat(scale * 1.02)), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, NightSky(night)));
+    commands.spawn((Mesh3d(sphere), MeshMaterial3d(night.clone()), Transform::from_rotation(dome_rot).with_scale(Vec3::splat(scale * 1.02)), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, NightSky(night)));
 }
 
 /// where the sun is, how bright the day is and what the exposure is, at the conditions over a map
@@ -423,4 +442,19 @@ pub fn conditions(d: &Defs, meta: &map::schema::Meta, day: Option<u32>, hour: Op
         None => RenderTime::solar(t.year, day.unwrap_or(t.day_of_year), hour.unwrap_or(t.hour), meta.lon),
     };
     Ok(Conditions { time, weather: d.weather.get(weather.unwrap_or(&d.weather.default))? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sky_dome_rotation_aligns_uv_sphere_pole_to_zenith() {
+        let rot = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        // Bevy's Sphere::uv puts v=0 at +Z; after rotating, it must point to +Y (zenith)
+        let zenith = rot * Vec3::Z;
+        assert!((zenith - Vec3::Y).length() < 1e-5, "expected +Y zenith, got {zenith:?}");
+        // equator point (+X, 0, 0) stays on horizon (y = 0)
+        assert!((rot * Vec3::X).y.abs() < 1e-5);
+    }
 }
