@@ -203,12 +203,16 @@ pub struct ScentMark {
 
 impl ScentMark {
     /// current scent strength in 0..=1, decaying linearly over `mark_hours`
-    pub fn strength(&self, now: f64) -> f64 {
-        let life = def().mark_hours * Clock::hour_secs();
+    #[inline]
+    pub fn strength_with(&self, now: f64, life: f64) -> f64 {
         if life <= 0.0 {
             return 0.0;
         }
         (1.0 - (now - self.at).max(0.0) / life).clamp(0.0, 1.0)
+    }
+
+    pub fn strength(&self, now: f64) -> f64 {
+        self.strength_with(now, def().mark_hours * Clock::hour_secs())
     }
 }
 
@@ -288,8 +292,9 @@ fn in_ward(sim: &Sim, k: usize, p: Pt) -> bool {
 /// `claim_radius_m` overrides the base ward border, falling back to `kingdom_at`
 pub fn controller_at(sim: &Sim, p: Pt) -> Option<usize> {
     let now = sim.now();
-    let radius = def().claim_radius_m;
-    let r2 = radius * radius;
+    let d = def();
+    let life = d.mark_hours * Clock::hour_secs();
+    let r2 = d.claim_radius_m * d.claim_radius_m;
     let claimed = sim
         .marks
         .iter()
@@ -300,7 +305,7 @@ pub fn controller_at(sim: &Sim, p: Pt) -> Option<usize> {
             if d2 > r2 {
                 return None;
             }
-            let s = m.strength(now);
+            let s = m.strength_with(now, life);
             (s > 0.0).then_some((m.kingdom, s, d2))
         })
         .max_by(|a, b| a.1.total_cmp(&b.1).then(b.2.total_cmp(&a.2)).then(b.0.cmp(&a.0)))
@@ -322,7 +327,8 @@ pub fn rank_of(sim: &Sim, k: usize) -> usize {
 /// count of currently active scent marks held by kingdom `k`
 pub fn active_marks_of(sim: &Sim, k: usize) -> usize {
     let now = sim.now();
-    sim.marks.iter().filter(|m| m.kingdom == k && m.strength(now) > 0.0).count()
+    let life = def().mark_hours * Clock::hour_secs();
+    sim.marks.iter().filter(|m| m.kingdom == k && m.strength_with(now, life) > 0.0).count()
 }
 
 #[inline]
@@ -771,7 +777,7 @@ pub fn spot_risk(sim: &Sim, i: usize, p: Pt) -> f64 {
             }
         }
     }
-    let my_eff = effective_mass(sim, i);
+    let mut my_eff: Option<f64> = None;
     for (&oid, &aware) in &a.mind.aware {
         if aware < 0.5 {
             continue;
@@ -790,12 +796,18 @@ pub fn spot_risk(sim: &Sim, i: usize, p: Pt) -> f64 {
         let same_k = a.kingdom.is_some() && a.kingdom == o.kingdom;
         if person && dist <= a.body.t.flight + 4.0 {
             risk += 1.2 * (1.0 - dist / (a.body.t.flight + 4.0));
-        } else if pet && dist <= th.pet_m && my_eff < o.body.t.mass * d.bold_mass_ratio {
-            risk += 1.4 * (1.0 - dist / th.pet_m);
+        } else if pet && dist <= th.pet_m {
+            let eff = *my_eff.get_or_insert_with(|| effective_mass(sim, i));
+            if eff < o.body.t.mass * d.bold_mass_ratio {
+                risk += 1.4 * (1.0 - dist / th.pet_m);
+            }
         } else if !same_k && o.kingdom.is_some() && dist <= d.predator_m {
             let att = attitude(sim, i, o.id);
-            if matches!(att, Attitude::Grudge | Attitude::Warning) && effective_mass(sim, j) > my_eff * 1.05 {
-                risk += 0.9 * (1.0 - dist / d.predator_m);
+            if matches!(att, Attitude::Grudge | Attitude::Warning) {
+                let eff = *my_eff.get_or_insert_with(|| effective_mass(sim, i));
+                if effective_mass(sim, j) > eff * 1.05 {
+                    risk += 0.9 * (1.0 - dist / d.predator_m);
+                }
             }
         }
     }
@@ -898,8 +910,8 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
     // check whether this mark contests a rival kingdom's seat or reclaims our own contested seat
     let rival_seat_claimed: Option<usize> = (0..sim.kingdoms.len())
         .filter(|&rk| rk != k)
-        .find(|&rk| seat_of(&sim.layer, rk).is_some_and(|s| geom::dist(s, p) <= d.contest_m));
-    let reclaimed_own_seat = !overmarked.is_empty() && seat_of(&sim.layer, k).is_some_and(|s| geom::dist(s, p) <= d.contest_m);
+        .find(|&rk| sim.kingdom_seats.get(rk).copied().flatten().is_some_and(|s| geom::dist(s, p) <= d.contest_m));
+    let reclaimed_own_seat = !overmarked.is_empty() && sim.kingdom_seats.get(k).copied().flatten().is_some_and(|s| geom::dist(s, p) <= d.contest_m);
 
     if let Some(rk) = rival_seat_claimed {
         sim.kingdoms[k].seats_claimed += 1;
@@ -926,21 +938,38 @@ pub fn deposit_mark(sim: &mut Sim, i: usize) -> bool {
 pub fn rival_mark_near(sim: &Sim, i: usize) -> Option<Pt> {
     let d = def();
     let now = sim.now();
+    let life = d.mark_hours * Clock::hour_secs();
     let a = &sim.agents[i];
     let k = a.kingdom?;
     let reach = a.body.t.smell * d.mark_smell_scale;
     if seat_contested(sim, k).is_some() {
-        if let Some(seat) = seat_of(&sim.layer, k) {
-            if let Some(m) = sim.marks.iter().find(|m| m.kingdom != k && m.strength(now) > 0.0 && geom::dist(m.p, seat) <= d.claim_radius_m) {
+        if let Some(seat) = sim.kingdom_seats.get(k).copied().flatten() {
+            let cr2 = d.claim_radius_m * d.claim_radius_m;
+            if let Some(m) = sim.marks.iter().find(|m| {
+                m.kingdom != k && {
+                    let dx = m.p[0] - seat[0];
+                    let dy = m.p[1] - seat[1];
+                    dx * dx + dy * dy <= cr2
+                } && m.strength_with(now, life) > 0.0
+            }) {
                 return Some(m.p);
             }
         }
     }
+    let reach2 = reach * reach;
     sim.marks
         .iter()
-        .filter(|m| m.kingdom != k && m.strength(now) > 0.0 && geom::dist(a.body.p, m.p) <= reach)
-        .min_by(|x, y| geom::dist(a.body.p, x.p).total_cmp(&geom::dist(a.body.p, y.p)))
-        .map(|m| m.p)
+        .filter_map(|m| {
+            if m.kingdom == k {
+                return None;
+            }
+            let dx = a.body.p[0] - m.p[0];
+            let dy = a.body.p[1] - m.p[1];
+            let d2 = dx * dx + dy * dy;
+            (d2 <= reach2 && m.strength_with(now, life) > 0.0).then_some((m.p, d2))
+        })
+        .min_by(|x, y| x.1.total_cmp(&y.1))
+        .map(|(p, _)| p)
 }
 
 /// whether agent `i` is within reach of its kingdom's seat or one of its own dens
@@ -1096,7 +1125,7 @@ pub fn raid_stash(sim: &mut Sim, i: usize, rival: usize, carry: bool) -> bool {
     if rival >= sim.kingdoms.len() || sim.kingdoms[rival].stash == 0 || sim.agents[i].kingdom == Some(rival) {
         return false;
     }
-    let Some(seat) = seat_of(&sim.layer, rival) else { return false };
+    let Some(seat) = sim.kingdom_seats.get(rival).copied().flatten() else { return false };
     if geom::dist(sim.agents[i].body.p, seat) > d.stash_reach_m {
         return false;
     }

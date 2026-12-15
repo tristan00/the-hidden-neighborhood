@@ -122,12 +122,25 @@ fn read_body(p: &Params, b: access::Body, native: &[f64; 4], out: &Mutex<Vec<Mod
 fn read_doc(p: &Params, mut r: impl Read, native: &[f64; 4], out: &Mutex<Vec<Model>>) -> Result<()> {
     let mut got = vec![];
     match p.format.as_str() {
-        "citygml" => scan::members(r, def().read_chunk_bytes, &mut |mem| {
-            if mem.bbox.is_some_and(|b| meets(&b, native)) {
-                read_gml::models(&crate::gml::xml::parse(&mem.doc)?, &mut got)?;
+        "citygml" => {
+            use rayon::prelude::*;
+            let mut docs: Vec<Vec<u8>> = vec![];
+            scan::members(r, def().read_chunk_bytes, &|b| b.is_some_and(|b| meets(&b, native)), &mut |mem| {
+                docs.push(mem.doc);
+                Ok(())
+            })?;
+            let parsed: Vec<Vec<Model>> = docs
+                .par_iter()
+                .map(|doc| {
+                    let mut local = vec![];
+                    read_gml::models(&crate::gml::xml::parse(doc)?, &mut local)?;
+                    Ok(local)
+                })
+                .collect::<Result<_>>()?;
+            for local in parsed {
+                got.extend(local);
             }
-            Ok(())
-        })?,
+        }
         "cityjson" => {
             let mut v = vec![];
             r.read_to_end(&mut v)?;

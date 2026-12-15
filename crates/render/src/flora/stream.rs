@@ -50,10 +50,16 @@ pub fn stream(
         }
     });
     let mut uploaded = false;
-    for _ in 0..d.builds_per_frame {
+    let mut built_this_frame = 0usize;
+    while built_this_frame < d.builds_per_frame {
         let Some(m) = f.waiting.pop_front() else { break };
+        // drop stale models whose cells were evicted while background workers were building them
+        if m.detail != Detail::Far && !f.asked.contains(&(m.key.clone(), m.detail)) {
+            continue;
+        }
         let (k, parts) = upload(m, &table, &mut meshes);
         f.models.insert(k, parts);
+        built_this_frame += 1;
         uploaded = true;
     }
     // skip cell scans and allocations on steady frames when nothing changed and camera barely moved
@@ -139,5 +145,6 @@ pub fn stream(
         }
         f.models.retain(|(k, det), _| *det == Detail::Far || used.contains(k));
         f.asked.retain(|(k, det)| *det == Detail::Far || used.contains(k));
+        f.waiting.retain(|m| m.detail == Detail::Far || used.contains(&m.key));
     }
 }

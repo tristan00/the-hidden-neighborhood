@@ -613,7 +613,6 @@ impl Sim {
         }
         let dark = self.clock.dark();
         let mut extra_grid: Option<LightGrid> = None;
-        let empty_grid = LightGrid::new(&[], 1.0);
         let mut max_noise_db: Option<f64> = None;
         let mut noise_seen_len = 0usize;
         let mut agent_index = self.agent_index.take().unwrap_or_else(|| perceive::AgentIndex::build(&self.agents, crate::senses::def().sight.reach_m));
@@ -656,14 +655,14 @@ impl Sim {
                 it
             } else if self.agents[i].has_mind {
                 if now >= self.agents[i].mind.next_think {
-                    let extra: &LightGrid = if dark {
+                    let extra: Option<&LightGrid> = if dark {
                         let ld = &crate::senses::def().light;
-                        extra_grid.get_or_insert_with(|| {
+                        Some(extra_grid.get_or_insert_with(|| {
                             let list = self.lights();
                             LightGrid::new(&list, ld.lamp_reach_m.max(ld.window_reach_m))
-                        })
+                        }))
                     } else {
-                        &empty_grid
+                        None
                     };
                     let max_db = match max_noise_db {
                         Some(mut m) => {
@@ -975,6 +974,12 @@ impl Sim {
     /// the mind table's row named `name` for this body, if any
     pub fn activity_named(&self, i: usize) -> &str {
         self.agents[i].mind.activity().map_or("", |a| a.name.as_str())
+    }
+
+    /// precomputed seat point of kingdom `k`, if any (O(1))
+    #[inline]
+    pub fn kingdom_seat(&self, k: usize) -> Option<Pt> {
+        self.kingdom_seats.get(k).copied().flatten()
     }
 }
 

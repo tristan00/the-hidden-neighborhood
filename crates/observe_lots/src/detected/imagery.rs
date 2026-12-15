@@ -103,19 +103,28 @@ pub(super) fn colour(w: &World, d: &Colour) -> Result<Vec<Found>, String> {
     let (Some(rb), Some(gb), Some(bb)) = (r.band("red"), r.band("green"), r.band("blue")) else { return Err(format!("the {} raster has no red, green and blue bands", d.raster)) };
     let cv = w.cover.as_ref().ok_or("no aerial cover here")?;
     let ndvi = cv.layers.get("ndvi");
-    let is_water = |k: usize, p: P| -> bool {
-        let (Some(rr), Some(g), Some(b)) = (r.at(rb, p), r.at(gb, p), r.at(bb, p)) else { return false };
-        let (rr, g, b) = (rr as f64, g as f64, b as f64);
-        let ch = [rr, g, b];
-        let bright = ch.iter().sum::<f64>() / ch.len() as f64;
-        let sat = rr.max(g).max(b) - rr.min(g).min(b);
-        let cyan = (g > rr + d.cyan[0] && bright > d.cyan[1] && sat > d.cyan[2]) || (g > rr + d.cyan_bright[0] && bright > d.cyan_bright[1]);
-        let deep = b > rr + d.deep_cyan[0] && g > rr + d.deep_cyan[1] && sat > d.deep_cyan[2];
-        let v = ndvi.map(|l| l[k] as f64).filter(|v| v.is_finite());
-        let wet = v.is_none_or(|v| v < d.ndvi[0] || (deep && v < d.ndvi[1]));
-        b > rr + d.blue_over_red && b + d.green_slack >= g && cyan && wet
-    };
-    let (parts, cell) = pieces(w, &is_water).ok_or("no aerial cover here")?;
+    use rayon::prelude::*;
+    let xs: Vec<Option<usize>> = (0..cv.nx).map(|i| r.col_x(cv.x0 + (i as f64 + 0.5) * cv.cell)).collect();
+    let mut m = Mask::empty(cv.nx, cv.ny, cv.x0, cv.y0, cv.cell);
+    m.v.par_chunks_mut(cv.nx).enumerate().for_each(|(j, row)| {
+        let Some(iy) = r.row_y(cv.y0 + (j as f64 + 0.5) * cv.cell) else { return };
+        let base = j * cv.nx;
+        for (i, dst) in row.iter_mut().enumerate() {
+            let Some(ix) = xs[i] else { continue };
+            let rr = r.get(rb, ix, iy) as f64;
+            let g = r.get(gb, ix, iy) as f64;
+            let b = r.get(bb, ix, iy) as f64;
+            let bright = (rr + g + b) / 3.0;
+            let sat = rr.max(g).max(b) - rr.min(g).min(b);
+            let cyan = (g > rr + d.cyan[0] && bright > d.cyan[1] && sat > d.cyan[2]) || (g > rr + d.cyan_bright[0] && bright > d.cyan_bright[1]);
+            let deep = b > rr + d.deep_cyan[0] && g > rr + d.deep_cyan[1] && sat > d.deep_cyan[2];
+            let v = ndvi.map(|l| l[base + i] as f64).filter(|v| v.is_finite());
+            let wet = v.is_none_or(|v| v < d.ndvi[0] || (deep && v < d.ndvi[1]));
+            *dst = b > rr + d.blue_over_red && b + d.green_slack >= g && cyan && wet;
+        }
+    });
+    let parts: Vec<Vec<P>> = m.parts().into_iter().map(|p| p.into_iter().map(|k| cv.centre(k % cv.nx, k / cv.nx)).collect()).collect();
+    let cell = cv.cell;
     let lid = w.raster(&d.lidar);
     let dens = lid.and_then(|l| l.band(&d.density_band));
     let height = cv.layers.get("height");

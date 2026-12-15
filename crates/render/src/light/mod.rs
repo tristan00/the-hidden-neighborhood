@@ -231,11 +231,23 @@ fn cloud_image(d: &SkyDef) -> Image {
 fn night_image(d: &SkyDef) -> Image {
     use rayon::prelude::*;
     let [w, h] = [(d.cloud_pixels[0] * 5).max(2560), (d.cloud_pixels[1] * 5).max(1280)];
-    let mut pixels = vec![0.0f32; w * h * 4];
+    let mut data = vec![0u8; w * h * 8];
+    let to_f16 = |v: f32| -> u16 {
+        let bits = v.clamp(0.0, 65504.0).to_bits();
+        let exp = ((bits >> 23) & 0xff) as i32 - 112;
+        if exp <= 0 {
+            0
+        } else if exp >= 31 {
+            0x7bff
+        } else {
+            ((exp as u16) << 10) | ((bits >> 13) as u16 & 0x03ff)
+        }
+    };
+    let one_f16 = to_f16(1.0).to_le_bytes();
     // uniform-area angular star cell grid (~0.62 deg per cell) so stars stay circular at every latitude
     let cell_rows = 145.0f32;
     let d_theta = std::f32::consts::FRAC_PI_2 / cell_rows;
-    pixels.par_chunks_mut(w * 4).enumerate().for_each(|(j, row)| {
+    data.par_chunks_mut(w * 8).enumerate().for_each(|(j, row)| {
         let v = (j as f32 + 0.5) / h as f32;
         let theta = std::f32::consts::PI * v;
         let sin_el = theta.cos().max(0.0);
@@ -299,33 +311,18 @@ fn night_image(d: &SkyDef) -> Image {
                     }
                 }
             }
-            let p = i * 4;
-            row[p] = r;
-            row[p + 1] = g;
-            row[p + 2] = b;
-            row[p + 3] = 1.0;
+            let p = i * 8;
+            row[p..p + 2].copy_from_slice(&to_f16(r).to_le_bytes());
+            row[p + 2..p + 4].copy_from_slice(&to_f16(g).to_le_bytes());
+            row[p + 4..p + 6].copy_from_slice(&to_f16(b).to_le_bytes());
+            row[p + 6..p + 8].copy_from_slice(&one_f16);
         }
     });
-    let to_f16 = |v: f32| -> u16 {
-        let bits = v.clamp(0.0, 65504.0).to_bits();
-        let exp = ((bits >> 23) & 0xff) as i32 - 112;
-        if exp <= 0 {
-            0
-        } else if exp >= 31 {
-            0x7bff
-        } else {
-            ((exp as u16) << 10) | ((bits >> 13) as u16 & 0x03ff)
-        }
-    };
-    let mut data = Vec::with_capacity(pixels.len() * 2);
-    for v in pixels {
-        data.extend_from_slice(&to_f16(v).to_le_bytes());
-    }
     sky_image(w, h, data, TextureFormat::Rgba16Float)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<crate::Lens>, mut clusters: Option<ResMut<GlobalClusterSettings>>, mut media: ResMut<Assets<ScatteringMedium>>, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>, mut standard: ResMut<Assets<StandardMaterial>>) {
+fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<crate::Lens>, mut clusters: Option<ResMut<GlobalClusterSettings>>, mut media: ResMut<Assets<ScatteringMedium>>, mut meshes: ResMut<Assets<Mesh>>, mut standard: ResMut<Assets<StandardMaterial>>) {
     let d = &defs.light;
     if let Some(c) = clusters.as_mut() {
         if let Some(gpu) = c.gpu_clustering.as_mut() {
@@ -344,19 +341,16 @@ fn spawn(mut commands: Commands, defs: Res<Defs>, map: Res<TheMap>, lens: Res<cr
     commands.spawn((DirectionalLight { illuminance: 0.0, shadow_maps_enabled: false, ..default() }, Transform::default(), Moon));
     lamps::spawn(&mut commands, &map.0, &d.lamps, &d.planck);
     rooms::spawn(&mut commands, &map.0, &d.rooms, &d.planck);
-    // the sky's own surface: exposed like the rest of the scene (emissive_exposure_weight = 1),
-    // with CIE overcast luminance gradient and soft cloud texture; black diffuse + zero reflectance
-    // so only emissive_texture renders, not fogged
-    let cloud_tex = images.add(cloud_image(&d.sky));
-    let deck = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: Some(cloud_tex), emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
+    // sky domes start hidden with textures generated lazily on first use in `follow` (clear
+    // daylight never pays for procedural overcast cloud or 2560x1280 HDR starfield synthesis)
+    let deck = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: None, emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
     // beyond everything the map draws (Sphere radius 0.5 -> world radius 0.92 * lens.far, well inside camera far 1.25 * lens.far);
     // Bevy's UV sphere places its v=0 pole on +Z, so rotate -90 deg around X to put v=0 at +Y (zenith) and v=0.5 on the horizon
     let scale = (1.84 * lens.far) as f32;
     let sphere = meshes.add(Sphere::default().mesh().uv(64, 32));
     let dome_rot = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(deck.clone()), Transform::from_rotation(dome_rot).with_scale(Vec3::splat(scale)), NotShadowCaster, NotShadowReceiver, Cloud(deck)));
-    let night_tex = images.add(night_image(&d.sky));
-    let night = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: Some(night_tex), emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
+    commands.spawn((Mesh3d(sphere.clone()), MeshMaterial3d(deck.clone()), Transform::from_rotation(dome_rot).with_scale(Vec3::splat(scale)), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, Cloud(deck)));
+    let night = standard.add(StandardMaterial { base_color: Color::NONE, emissive_texture: None, emissive_exposure_weight: 1.0, alpha_mode: AlphaMode::Blend, cull_mode: None, reflectance: 0.0, perceptual_roughness: 1.0, fog_enabled: false, ..default() });
     commands.spawn((Mesh3d(sphere), MeshMaterial3d(night.clone()), Transform::from_rotation(dome_rot).with_scale(Vec3::splat(scale * 1.02)), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, NightSky(night)));
 }
 
@@ -382,9 +376,10 @@ fn follow(
     mut lamps: Query<&mut Visibility, With<Lamp>>,
     mut cams: Query<(&mut Exposure, &mut DistanceFog, &mut AtmosphereEnvironmentMapLight)>,
     mut ambient: ResMut<GlobalAmbientLight>,
+    mut images: ResMut<Assets<Image>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
-    deck: Query<&Cloud>,
-    mut night_sky: Query<(&NightSky, &mut Visibility), (Without<Lamp>, Without<Sun>, Without<Moon>)>,
+    mut deck: Query<(&Cloud, &mut Visibility), (Without<Lamp>, Without<Sun>, Without<Moon>, Without<NightSky>)>,
+    mut night_sky: Query<(&NightSky, &mut Visibility), (Without<Lamp>, Without<Sun>, Without<Moon>, Without<Cloud>)>,
 ) {
     let d = &defs.light;
     let l = lighting(&conditions, &map.0.meta, d);
@@ -438,8 +433,13 @@ fn follow(
         *fog = weather_fog(&conditions.weather, fog_col);
         env.intensity = (d.sky.env_intensity * (0.08 + 0.92 * (1.0 - night_share))) as f32;
     }
-    for c in &deck {
+    for (c, mut vis) in &mut deck {
+        let show = cloud > 0.0;
+        *vis = if show { Visibility::Inherited } else { Visibility::Hidden };
         if let Some(mut m) = standard.get_mut(&c.0) {
+            if show && m.emissive_texture.is_none() {
+                m.emissive_texture = Some(images.add(cloud_image(&d.sky)));
+            }
             m.base_color = Color::LinearRgba(LinearRgba::BLACK.with_alpha(cloud as f32));
             let cloud_glow = (day.sky * d.sky.cloud_zenith_gain + night_lux * 0.45) / std::f64::consts::PI;
             m.emissive = horizon_tint * cloud_glow as f32;
@@ -448,8 +448,12 @@ fn follow(
     // clear night skyglow dome: smooth navy-to-horizon glow and subtle stars once daylight fades
     let clear_night = (night_share * (1.0 - cloud)) as f32;
     for (ns, mut vis) in &mut night_sky {
-        *vis = if clear_night > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
+        let show = clear_night > 0.01;
+        *vis = if show { Visibility::Inherited } else { Visibility::Hidden };
         if let Some(mut m) = standard.get_mut(&ns.0) {
+            if show && m.emissive_texture.is_none() {
+                m.emissive_texture = Some(images.add(night_image(&d.sky)));
+            }
             m.base_color = Color::LinearRgba(LinearRgba::BLACK.with_alpha(clear_night));
             let lum = (d.sky.night_lux / std::f64::consts::PI * 0.55) as f32 * clear_night;
             m.emissive = LinearRgba::rgb(lum, lum, lum);

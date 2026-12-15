@@ -11,19 +11,19 @@ use crate::kingdom;
 use crate::mind::traits::PERSON;
 use crate::senses::{self, LightGrid, Seen};
 use crate::world::{Agent, Noise, NoiseKind, Sim};
-use std::collections::HashMap;
+use map::gx::GridMap;
 
 /// spatial index of present agents partitioned by indoor building and outdoor grid cells
 pub struct AgentIndex {
-    cell: f64,
-    indoor: HashMap<usize, Vec<usize>>,
-    outdoor: HashMap<(i64, i64), Vec<usize>>,
+    inv_cell: f64,
+    indoor: GridMap<usize, Vec<usize>>,
+    outdoor: GridMap<(i64, i64), Vec<usize>>,
 }
 
 impl AgentIndex {
     pub fn build(agents: &[Agent], cell: f64) -> AgentIndex {
-        let cell = cell.max(1.0);
-        let mut idx = AgentIndex { cell, indoor: HashMap::new(), outdoor: HashMap::new() };
+        let inv_cell = 1.0 / cell.max(1.0);
+        let mut idx = AgentIndex { inv_cell, indoor: GridMap::default(), outdoor: GridMap::default() };
         for (i, a) in agents.iter().enumerate() {
             if !a.present || a.sheltered {
                 continue;
@@ -35,7 +35,7 @@ impl AgentIndex {
 
     #[inline]
     fn key(&self, p: Pt) -> (i64, i64) {
-        ((p[0] / self.cell).floor() as i64, (p[1] / self.cell).floor() as i64)
+        ((p[0] * self.inv_cell).floor() as i64, (p[1] * self.inv_cell).floor() as i64)
     }
 
     fn insert(&mut self, i: usize, p: Pt, indoor: Option<usize>) {
@@ -100,7 +100,7 @@ impl AgentIndex {
     }
 }
 
-pub fn think(sim: &mut Sim, i: usize, extra: &LightGrid, idx: &AgentIndex, max_noise_db: f64) {
+pub fn think(sim: &mut Sim, i: usize, extra: Option<&LightGrid>, idx: &AgentIndex, max_noise_db: f64) {
     let sd = &senses::def().sight;
     let kd = kingdom::def();
     let now = sim.now();

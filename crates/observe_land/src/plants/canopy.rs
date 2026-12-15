@@ -152,10 +152,17 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
     let b = r.band(vb).with_context(|| format!("{} has no band {vb}", f.raster))?;
     let mut mask: Vec<bool> = (0..n).map(|i| r.data[b].get(i) as f64 >= f.veg_min).collect();
     let mut note = format!(" where {vb} >= {}", f.veg_min);
-    let roof_cells = |w: &World, kind: &str| {
+    let mut fp_cache: std::collections::BTreeMap<String, Vec<Vec<usize>>> = std::collections::BTreeMap::new();
+    fn get_fps<'a>(cache: &'a mut std::collections::BTreeMap<String, Vec<Vec<usize>>>, w: &World, r: &Raster, kind: &str) -> &'a [Vec<usize>] {
+        if !cache.contains_key(kind) {
+            cache.insert(kind.to_string(), footprints(w, r, kind));
+        }
+        &cache[kind]
+    }
+    let roof_cells = |fps: &[Vec<usize>]| {
         let mut roof = vec![false; n];
-        for cells in footprints(w, r, kind) {
-            for k in cells {
+        for cells in fps {
+            for &k in cells {
                 roof[k] = true;
             }
         }
@@ -164,19 +171,25 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
     if let Some(g) = &f.green {
         if let Some(img) = w.raster(&g.raster) {
             let (ni, ri) = (img.band(&g.nir).with_context(|| format!("{} has no band {}", g.raster, g.nir))?, img.band(&g.red).with_context(|| format!("{} has no band {}", g.raster, g.red))?);
-            let ratio: Vec<Option<f64>> = (0..n)
-                .map(|i| {
-                    let p = r.at_px((i % r.w) as f64, (i / r.w) as f64);
-                    match (img.at(ni, p), img.at(ri, p)) {
-                        (Some(nv), Some(rv)) if nv + rv > 0.0 => Some((nv as f64 - rv as f64) / (nv as f64 + rv as f64)),
-                        _ => None,
+            use rayon::prelude::*;
+            let xs: Vec<Option<usize>> = (0..r.w).map(|i| img.col_x(r.at_px_x(i as f64))).collect();
+            let mut ratio: Vec<Option<f64>> = vec![None; n];
+            ratio.par_chunks_mut(r.w).enumerate().for_each(|(j, row)| {
+                let Some(iy) = img.row_y(r.at_px_y(j as f64)) else { return };
+                for (i, dst) in row.iter_mut().enumerate() {
+                    if let Some(ix) = xs[i] {
+                        let nv = img.get(ni, ix, iy);
+                        let rv = img.get(ri, ix, iy);
+                        if nv + rv > 0.0 {
+                            *dst = Some((nv as f64 - rv as f64) / (nv as f64 + rv as f64));
+                        }
                     }
-                })
-                .collect();
+                }
+            });
             // the cut is learnt here: standing cells with several returns are foliage, standing
             // cells under mapped footprints are roofs; the cut is the ratio that splits the two with
             // the least balanced error (an image's raw values differ)
-            let roof = roof_cells(w, &g.roofs);
+            let roof = roof_cells(get_fps(&mut fp_cache, w, r, &g.roofs));
             let (mut fol, mut rf) = (vec![], vec![]);
             for i in 0..n {
                 if let (Some(q), true) = (ratio[i], v[i] > 0.0) {
@@ -205,7 +218,7 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
         match r.band(&c.band) {
             None => w.ledger.gap("canopy from the survey's vegetation classes", format!("{} has no {} band (share of the returns above the ground classed vegetation)", f.raster, c.band)),
             Some(cb) => {
-                let roof = roof_cells(w, &c.roofs);
+                let roof = roof_cells(get_fps(&mut fp_cache, w, r, &c.roofs));
                 let share = |i: usize| r.data[cb].get(i) as f64;
                 let (mut fol, mut rf) = (vec![], vec![]);
                 for i in (0..n).filter(|i| v[*i] > 0.0) {
@@ -258,7 +271,10 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
     note += &format!(", opened by {} cells next to structures ({free} narrow crowns standing free kept)", f.open_cells);
     if let Some(kind) = &f.rims {
         let mut rim = 0;
-        for cells in footprints(w, r, kind) {
+        let fps = get_fps(&mut fp_cache, w, r, kind);
+        let mut stamp = vec![0u32; n];
+        let mut gen = 0u32;
+        for cells in fps {
             let mut hs: Vec<f64> = cells.iter().filter(|k| !mask[**k] && v[**k] as f64 >= f.structure_min).map(|k| v[*k] as f64).collect();
             if hs.is_empty() {
                 continue;
@@ -266,8 +282,11 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
             hs.sort_by(|a, b| a.total_cmp(b));
             // the roof's own spread: its middle half of heights
             let (lo, hi) = (hs[hs.len() / 4], hs[hs.len() - 1 - hs.len() / 4]);
-            let inside: std::collections::BTreeSet<usize> = cells.iter().copied().collect();
-            for &k in &cells {
+            gen += 1;
+            for &k in cells {
+                stamp[k] = gen;
+            }
+            for &k in cells {
                 let (x, y) = (k % r.w, k / r.w);
                 // outline cells of the footprint and the cells just outside it
                 for (dx, dy) in [(0i64, 0i64), (1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -276,9 +295,20 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
                         continue;
                     }
                     let c = q as usize * r.w + u as usize;
-                    let edge = !inside.contains(&c) || [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)].iter().any(|(a, b)| !inside.contains(&((q + b).max(0) as usize * r.w + (u + a).max(0) as usize)));
+                    if !kept[c] {
+                        continue;
+                    }
                     let h = v[c] as f64;
-                    if edge && kept[c] && h >= lo && h <= hi {
+                    if h < lo || h > hi {
+                        continue;
+                    }
+                    let edge = stamp[c] != gen || [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)].iter().any(|&(a, b)| {
+                        let nu = (u + a).max(0) as usize;
+                        let nq = (q + b).max(0) as usize;
+                        let idx = nq * r.w + nu;
+                        idx >= n || stamp[idx] != gen
+                    });
+                    if edge {
                         kept[c] = false;
                         rim += 1;
                     }

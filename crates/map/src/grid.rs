@@ -3,6 +3,7 @@
 
 use crate::gx;
 use geo::{MultiPolygon, Simplify};
+use rayon::prelude::*;
 
 #[derive(Clone)]
 pub struct Mask {
@@ -45,24 +46,19 @@ impl Mask {
     /// squared distance (in cells) from every cell to the nearest cell whose value is `target`
     /// (exact Euclidean distance transform, Felzenszwalb-Huttenlocher, separable)
     fn edt(&self, target: bool) -> Vec<f64> {
-        let inf = 1e20;
+        const INF: f64 = 1e20;
         let (nx, ny) = (self.nx, self.ny);
-        let mut f: Vec<f64> = self.v.iter().map(|&x| if x == target { 0.0 } else { inf }).collect();
-        let max_n = nx.max(ny);
-        let mut g = vec![0.0f64; max_n];
-        let mut v = vec![0usize; max_n];
-        let mut z = vec![0.0f64; max_n + 1];
-        let pass = |f: &mut [f64], n: usize, stride: usize, start: usize, g: &mut [f64], v: &mut [usize], z: &mut [f64]| {
+        let mut f: Vec<f64> = self.v.iter().map(|&x| if x == target { 0.0 } else { INF }).collect();
+        let pass_slice = |row: &mut [f64], g: &mut [f64], v: &mut [usize], z: &mut [f64]| {
+            let n = row.len();
             if n == 0 {
                 return;
             }
-            for i in 0..n {
-                g[i] = f[start + i * stride];
-            }
+            g[..n].copy_from_slice(row);
             v[0] = 0;
             let mut k = 0;
-            z[0] = -inf;
-            z[1] = inf;
+            z[0] = -INF;
+            z[1] = INF;
             for q in 1..n {
                 loop {
                     let p = v[k];
@@ -70,7 +66,7 @@ impl Mask {
                     if s <= z[k] {
                         if k == 0 {
                             v[0] = q;
-                            z[1] = inf;
+                            z[1] = INF;
                             break;
                         }
                         k -= 1;
@@ -78,7 +74,7 @@ impl Mask {
                         k += 1;
                         v[k] = q;
                         z[k] = s;
-                        z[k + 1] = inf;
+                        z[k + 1] = INF;
                         break;
                     }
                 }
@@ -89,14 +85,49 @@ impl Mask {
                     k += 1;
                 }
                 let p = v[k];
-                f[start + q * stride] = (q as f64 - p as f64).powi(2) + g[p];
+                row[q] = (q as f64 - p as f64).powi(2) + g[p];
             }
         };
-        for j in 0..ny {
-            pass(&mut f, nx, 1, j * nx, &mut g, &mut v, &mut z);
+        if nx * ny >= 65_536 {
+            // parallel contiguous row pass
+            f.par_chunks_mut(nx).for_each_init(
+                || (vec![0.0f64; nx], vec![0usize; nx], vec![0.0f64; nx + 1]),
+                |(g, v, z), row| pass_slice(row, g, v, z),
+            );
+            // transpose to column-contiguous layout, run parallel 1D pass, transpose back
+            let mut ft = vec![0.0f64; nx * ny];
+            ft.par_chunks_mut(ny).enumerate().for_each_init(
+                || (vec![0.0f64; ny], vec![0usize; ny], vec![0.0f64; ny + 1]),
+                |(g, v, z), (i, col)| {
+                    for j in 0..ny {
+                        col[j] = f[j * nx + i];
+                    }
+                    pass_slice(col, g, v, z);
+                },
+            );
+            f.par_chunks_mut(nx).enumerate().for_each(|(j, row)| {
+                for i in 0..nx {
+                    row[i] = ft[i * ny + j];
+                }
+            });
+            return f;
         }
+        let max_n = nx.max(ny);
+        let mut g = vec![0.0f64; max_n];
+        let mut v = vec![0usize; max_n];
+        let mut z = vec![0.0f64; max_n + 1];
+        for j in 0..ny {
+            pass_slice(&mut f[j * nx..(j + 1) * nx], &mut g, &mut v, &mut z);
+        }
+        let mut col = vec![0.0f64; ny];
         for i in 0..nx {
-            pass(&mut f, ny, nx, i, &mut g, &mut v, &mut z);
+            for j in 0..ny {
+                col[j] = f[j * nx + i];
+            }
+            pass_slice(&mut col, &mut g, &mut v, &mut z);
+            for j in 0..ny {
+                f[j * nx + i] = col[j];
+            }
         }
         f
     }

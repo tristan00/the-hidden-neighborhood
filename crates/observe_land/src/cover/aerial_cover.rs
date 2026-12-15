@@ -4,7 +4,7 @@
 //! defined by conditions on layers in `defs/concepts/aerial_cover.toml`; the first class whose
 //! conditions all hold wins. A threshold may be `"otsu"`: split at the place's own histogram.
 
-use map::gx::{self, P};
+use map::gx;
 use map::raster::Raster;
 use observe::world::World;
 use anyhow::{bail, Result};
@@ -98,24 +98,24 @@ impl Expr {
     }
 
     #[inline]
-    fn eval(&self, r: &Raster, p: P) -> Option<f64> {
+    fn eval_xy(&self, r: &Raster, ix: usize, iy: usize) -> Option<f64> {
         match *self {
             Expr::Ndvi(ni, ri) => {
-                let (n, red) = (r.at(ni, p)? as f64, r.at(ri, p)? as f64);
+                let (n, red) = (r.get(ni, ix, iy) as f64, r.get(ri, ix, iy) as f64);
                 (n + red > 0.0).then(|| (n - red) / (n + red))
             }
             Expr::Ndwi(gi, ni) => {
-                let (g, n) = (r.at(gi, p)? as f64, r.at(ni, p)? as f64);
+                let (g, n) = (r.get(gi, ix, iy) as f64, r.get(ni, ix, iy) as f64);
                 (g + n > 0.0).then(|| (g - n) / (g + n))
             }
-            Expr::Luma(ri, gi, bi) => Some((r.at(ri, p)? as f64 + r.at(gi, p)? as f64 + r.at(bi, p)? as f64) / 3.0),
+            Expr::Luma(ri, gi, bi) => Some((r.get(ri, ix, iy) as f64 + r.get(gi, ix, iy) as f64 + r.get(bi, ix, iy) as f64) / 3.0),
             Expr::Exg(ri, gi, bi) => {
-                let (r_, g, bl) = (r.at(ri, p)? as f64, r.at(gi, p)? as f64, r.at(bi, p)? as f64);
+                let (r_, g, bl) = (r.get(ri, ix, iy) as f64, r.get(gi, ix, iy) as f64, r.get(bi, ix, iy) as f64);
                 let s = r_ + g + bl;
                 (s > 0.0).then(|| (2.0 * g - r_ - bl) / s)
             }
             Expr::Band(i) => {
-                let v = r.at(i, p)? as f64;
+                let v = r.get(i, ix, iy) as f64;
                 (!v.is_nan()).then_some(v)
             }
         }
@@ -244,12 +244,14 @@ pub fn run(w: &mut World) -> Result<()> {
         if let Some(ex) = Expr::resolve(r, &l.expr) {
             use rayon::prelude::*;
             let cell = d.cell;
+            let xs: Vec<Option<usize>> = (0..n).map(|i| r.col_x(x0 + (i as f64 + 0.5) * cell)).collect();
             v.par_chunks_mut(n).enumerate().for_each(|(j, row)| {
-                let y = x0 + (j as f64 + 0.5) * cell;
+                let Some(iy) = r.row_y(x0 + (j as f64 + 0.5) * cell) else { return };
                 for (i, dst) in row.iter_mut().enumerate() {
-                    let p = P { x: x0 + (i as f64 + 0.5) * cell, y };
-                    if let Some(x) = ex.eval(r, p) {
-                        *dst = x as f32;
+                    if let Some(ix) = xs[i] {
+                        if let Some(x) = ex.eval_xy(r, ix, iy) {
+                            *dst = x as f32;
+                        }
                     }
                 }
             });

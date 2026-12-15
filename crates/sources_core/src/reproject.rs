@@ -2,11 +2,63 @@
 //! tools/reproject.py): national registers answer in their own projected systems (UTM zones,
 //! Gauss-Boaga, LV95, LAEA), the map is in lon/lat.
 
-use crate::net;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+
+struct Worker {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn workers() -> &'static Mutex<HashMap<(String, PathBuf), Worker>> {
+    static W: OnceLock<Mutex<HashMap<(String, PathBuf), Worker>>> = OnceLock::new();
+    W.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn call_worker(python: &str, script: &PathBuf, req: &str) -> Result<String> {
+    let key = (python.to_string(), script.clone());
+    let mut map = workers().lock().unwrap_or_else(|e| e.into_inner());
+    let w = match map.entry(key.clone()) {
+        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+        std::collections::hash_map::Entry::Vacant(e) => {
+            let mut child = Command::new(python).arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().with_context(|| format!("running {}", script.display()))?;
+            let stdin = child.stdin.take().context("stdin")?;
+            let stdout = BufReader::new(child.stdout.take().context("stdout")?);
+            e.insert(Worker { child, stdin, stdout })
+        }
+    };
+    let io_res = (|| -> std::io::Result<String> {
+        w.stdin.write_all(req.as_bytes())?;
+        w.stdin.write_all(b"\n")?;
+        w.stdin.flush()?;
+        let mut line = String::new();
+        let n = w.stdout.read_line(&mut line)?;
+        if n == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "reproject worker exited"));
+        }
+        Ok(line)
+    })();
+    match io_res {
+        Ok(line) => Ok(line),
+        Err(e) => {
+            map.remove(&key);
+            Err(anyhow::Error::new(e).context(format!("communicating with {}", script.display())))
+        }
+    }
+}
 
 /// how to run the transformation (as the lidar adapters run their scripts)
 #[derive(Deserialize, Clone, Debug)]
@@ -45,28 +97,14 @@ pub fn transform(r: &Runner, from: u32, to: u32, xy: &[f64]) -> Result<Vec<f64>>
     if from == to || xy.is_empty() {
         return Ok(xy.to_vec());
     }
-    if net::offline() {
-        // PROJ runs locally: offline only forbids the network, and the packages must be there
-        for (module, _) in &r.packages {
-            let ok = Command::new(&r.python).args(["-c", &format!("import {module}")]).output().with_context(|| format!("running {}", r.python))?.status.success();
-            if !ok {
-                bail!("python package {module} missing and offline");
-            }
-        }
-    } else {
-        crate::python::ensure(&r.python, &r.packages)?;
-    }
+    crate::python::ensure(&r.python, &r.packages)?;
     let script = map::defs::root().join(&r.script);
     let input = serde_json::json!({"from": format!("EPSG:{from}"), "to": format!("EPSG:{to}"), "xy": xy}).to_string();
-    let mut child = Command::new(&r.python).arg(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| format!("running {}", script.display()))?;
-    let mut stdin = child.stdin.take().context("stdin")?;
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let o = child.wait_with_output()?;
-    writer.join().map_err(|_| anyhow::anyhow!("writing to {}", r.script))??;
-    if !o.status.success() {
-        bail!("{} failed: {}", r.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().join(" | "));
+    let line = call_worker(&r.python, &script, &input)?;
+    let j: serde_json::Value = serde_json::from_str(&line).with_context(|| format!("{} answered no JSON", r.script))?;
+    if let Some(err) = j.get("error").and_then(|v| v.as_str()) {
+        bail!("{} failed: {err}", r.script);
     }
-    let j: serde_json::Value = serde_json::from_slice(&o.stdout).with_context(|| format!("{} answered no JSON", r.script))?;
     let out: Vec<Option<f64>> = j["xy"].as_array().context("no xy in the answer")?.iter().map(|v| v.as_f64()).collect();
     if out.len() != xy.len() {
         bail!("{} gave {} numbers for {}", r.script, out.len(), xy.len());

@@ -90,18 +90,24 @@ pub(super) fn strips(w: &World, d: &Strip, keep_out: &geo::MultiPolygon) -> Opti
     let (r, band) = d.canopy.iter().find_map(|(r, b)| w.raster(r).and_then(|r| Some((r, r.band(b)?))))?;
     let cov = w.cover.as_ref()?;
     let classes: Vec<&str> = d.classes.iter().map(String::as_str).collect();
+    use rayon::prelude::*;
     let veg = cov.mask(&classes, &w.bounds, 0.0);
+    let xs: Vec<Option<usize>> = (0..veg.nx).map(|i| r.col_x(veg.x0 + (i as f64 + 0.5) * veg.cell)).collect();
     let mut m = Mask::like(&veg);
-    for j in 0..m.ny {
-        for i in 0..m.nx {
-            let k = j * m.nx + i;
-            if !veg.v[k] {
+    let nx = m.nx;
+    m.v.par_chunks_mut(nx).enumerate().for_each(|(j, row)| {
+        let Some(iy) = r.row_y(m.y0 + (j as f64 + 0.5) * m.cell) else { return };
+        let vrow = &veg.v[j * nx..(j + 1) * nx];
+        for i in 0..nx {
+            if !vrow[i] {
                 continue;
             }
-            let p = P { x: m.x0 + (i as f64 + 0.5) * m.cell, y: m.y0 + (j as f64 + 0.5) * m.cell };
-            m.v[k] = r.at(band, p).is_some_and(|h| (h as f64) >= d.height[0] && (h as f64) <= d.height[1]);
+            if let Some(ix) = xs[i] {
+                let h = r.get(band, ix, iy) as f64;
+                row[i] = h >= d.height[0] && h <= d.height[1];
+            }
         }
-    }
+    });
     let out_mask = Mask::of(&m, keep_out);
     let m = Mask { v: m.v.iter().zip(&out_mask.v).map(|(a, b)| *a && !*b).collect(), ..m };
     let mut out = vec![];

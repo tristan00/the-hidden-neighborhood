@@ -156,69 +156,85 @@ fn lidar_wires(w: &World, d: &Wires, poles: &[(P, f64)], blds: &geo::MultiPolygo
 
 /// poles in the lidar: (point, height)
 fn lidar_poles(w: &World, d: &Poles, blds: &geo::MultiPolygon) -> Option<Vec<(P, f64)>> {
+    use rayon::prelude::*;
     let r = w.raster(&d.raster)?;
     let (hb, lb) = (r.band(&d.height_band)?, r.band(&d.low_band)?);
     let pm = r.pixel_m();
     let k = (d.around / pm).ceil() as i64;
     let kt = (d.top_radius / pm).ceil() as i64;
     let (nx, ny) = (r.w as i64, r.h as i64);
+    let around_offs: Vec<(i64, i64)> = (-k..=k)
+        .flat_map(|dy| (-k..=k).map(move |dx| (dx, dy)))
+        .filter(|&(dx, dy)| ((dx * dx + dy * dy) as f64).sqrt() * pm <= d.around)
+        .collect();
+    let top_offs: Vec<(i64, i64)> = (-kt..=kt)
+        .flat_map(|dy| (-kt..=kt).map(move |dx| (dx, dy)))
+        .filter(|&(dx, dy)| ((dx * dx + dy * dy) as f64).sqrt() * pm <= d.top_radius)
+        .collect();
+    let xs: Vec<f64> = (0..r.w).map(|x| r.at_px_x(x as f64)).collect();
     let h = |x: i64, y: i64| if x < 0 || y < 0 || x >= nx || y >= ny { 0.0 } else { r.get(hb, x as usize, y as usize) as f64 };
-    let mut out: Vec<(P, f64)> = vec![];
-    for y in 0..ny {
-        for x in 0..nx {
-            let v = h(x, y);
-            if v < d.min_height {
-                continue;
-            }
-            // standing cells around: tall with returns down their height (wires through the
-            // pole's top have one height and do not count)
-            let mut tall = 0;
-            let mut around: Vec<f64> = vec![];
-            for dy in -k..=k {
-                for dx in -k..=k {
-                    if ((dx * dx + dy * dy) as f64).sqrt() * pm > d.around {
+    let mid = around_offs.len() / 2;
+    let mut out: Vec<(P, f64)> = (0..ny)
+        .into_par_iter()
+        .map_init(
+            || Vec::with_capacity(around_offs.len()),
+            |around, y| {
+                let mut row_out = vec![];
+                let py = r.at_px_y(y as f64);
+                for x in 0..nx {
+                    let v = h(x, y);
+                    if v < d.min_height {
                         continue;
                     }
-                    let (ux, uy) = (x + dx, y + dy);
-                    let u = h(ux, uy);
-                    around.push(u);
-                    if u >= d.tall && ux >= 0 && uy >= 0 && ux < nx && uy < ny && u - r.get(lb, ux as usize, uy as usize) as f64 >= d.min_span {
-                        tall += 1;
+                    // standing cells around: tall with returns down their height (wires through the
+                    // pole's top have one height and do not count)
+                    let mut tall = 0;
+                    around.clear();
+                    for &(dx, dy) in &around_offs {
+                        let (ux, uy) = (x + dx, y + dy);
+                        let u = h(ux, uy);
+                        if u >= d.tall && ux >= 0 && uy >= 0 && ux < nx && uy < ny && u - r.get(lb, ux as usize, uy as usize) as f64 >= d.min_span {
+                            tall += 1;
+                            if tall > d.max_cells {
+                                break;
+                            }
+                        }
+                        around.push(u);
                     }
-                }
-            }
-            // a pole stands on the ground: most of what is around it is ground (on a roof it is roof)
-            around.sort_by(|a, b| a.total_cmp(b));
-            if tall > d.max_cells || around[around.len() / 2] > d.ground_max {
-                continue;
-            }
-            // the highest within top_radius: a wire sags between the poles it hangs from
-            let mut top = true;
-            't: for dy in -kt..=kt {
-                for dx in -kt..=kt {
-                    if ((dx * dx + dy * dy) as f64).sqrt() * pm > d.top_radius {
+                    // a pole stands on the ground: most of what is around it is ground (on a roof it is roof)
+                    if tall > d.max_cells {
                         continue;
                     }
-                    let (ux, uy) = (x + dx, y + dy);
-                    let u = h(ux, uy);
-                    // compared with thin things only (wires, other pole tops), not crowns or roofs
-                    let standing = ux >= 0 && uy >= 0 && ux < nx && uy < ny && u - r.get(lb, ux as usize, uy as usize) as f64 >= d.min_span;
-                    // much taller things (a crown's edge, a roof) are not what sags from this pole
-                    if !standing && u <= v + d.top_margin && (u > v || (u == v && (dy < 0 || (dy == 0 && dx < 0)))) {
-                        top = false;
-                        break 't;
+                    let (_, median, _) = around.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
+                    if *median > d.ground_max {
+                        continue;
+                    }
+                    // the highest within top_radius: a wire sags between the poles it hangs from
+                    let mut top = true;
+                    for &(dx, dy) in &top_offs {
+                        let (ux, uy) = (x + dx, y + dy);
+                        let u = h(ux, uy);
+                        // compared with thin things only (wires, other pole tops), not crowns or roofs
+                        let standing = ux >= 0 && uy >= 0 && ux < nx && uy < ny && u - r.get(lb, ux as usize, uy as usize) as f64 >= d.min_span;
+                        // much taller things (a crown's edge, a roof) are not what sags from this pole
+                        if !standing && u <= v + d.top_margin && (u > v || (u == v && (dy < 0 || (dy == 0 && dx < 0)))) {
+                            top = false;
+                            break;
+                        }
+                    }
+                    if !top {
+                        continue;
+                    }
+                    let p = P { x: xs[x as usize], y: py };
+                    if w.in_bounds(p) && !blds.contains(&geo::Point(p)) && !w.map.trees.iter().any(|t| gx::dist(P { x: t.p[0], y: t.p[1] }, p) <= t.crown / 2.0) {
+                        row_out.push((p, v));
                     }
                 }
-            }
-            if !top {
-                continue;
-            }
-            let p = r.at_px(x as f64, y as f64);
-            if w.in_bounds(p) && !blds.contains(&geo::Point(p)) && !w.map.trees.iter().any(|t| gx::dist(P { x: t.p[0], y: t.p[1] }, p) <= t.crown / 2.0) {
-                out.push((p, v));
-            }
-        }
-    }
+                row_out
+            },
+        )
+        .flatten()
+        .collect();
     // cells of one pole top: within `apart` the tallest stands for them all
     out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.x.total_cmp(&b.0.x)).then(a.0.y.total_cmp(&b.0.y)));
     let mut kept: Vec<(P, f64)> = vec![];

@@ -79,10 +79,10 @@ pub fn run(w: &mut World) -> Result<()> {
         let (mut sum, mut n) = ([0f64; 3], 0usize);
         for k in (0..m.v.len()).filter(|k| m.v[*k]).step_by(d.pavement_stride.max(1)) {
             let p = P { x: m.x0 + ((k % m.nx) as f64 + 0.5) * m.cell, y: m.y0 + ((k / m.nx) as f64 + 0.5) * m.cell };
-            if let (Some(r), Some(g), Some(b)) = (img.at(bd[0], p), img.at(bd[1], p), img.at(bd[2], p)) {
-                sum[0] += r as f64;
-                sum[1] += g as f64;
-                sum[2] += b as f64;
+            if let Some((ix, iy)) = img.index(p) {
+                sum[0] += img.get(bd[0], ix, iy) as f64;
+                sum[1] += img.get(bd[1], ix, iy) as f64;
+                sum[2] += img.get(bd[2], ix, iy) as f64;
                 n += 1;
             }
         }
@@ -120,8 +120,8 @@ pub fn run(w: &mut World) -> Result<()> {
                     if cover.as_ref().and_then(|c| c.at(p)).is_some_and(|k| veg.contains(&k)) {
                         continue;
                     }
-                    if let (Some(r), Some(g), Some(bl)) = (img.at(bd[0], p), img.at(bd[1], p), img.at(bd[2], p)) {
-                        let c = [r as f64 * gain[0], g as f64 * gain[1], bl as f64 * gain[2]];
+                    if let Some((ix, iy)) = img.index(p) {
+                        let c = [img.get(bd[0], ix, iy) as f64 * gain[0], img.get(bd[1], ix, iy) as f64 * gain[1], img.get(bd[2], ix, iy) as f64 * gain[2]];
                         px.push((c[0] + c[1] + c[2], c));
                     }
                 }

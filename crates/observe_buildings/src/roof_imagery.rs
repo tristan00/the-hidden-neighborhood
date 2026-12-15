@@ -8,10 +8,10 @@
 //! no height). Values in defs/concepts/roof_imagery.toml.
 
 use crate::roof;
-use crate::roof_lidar::sample;
 use anyhow::Result;
 use map::gx;
 use observe::world::World;
+use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -28,13 +28,6 @@ struct Def {
     /// a shape needs this many voting pixels and this share of them
     min_px: usize,
     share: f64,
-}
-
-/// the winning shape of a footprint's votes, if it wins clearly
-fn vote(counts: &BTreeMap<String, usize>, d: &Def) -> Option<String> {
-    let n: usize = counts.values().sum();
-    let (s, c) = counts.iter().max_by_key(|(_, c)| **c)?;
-    (n >= d.min_px && *c as f64 >= d.share * n as f64).then(|| s.clone())
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -57,16 +50,59 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     let majority = told.iter().max_by_key(|(_, c)| **c).map(|(s, _)| s.clone());
-    let (mut set, mut compared, mut model_agree, mut majority_agree, mut rule_agree) = (0, 0, 0, 0, 0);
-    for b in w.bld.iter_mut() {
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for p in sample::grid(&b.poly, img.pixel_m()) {
-            let Some(v) = img.at(band, p) else { continue };
-            if let Some(shape) = d.classes.get(v as usize).and_then(|c| d.shapes.get(c)) {
-                *counts.entry(shape.clone()).or_default() += 1;
+    // map each class id directly to a sorted shape index so voting does zero String clones per pixel
+    let mut shape_names: Vec<&str> = d.shapes.values().map(String::as_str).collect();
+    shape_names.sort_unstable();
+    shape_names.dedup();
+    let class_to_shape: Vec<Option<usize>> = d
+        .classes
+        .iter()
+        .map(|c| d.shapes.get(c).and_then(|s| shape_names.binary_search(&s.as_str()).ok()))
+        .collect();
+    let step = img.pixel_m();
+    let votes: Vec<Option<String>> = w
+        .bld
+        .par_iter()
+        .map(|b| {
+            let bb = geo::BoundingRect::bounding_rect(&b.poly)?;
+            let x0 = (bb.min().x / step).floor() * step;
+            let y0 = (bb.min().y / step).floor() * step;
+            let nx = (((bb.max().x - x0) / step).ceil().max(0.0)) as usize;
+            let ny = (((bb.max().y - y0) / step).ceil().max(0.0)) as usize;
+            let mut counts = vec![0usize; shape_names.len()];
+            let mut last_j = usize::MAX;
+            let mut cached_iy: Option<usize> = None;
+            map::scan::scan_mp(&b.poly, x0, y0, step, nx, ny, |i, j| {
+                let x = x0 + (i as f64 + 0.5) * step;
+                let y = y0 + (j as f64 + 0.5) * step;
+                if x >= bb.max().x || y >= bb.max().y {
+                    return;
+                }
+                if j != last_j {
+                    last_j = j;
+                    cached_iy = img.row_y(y);
+                }
+                let Some(iy) = cached_iy else { return };
+                let Some(ix) = img.col_x(x) else { return };
+                let v = img.get(band, ix, iy);
+                if let Some(Some(si)) = class_to_shape.get(v as usize) {
+                    counts[*si] += 1;
+                }
+            });
+            let n: usize = counts.iter().sum();
+            let mut best: Option<(usize, usize)> = None;
+            for (si, &c) in counts.iter().enumerate() {
+                if c > 0 && best.is_none_or(|(_, bc)| c >= bc) {
+                    best = Some((si, c));
+                }
             }
-        }
-        let Some(shape) = vote(&counts, &d) else { continue };
+            let (si, c) = best?;
+            (n >= d.min_px && c as f64 >= d.share * n as f64).then(|| shape_names[si].to_string())
+        })
+        .collect();
+    let (mut set, mut compared, mut model_agree, mut majority_agree, mut rule_agree) = (0, 0, 0, 0, 0);
+    for (b, shape) in w.bld.iter_mut().zip(votes) {
+        let Some(shape) = shape else { continue };
         match b.claim.s("roof_shape").map(str::to_lowercase) {
             Some(t) => {
                 compared += 1;

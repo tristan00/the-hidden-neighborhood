@@ -12,9 +12,10 @@ use crate::body::solids::Solids;
 use crate::body::Gait;
 use crate::geom::{self, Pt};
 use crate::mind::traits::{interp, Traits};
+use map::gx::GridMap;
 use map::schema::Map;
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -115,21 +116,21 @@ pub struct Seen {
 /// spatial grid of light sources for O(1) illuminance queries
 #[derive(Default)]
 pub struct LightGrid {
-    cell: f64,
-    cells: HashMap<(i64, i64), Vec<Light>>,
+    inv_cell: f64,
+    cells: GridMap<(i64, i64), Vec<Light>>,
 }
 
 impl LightGrid {
     pub fn new(lights: &[Light], cell: f64) -> LightGrid {
-        let cell = cell.max(1.0);
-        let mut cells: HashMap<(i64, i64), Vec<Light>> = HashMap::new();
+        let inv_cell = 1.0 / cell.max(1.0);
+        let mut cells: GridMap<(i64, i64), Vec<Light>> = GridMap::default();
         for &l in lights {
             let p = match l {
                 Light::Point { p, .. } | Light::Window { p, .. } => p,
             };
-            cells.entry(((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64)).or_default().push(l);
+            cells.entry(((p[0] * inv_cell).floor() as i64, (p[1] * inv_cell).floor() as i64)).or_default().push(l);
         }
-        LightGrid { cell, cells }
+        LightGrid { inv_cell, cells }
     }
 
     #[inline]
@@ -137,8 +138,8 @@ impl LightGrid {
         if self.cells.is_empty() {
             return 0.0;
         }
-        let cx = (p[0] / self.cell).floor() as i64;
-        let cy = (p[1] / self.cell).floor() as i64;
+        let cx = (p[0] * self.inv_cell).floor() as i64;
+        let cy = (p[1] * self.inv_cell).floor() as i64;
         let mut lux = 0.0;
         for dy in -1..=1 {
             for dx in -1..=1 {
@@ -190,8 +191,8 @@ pub struct Senses {
     lamp_grid: LightGrid,
     pub surfaces: Surfaces,
     shrubs: Vec<(Vec<Pt>, [f64; 4], f64)>,
-    shrub_cell: f64,
-    shrub_grid: HashMap<(i64, i64), Vec<usize>>,
+    inv_shrub_cell: f64,
+    shrub_grid: GridMap<(i64, i64), Vec<usize>>,
     gait_step_db: [f64; 4],
     gait_motion: [f64; 4],
     roof_step_db: f64,
@@ -216,19 +217,19 @@ impl Senses {
             .map(|p| Light::Point { p: p.p, z: solids.ground(p.p) + if p.height > 0.0 { p.height } else { d.lamp_height_m }, cd: d.lamp_cd })
             .collect();
         let lamp_grid = LightGrid::new(&lamps, d.lamp_reach_m.max(d.window_reach_m));
-        let shrub_cell = 16.0;
+        let inv_shrub_cell = 1.0 / 16.0;
         let mut shrubs = Vec::with_capacity(map.shrubs.len());
-        let mut shrub_grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        let mut shrub_grid: GridMap<(i64, i64), Vec<usize>> = GridMap::default();
         for s in &map.shrubs {
             if let Some(r) = s.rings.first() {
                 let open = geom::open_ring(r);
                 let (lo, hi) = geom::bbox(open.iter());
                 let idx = shrubs.len();
                 shrubs.push((open, [lo[0], lo[1], hi[0], hi[1]], s.height));
-                let i0 = (lo[0] / shrub_cell).floor() as i64;
-                let i1 = (hi[0] / shrub_cell).floor() as i64;
-                let j0 = (lo[1] / shrub_cell).floor() as i64;
-                let j1 = (hi[1] / shrub_cell).floor() as i64;
+                let i0 = (lo[0] * inv_shrub_cell).floor() as i64;
+                let i1 = (hi[0] * inv_shrub_cell).floor() as i64;
+                let j0 = (lo[1] * inv_shrub_cell).floor() as i64;
+                let j1 = (hi[1] * inv_shrub_cell).floor() as i64;
                 for gy in j0..=j1 {
                     for gx in i0..=i1 {
                         shrub_grid.entry((gx, gy)).or_default().push(idx);
@@ -252,7 +253,7 @@ impl Senses {
             m.get("run").copied().unwrap_or(1.0),
         ];
         let roof_step_db = snd.surface.get("roof").copied().unwrap_or(0.0);
-        Senses { lamps, lamp_grid, surfaces: Surfaces::new(map), shrubs, shrub_cell, shrub_grid, gait_step_db, gait_motion, roof_step_db }
+        Senses { lamps, lamp_grid, surfaces: Surfaces::new(map), shrubs, inv_shrub_cell, shrub_grid, gait_step_db, gait_motion, roof_step_db }
     }
 
     /// illuminance (lux) at a point and height from the sun and every light given
@@ -265,10 +266,10 @@ impl Senses {
         lux
     }
 
-    /// illuminance (lux) at a point and height using a pre-indexed grid of extra lights
-    pub fn light_grid(&self, p: Pt, z: f64, sun: f64, extra: &LightGrid) -> f64 {
+    /// illuminance (lux) at a point and height using an optional pre-indexed grid of extra lights
+    pub fn light_grid(&self, p: Pt, z: f64, sun: f64, extra: Option<&LightGrid>) -> f64 {
         let d = &def().light;
-        daylight(sun) + self.lamp_grid.contrib(p, z, d) + extra.contrib(p, z, d)
+        daylight(sun) + self.lamp_grid.contrib(p, z, d) + extra.map_or(0.0, |g| g.contrib(p, z, d))
     }
 
     /// how surely an eye at (eye, eye_z) looking along `yaw` sees a target lit by `lux`: 0 not at
@@ -282,7 +283,7 @@ impl Senses {
         let dist = geom::dist(eye, t.p).max(who.radius);
         // hidden in a shrub bed lower than the bed, unless close (spatial grid lookup)
         if dist > s.shrub_reveal_m {
-            let key = ((t.p[0] / self.shrub_cell).floor() as i64, (t.p[1] / self.shrub_cell).floor() as i64);
+            let key = ((t.p[0] * self.inv_shrub_cell).floor() as i64, (t.p[1] * self.inv_shrub_cell).floor() as i64);
             if let Some(bucket) = self.shrub_grid.get(&key) {
                 if bucket.iter().any(|&si| {
                     let (ref r, bb, h) = self.shrubs[si];

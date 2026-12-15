@@ -105,33 +105,60 @@ pub fn update(
     let Some(i) = s.player else { return };
     let a = &s.agents[i];
     let hud_on = hud_visible.is_none_or(|h| h.0);
+    let modal = crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big);
+    let hud_key = (s.clock.tick, play.paused, hud_on, modal);
+    let feed_expired = play.feed.first().is_some_and(|(t, _)| now - *t >= d.feed_s);
+    let hud_changed = play.last_hud != Some(hud_key) || feed_expired || !s.journal.is_empty();
+    let v = vitals(&a.vitals);
+    let any_low = v.iter().any(|(_, share)| *share < 0.25);
+    // hurt: the flash starts at the drop in health and fades over flash_s, paired with a hurt cue
+    if a.vitals.health < play.last_health {
+        play.hurt_at = Some(now);
+        sound.write(audio::Play::world("hurt", 0.9));
+    }
+    play.last_health = a.vitals.health;
+    let alpha = play.hurt_at.map_or(0.0, |t| (1.0 - (now - t) / d.flash_s).max(0.0) * d.flash_alpha);
+    if alpha == 0.0 {
+        play.hurt_at = None;
+    }
+    let flash_col = Color::srgba_u8(d.flash_colour[0], d.flash_colour[1], d.flash_colour[2], (alpha * u8::MAX as f64) as u8);
+    for mut b in &mut flash {
+        if b.0 != flash_col {
+            b.0 = flash_col;
+        }
+    }
+    if any_low || hud_changed {
+        let pulse = (0.5 + 0.5 * (now * 6.0).sin()) as f32;
+        for (mut n, mut bg, Bar(k)) in &mut bars {
+            let share = v[*k].1.clamp(0.0, 1.0);
+            let want_w = Val::Px((share * d.bar_px[0]) as f32);
+            if n.width != want_w {
+                n.width = want_w;
+            }
+            let base = d.bar_colours[*k];
+            let want_col = if share < 0.25 {
+                let mix = 0.45 * pulse;
+                Color::srgb(
+                    (base[0] as f32 / 255.0) * (1.0 - mix) + mix,
+                    (base[1] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
+                    (base[2] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
+                )
+            } else {
+                Color::srgb_u8(base[0], base[1], base[2])
+            };
+            if bg.0 != want_col {
+                bg.0 = want_col;
+            }
+        }
+    }
+    if !hud_changed {
+        return;
+    }
+    play.last_hud = Some(hud_key);
     let v_disp = if hud_on { Display::Flex } else { Display::None };
     for mut n in &mut vitals_root {
         if n.display != v_disp {
             n.display = v_disp;
-        }
-    }
-    let v = vitals(&a.vitals);
-    let pulse = (0.5 + 0.5 * (now * 6.0).sin()) as f32;
-    for (mut n, mut bg, Bar(k)) in &mut bars {
-        let share = v[*k].1.clamp(0.0, 1.0);
-        let want_w = Val::Px((share * d.bar_px[0]) as f32);
-        if n.width != want_w {
-            n.width = want_w;
-        }
-        let base = d.bar_colours[*k];
-        let want_col = if share < 0.25 {
-            let mix = 0.45 * pulse;
-            Color::srgb(
-                (base[0] as f32 / 255.0) * (1.0 - mix) + mix,
-                (base[1] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
-                (base[2] as f32 / 255.0) * (1.0 - mix) + mix * 0.2,
-            )
-        } else {
-            Color::srgb_u8(base[0], base[1], base[2])
-        };
-        if bg.0 != want_col {
-            bg.0 = want_col;
         }
     }
     for (mut t, BarPct(k)) in &mut pcts {
@@ -156,20 +183,6 @@ pub fn update(
             }
         }
     }
-    // hurt: the flash starts at the drop in health and fades over flash_s, paired with a hurt cue
-    if a.vitals.health < play.last_health {
-        play.hurt_at = Some(now);
-        sound.write(audio::Play::world("hurt", 0.9));
-    }
-    play.last_health = a.vitals.health;
-    let alpha = play.hurt_at.map_or(0.0, |t| (1.0 - (now - t) / d.flash_s).max(0.0) * d.flash_alpha);
-    let flash_col = Color::srgba_u8(d.flash_colour[0], d.flash_colour[1], d.flash_colour[2], (alpha * u8::MAX as f64) as u8);
-    for mut b in &mut flash {
-        if b.0 != flash_col {
-            b.0 = flash_col;
-        }
-    }
-    let modal = crate::ui::modal_open(&settings, help.as_deref()) || plan.is_some_and(|p| p.big);
     let dead = a.vitals.health <= 0.0;
     let says = if modal {
         None
@@ -323,7 +336,7 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
     let act_things = &sim::act::def().thing;
     let mut smelled_food: Vec<(f64, [f64; 2], f64)> = vec![];
     for t in &s.things {
-        if t.indoor != me.body.indoor {
+        if (t.food == 0 && !t.tipped) || t.indoor != me.body.indoor {
             continue;
         }
         let dx = t.p[0] - me.body.p[0];
@@ -331,7 +344,7 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         let d2 = dx * dx + dy * dy;
         if t.tipped && t.food > 0 {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_dropped);
-        } else if (t.food > 0 || t.tipped) && d2 <= reach2 {
+        } else if d2 <= reach2 {
             ring(&mut gizmos, t.p, t.z.max(ground(t.p)), d.cue_ring, d.cue_use);
         } else if t.food > 0 && smell2 > 0.0 && d2 <= smell2 {
             if let Some(td) = act_things.get(&t.kind) {
@@ -361,13 +374,14 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         }
     }
     let now = s.now();
+    let mark_life = sim::kingdom::def().mark_hours * sim::clock::Clock::hour_secs();
     for m in &s.marks {
         let dx = m.p[0] - me.body.p[0];
         let dy = m.p[1] - me.body.p[1];
         if dx * dx + dy * dy > mark_reach2 {
             continue;
         }
-        let strength = m.strength(now);
+        let strength = m.strength_with(now, mark_life);
         if strength <= 0.0 {
             continue;
         }
@@ -375,7 +389,7 @@ pub fn cues(play: Res<Play>, defs: Res<Defs>, mut gizmos: Gizmos) {
         ring(&mut gizmos, m.p, ground(m.p), d.mark_ring * strength, colour);
     }
     for k in 0..s.kingdoms.len() {
-        let Some(seat) = sim::kingdom::seat_of(&s.layer, k) else { continue };
+        let Some(seat) = s.kingdom_seat(k) else { continue };
         let dx = seat[0] - me.body.p[0];
         let dy = seat[1] - me.body.p[1];
         if dx * dx + dy * dy > seat_reach2 {

@@ -178,6 +178,8 @@ pub struct Play {
     step_clock: f64,
     /// previous locomotion mode of the tracked body (for landing audio cues)
     last_mode: Option<sim::body::Mode>,
+    /// last HUD state key `(sim_tick, paused, hud_on, modal)` to skip idle-frame HUD rebuilds
+    last_hud: Option<(u64, bool, bool, bool)>,
 }
 
 #[derive(Component)]
@@ -325,7 +327,7 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     rec.sim.watch = true;
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
     let speed_mult = d.speeds.get(d.start_speed).copied().unwrap_or(1.0);
-    let mut play = Play { rec, files, speed: d.start_speed, speed_mult, owed: 0.0, goal: None, follow: None, weather, marker: None, marker_mesh: None, last_steer: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, feed: vec![], noise_at: -1.0, step_clock: 0.0, last_mode: None };
+    let mut play = Play { rec, files, speed: d.start_speed, speed_mult, owed: 0.0, goal: None, follow: None, weather, marker: None, marker_mesh: None, last_steer: None, pending: vec![], paused: false, sneaking: false, sneak_toggled: false, last_health: 1.0, hurt_at: None, feed: vec![], noise_at: -1.0, step_clock: 0.0, last_mode: None, last_hud: None };
     if let Some(slot) = &boot.load {
         actions::load(&mut play, &mut explored, saves, Some(slot), &d.fog_ext)?;
     }
