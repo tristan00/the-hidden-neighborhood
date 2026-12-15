@@ -87,12 +87,11 @@ fn vary_leaf(base: Rgb, q0: f64, q1: f64) -> Rgb {
 /// a cut-out leaf card centred at `c`, tangent along `u`/`v`, carrying smooth radial normals from
 /// `centre` so overlapping foliage clusters shade volumetrically without harsh X-seams
 #[allow(clippy::too_many_arguments)]
-fn leaf_card(b: &mut Builder, c: P3, centre: P3, u: P3, v: P3, hu: f64, hv: f64, paint: &Paint) {
+fn leaf_card(b: &mut Builder, c: P3, centre: P3, u: P3, v: P3, hu: f64, hv: f64, variant: usize, paint: &Paint) {
     let p = |su: f64, sv: f64| [c[0] + u[0] * su * hu + v[0] * sv * hv, c[1] + u[1] * su * hu + v[1] * sv * hv, c[2] + u[2] * su * hu + v[2] * sv * hv];
     let n_at = |pt: P3| norm3([pt[0] - centre[0], pt[1] - centre[1], (pt[2] - centre[2]) + hv * 0.35]);
     let (p0, p1, p2, p3) = (p(-1.0, -1.0), p(1.0, -1.0), p(1.0, 1.0), p(-1.0, 1.0));
-    const CARD_UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]];
-    b.quad_n_uv(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], CARD_UV, paint);
+    b.quad_n_uv(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], crate::sprig_uv(variant), paint);
 }
 
 /// an organic shrub puff standing on z0, r across, rising to z1: a compact shaded inner leafy core
@@ -134,7 +133,7 @@ fn puff(b: &mut Builder, p: Pt, r: f64, z0: f64, z1: f64, sides: usize, phase: f
         let v: P3 = [-yaw.sin() * tilt.cos(), yaw.cos() * tilt.cos(), tilt.sin()];
         let tone = 0.84 + 0.28 * s;
         let card_paint = Paint::new("foliage/oval", scale(colour, tone));
-        leaf_card(b, c, centre, u, v, card_r, card_h, &card_paint);
+        leaf_card(b, c, centre, u, v, card_r, card_h, k + (phase * 7.0) as usize, &card_paint);
     }
 }
 
@@ -263,50 +262,75 @@ fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, colour: Rgb) {
         run[n - 1] = [run[n - 1][0] + u1[0] * d.reach, run[n - 1][1] + u1[1] * d.reach];
     }
     let w = t / 2.0;
-    let cw = (w * 0.68).max(0.07);
-    let ch = (h * 0.88).max(0.14);
+    let cw = (w * 0.76).max(0.08);
+    let ch = (h * 0.92).max(0.14);
     let r = d.round.min(cw).min(ch / 2.0);
-    let core_paint = Paint::new("foliage", scale(colour, 0.72));
+    let core_paint = Paint::new("foliage", scale(colour, 0.76));
     let prof = [[-cw, 0.0], [cw, 0.0], [cw, ch - r], [cw - r, ch], [r - cw, ch], [-cw, ch - r]];
     for s in run.windows(2) {
         let Some((u, len)) = dir(s[0], s[1]) else { continue };
         let side = [-u[1], u[0]];
+        // subdivide long hedge segments so draped vertical core walls hug hills and banks at the
+        // same terrain elevation as the outer leaf cards (prevents floating strips over slopes)
         b.stand(None);
-        b.extrude(s[0], s[1], &prof, &core_paint);
-        // dress both sides and the crown of the hedge with angled cut-out leaf cards placed
-        // outside the recessed core so foliage reads lushly from ground to crown
-        let step = d.hedge_pitch.min(0.58).max(0.32);
-        let card_u = (step * 0.64).max(0.26).min(len * 0.48);
-        let rows = (h / 0.58).ceil().clamp(2.0, 4.0) as usize;
-        let card_v = (h / rows as f64 * 0.68).clamp(0.22, 0.46);
-        let margin = (card_u * 0.45).min(len * 0.42);
+        let segs = (len / 2.0).ceil().max(1.0) as usize;
+        for j in 0..segs {
+            let t0 = j as f64 / segs as f64;
+            let t1 = (j + 1) as f64 / segs as f64;
+            let p0 = [s[0][0] + (s[1][0] - s[0][0]) * t0, s[0][1] + (s[1][1] - s[0][1]) * t0];
+            let p1 = [s[0][0] + (s[1][0] - s[0][0]) * t1, s[0][1] + (s[1][1] - s[0][1]) * t1];
+            b.extrude(p0, p1, &prof, &core_paint);
+        }
+        // dress both sides and the crown of the hedge with tightly-hugging varied leaf cards so
+        // hedges read as dense clipped greenery with organic silhouettes and zero repeating grid rows
+        let step = d.hedge_pitch.min(0.56).max(0.34);
+        let card_u = (step * 0.68).max(0.24).min(len * 0.48);
+        let rows = (h / 0.56).ceil().clamp(2.0, 4.0) as usize;
+        let card_v = (h / rows as f64 * 0.66).clamp(0.20, 0.42);
+        let margin = (card_u * 0.42).min(len * 0.40);
         let mut a = margin;
         let mut k = 0usize;
         while a <= len - margin + 1e-6 {
-            let p = [s[0][0] + u[0] * a, s[0][1] + u[1] * a];
             let q0 = frac(k as f64 * d.r2[0]);
             let q1 = frac(k as f64 * d.r2[1]);
+            // subtle along-run jitter breaks up uniform column spacing on long hedges
+            let aj = (a + (q0 - 0.5) * step * 0.34).clamp(margin * 0.5, (len - margin * 0.5).max(margin * 0.5));
+            let p = [s[0][0] + u[0] * aj, s[0][1] + u[1] * aj];
             b.stand(b.ground().map(|g| g.at(p)));
-            let centre: P3 = [p[0], p[1], h * 0.45];
+            let centre: P3 = [p[0], p[1], h * 0.46];
             let c_leaf = vary_leaf(colour, q0, q1);
-            // top foliage tuft breaking the flat roofline
-            let top_z = h * (0.94 + d.vary * 0.35 * (q0 - 0.5));
-            let top_paint = Paint::new("foliage/oval", scale(c_leaf, 1.04));
+            // top foliage tuft seated snugly into the rounded crown (never floating proud of the body)
+            let top_z = h * (0.87 + d.vary * 0.24 * (q0 - 0.5));
+            let top_paint = Paint::new("foliage/oval", scale(c_leaf, 0.98 + 0.08 * q1));
             let ta = (q0 + q1) * TAU;
-            leaf_card(b, [p[0] + side[0] * w * 0.25 * (q1 - 0.5), p[1] + side[1] * w * 0.25 * (q1 - 0.5), top_z], centre, [ta.cos(), ta.sin(), 0.0], [-ta.sin() * 0.5, ta.cos() * 0.5, 0.86], (w * 0.72).max(card_u * 0.88), card_u * 0.82, &top_paint);
-            // outer leaf cards along both faces of the hedge, standing proud of the recessed core
+            let tilt = 0.55 + 0.30 * q1;
+            leaf_card(
+                b,
+                [p[0] + side[0] * w * 0.24 * (q1 - 0.5), p[1] + side[1] * w * 0.24 * (q1 - 0.5), top_z],
+                centre,
+                [ta.cos(), ta.sin(), 0.0],
+                [-ta.sin() * tilt.cos(), ta.cos() * tilt.cos(), tilt.sin()],
+                (w * 0.78).max(card_u * 0.78),
+                card_u * (0.68 + 0.16 * q0),
+                k * 3 + 1,
+                &top_paint,
+            );
+            // outer leaf cards hugging both faces of the hedge with varied yaw, pitch, scale & UV
             for sg in [-1.0, 1.0] {
                 for row in 0..rows {
                     let fz = (row as f64 + 0.5) / rows as f64;
                     let rq = frac((k * 7 + row * 13 + usize::from(sg > 0.0)) as f64 * d.r2[1]);
-                    let cz = (h * (fz + 0.08 * (rq - 0.5))).clamp(card_v * 0.6, h * 0.94);
-                    let off = w * (0.84 + 0.14 * rq);
+                    let rq2 = frac((k * 11 + row * 5 + usize::from(sg > 0.0)) as f64 * d.r2[0]);
+                    let cz = (h * (fz + 0.12 * (rq - 0.5))).clamp(card_v * 0.55, h * 0.88);
+                    let off = w * (0.74 + 0.14 * rq);
                     let cp: P3 = [p[0] + side[0] * sg * off, p[1] + side[1] * sg * off, cz];
-                    let yaw_jit = 0.28 * (rq - 0.5);
-                    let cu: P3 = [u[0] * yaw_jit.cos() - side[0] * yaw_jit.sin(), u[1] * yaw_jit.cos() - side[1] * yaw_jit.sin(), 0.0];
-                    let cv: P3 = [side[0] * sg * 0.22, side[1] * sg * 0.22, 0.975];
-                    let face_paint = Paint::new("foliage/oval", scale(vary_leaf(c_leaf, rq, q1), 0.82 + 0.24 * fz));
-                    leaf_card(b, cp, centre, cu, cv, card_u, card_v, &face_paint);
+                    let yaw_jit = 0.42 * (rq - 0.5);
+                    let pitch_out = 0.20 + 0.24 * rq2;
+                    let cu: P3 = [u[0] * yaw_jit.cos() - side[0] * yaw_jit.sin(), u[1] * yaw_jit.cos() - side[1] * yaw_jit.sin(), 0.18 * (rq2 - 0.5)];
+                    let cv: P3 = [side[0] * sg * pitch_out, side[1] * sg * pitch_out, (1.0 - pitch_out * pitch_out).sqrt()];
+                    let face_paint = Paint::new("foliage/oval", scale(vary_leaf(c_leaf, rq, rq2), 0.80 + 0.22 * fz));
+                    let sz_var = 0.86 + 0.28 * rq2;
+                    leaf_card(b, cp, centre, cu, cv, card_u * sz_var, card_v * sz_var, k * 5 + row * 3 + usize::from(sg > 0.0), &face_paint);
                 }
             }
             a += step;

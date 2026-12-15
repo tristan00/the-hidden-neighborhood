@@ -32,8 +32,26 @@ fn grid(t: &Terrain) -> Grid {
     Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: std::sync::Arc::from(t.z.as_slice()) }
 }
 
+/// natural multi-scale field, meadow, and woodland tonal variation shared by both the backdrop
+/// terrain and distant horizon rings so the land past the map square never reads as a flat sheet
+fn landscape_colour(base: Rgb, mid: [f64; 2]) -> Rgb {
+    let n0 = (mid[0] * 0.0021 + 0.3).sin() * (mid[1] * 0.0019 + 0.7).cos();
+    let n1 = (mid[0] * 0.00085 + mid[1] * 0.00115).sin() * 0.5 + 0.5;
+    let n2 = ((mid[0] * 0.0037 - mid[1] * 0.0029).cos() * (mid[0] * 0.0014 + mid[1] * 0.0031).sin()) * 0.5 + 0.5;
+    // medium-scale patchwork (~60-140 m) breaks up bare flat green right outside the map boundary
+    let patch = ((mid[0] * 0.011 + 1.1).sin() * (mid[1] * 0.0095 - 0.6).cos()) * 0.5 + 0.5;
+    let shade = 0.78 + 0.24 * (0.5 + 0.5 * n0) * (0.80 + 0.25 * n2) * (0.86 + 0.24 * patch);
+    let warm_field = (n1 - 0.44).clamp(0.0, 0.56) * 0.26;
+    let deep_wood = (0.44 - n1).clamp(0.0, 0.44) * 0.30 + (0.35 - patch).clamp(0.0, 0.35) * 0.22;
+    [
+        (base[0] as f64 * shade * (1.0 + warm_field * 0.85 - deep_wood * 0.55)).clamp(0.0, 255.0).round() as u8,
+        (base[1] as f64 * shade * (1.0 + warm_field * 0.45 - deep_wood * 0.20)).clamp(0.0, 255.0).round() as u8,
+        (base[2] as f64 * shade * (0.94 - warm_field * 0.35 - deep_wood * 0.35)).clamp(0.0, 255.0).round() as u8,
+    ]
+}
+
 /// the backdrop's ground: each grid cell not wholly inside the map square, `drop` under its height,
-/// shaded with smooth vertex normals so surrounding hills read seamlessly without faceting
+/// shaded with smooth vertex normals and macro landscape variation so surrounding hills read seamlessly
 fn ground(b: &mut Builder, t: &Terrain, g: &Grid, half: f64, drop: f64, paint: &Paint) {
     let z = |i: usize, j: usize| t.z[j * t.nx + i] as f64 - drop;
     let n = |x: f64, y: f64| g.normal([x, y]);
@@ -44,13 +62,15 @@ fn ground(b: &mut Builder, t: &Terrain, g: &Grid, half: f64, drop: f64, paint: &
             if x0 >= -half && x1 <= half && y0 >= -half && y1 <= half {
                 continue;
             }
+            let mut qp = paint.clone();
+            qp.colour = landscape_colour(paint.colour, [(x0 + x1) * 0.5, (y0 + y1) * 0.5]);
             b.quad_n(
                 [x0, y0, z(i, j)],
                 [x1, y0, z(i + 1, j)],
                 [x1, y1, z(i + 1, j + 1)],
                 [x0, y1, z(i, j + 1)],
                 [n(x0, y0), n(x1, y0), n(x1, y1), n(x0, y1)],
-                paint,
+                &qp,
             );
         }
     }
@@ -124,19 +144,8 @@ fn rings(b: &mut Builder, h: &Horizon, d: &Def, inner: f64, edge: &dyn Fn([f64; 
             (pts[ia][0] + pts[ib][0] + pts[ic][0] + pts[id][0]) * 0.25,
             (pts[ia][1] + pts[ib][1] + pts[ic][1] + pts[id][1]) * 0.25,
         ];
-        // natural macro countryside field/meadow/woodland tonal variation across distant terrain
-        let n0 = (mid[0] * 0.0021 + 0.3).sin() * (mid[1] * 0.0019 + 0.7).cos();
-        let n1 = (mid[0] * 0.00085 + mid[1] * 0.00115).sin() * 0.5 + 0.5;
-        let n2 = ((mid[0] * 0.0037 - mid[1] * 0.0029).cos() * (mid[0] * 0.0014 + mid[1] * 0.0031).sin()) * 0.5 + 0.5;
-        let shade = 0.84 + 0.22 * (0.5 + 0.5 * n0) * (0.85 + 0.25 * n2);
-        let warm_field = (n1 - 0.45).clamp(0.0, 0.55) * 0.24;
-        let deep_wood = (0.45 - n1).clamp(0.0, 0.45) * 0.26;
         let mut qp = paint.clone();
-        qp.colour = [
-            (paint.colour[0] as f64 * shade * (1.0 + warm_field * 0.85 - deep_wood * 0.55)).clamp(0.0, 255.0).round() as u8,
-            (paint.colour[1] as f64 * shade * (1.0 + warm_field * 0.45 - deep_wood * 0.20)).clamp(0.0, 255.0).round() as u8,
-            (paint.colour[2] as f64 * shade * (0.94 - warm_field * 0.35 - deep_wood * 0.35)).clamp(0.0, 255.0).round() as u8,
-        ];
+        qp.colour = landscape_colour(paint.colour, mid);
         b.quad_n(pts[ia], pts[ib], pts[ic], pts[id], [normals[ia], normals[ib], normals[ic], normals[id]], &qp);
     }
 }

@@ -247,15 +247,20 @@ pub fn draw(b: &mut Builder, o: &Opening, p: &Place, d: &Defs) {
     if o.kind == "window" {
         covering(&mut at, o, &def.covering, &def.frame, w, z0, z1, r);
     }
-    // what the map says frames the opening on the wall: a sill, a head, casing boards
-    if o.attrs.get("sill").is_some_and(|s| s == "ledge") {
+    // what the map says frames the opening on the wall: a sill, a head, casing boards;
+    // windows with no stated sill/head still receive a subtle projecting stone sill and flush lintel
+    // so facade openings cast crisp architectural shadow lines instead of bare wall cutouts
+    let sill_attr = o.attrs.get("sill").map(String::as_str);
+    if sill_attr == Some("ledge") || (o.kind == "window" && sill_attr.is_none()) {
         let s = &def.sill;
-        at.block(-w / 2.0 - s.past, w / 2.0 + s.past, -r, s.out, z0 - s.height, z0, &Paint::new("trim", s.colour));
+        let sill_col = if sill_attr.is_some() { s.colour } else { scale(s.colour, 0.94) };
+        at.block(-w / 2.0 - s.past, w / 2.0 + s.past, -r, s.out, z0 - s.height, z0, &Paint::new("trim", sill_col));
     }
     let h = &def.head;
     match o.attrs.get("head").map(String::as_str) {
         Some("lintel") => at.block(-w / 2.0 - h.past, w / 2.0 + h.past, -r, def.casing.depth, z1, z1 + h.height, &Paint::new("trim", h.lintel)),
         Some("soldier") => at.block(-w / 2.0 - h.past, w / 2.0 + h.past, -r, def.casing.depth, z1, z1 + h.soldier_height, &Paint::new("trim", scale(p.wall, h.soldier_shade))),
+        None if o.kind == "window" => at.block(-w / 2.0 - h.past * 0.7, w / 2.0 + h.past * 0.7, -r, def.casing.depth * 0.85, z1, z1 + h.height * 0.78, &Paint::new("trim", scale(h.lintel, 0.95))),
         _ => {}
     }
     if o.attrs.get("trim").is_some_and(|t| t == "casing") {

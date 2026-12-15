@@ -77,22 +77,27 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
     let mid = detail == super::Detail::Mid;
     let (leaves, leaf) = (f.leaf, f.share);
     let (top, cr) = (t.height, t.crown / 2.0);
-    let base = t.crown_base.clamp(0.0, top);
+    // keep tall crowns from collapsing into thin pancake caps when lidar sets crown_base near top
+    let raw_base = t.crown_base.clamp(0.0, top);
+    let base = if top > 3.0 && cr > 0.35 && (top - raw_base) < top * 0.30 { top * 0.66 } else { raw_base };
     let ch = top - base;
-    let trunk_top = if h.leader || ch <= 0.0 { top } else { base };
-    trunk(b, t.p, r, trunk_top, d, bark);
+    let trunk_r = r.max((top * 0.015).min(0.24));
+    let trunk_top = if h.leader || ch <= 0.0 { top } else { base + ch * 0.14 };
+    trunk(b, t.p, trunk_r, trunk_top, d, bark);
     if ch <= 0.0 || cr <= 0.0 {
         return;
     }
     let phase = frac((t.p[0] + t.p[1]) * d.r2[0]) * TAU;
     let at = |a: f64, rad: f64, z: f64| -> P3 { [t.p[0] + rad * a.cos(), t.p[1] + rad * a.sin(), z] };
     // the trunk's radius at a height (as it tapers to its top)
-    let stem = |z: f64| r * (1.0 - (1.0 - d.taper) * (z / trunk_top).clamp(0.0, 1.0));
-    let fork: P3 = [t.p[0], t.p[1], base];
+    let stem = |z: f64| trunk_r * (1.0 - (1.0 - d.taper) * (z / trunk_top.max(f64::EPSILON)).clamp(0.0, 1.0));
+    // start main scaffold limbs slightly below the crown base so woody branching reads under the canopy
+    let fork_z = (base - trunk_r * 1.1).max(base * 0.84);
+    let fork: P3 = [t.p[0], t.p[1], fork_z];
     let mut ends: Vec<P3> = vec![];
     for k in 0..h.limbs {
         let a = phase + TAU * k as f64 / h.limbs as f64;
-        let limb_r = stem(base) * h.limb_share;
+        let limb_r = stem(fork_z) * (h.limb_share * 1.12).min(0.68);
         let e = at(a, cr * outline(h, h.limb_rise) * h.limb_reach, base + ch * h.limb_rise);
         b.tube(fork, e, limb_r, d.limb_sides, bark);
         ends.push(e);
@@ -103,7 +108,7 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             for side in [-0.42f64, 0.42f64] {
                 let sa = a + side;
                 let se = at(sa, cr * outline(h, sub_rise) * sub_reach, base + ch * sub_rise);
-                b.tube(e, se, (limb_r * 0.55).max(d.twig), d.limb_sides, bark);
+                b.tube(e, se, (limb_r * 0.56).max(d.twig), d.limb_sides, bark);
                 ends.push(se);
             }
         }
@@ -165,7 +170,7 @@ pub fn tree(b: &mut Builder, t: &Tree, h: &Habit, d: &Def, r: f64, bark: &Paint,
             let max_card = (cr.min(ch * 0.85) * 1.55).max(0.58);
             let size_var = 0.84 + 0.32 * q1;
             let card_scale = grow * size_var * (h.card.min(max_card) / h.card.max(f64::EPSILON));
-            cards(b, c, crown_mid, ch, h, card_scale, a + q2 * TAU, &Paint::new(&d.foliage(t), scale(colour, tone)));
+            cards(b, c, crown_mid, ch, h, card_scale, a + q2 * TAU, i, &Paint::new(&d.foliage(t), scale(colour, tone)));
         }
     }
 }
@@ -182,7 +187,7 @@ fn norm3(v: P3) -> P3 {
 /// a tuft: cards crossed round its centre, turned by `yaw`, carrying smooth radial crown normals
 /// blended with each card's own facing so canopies shade volumetrically without harsh X-seams
 #[allow(clippy::too_many_arguments)]
-fn cards(b: &mut Builder, c: P3, crown_mid: P3, ch: f64, h: &Habit, grow: f64, yaw: f64, paint: &Paint) {
+fn cards(b: &mut Builder, c: P3, crown_mid: P3, ch: f64, h: &Habit, grow: f64, yaw: f64, seed: usize, paint: &Paint) {
     let (len, wid) = (h.card * grow, h.card * grow * h.card_width);
     for k in 0..h.cards {
         let a = yaw + PI * k as f64 / h.cards as f64;
@@ -204,9 +209,7 @@ fn cards(b: &mut Builder, c: P3, crown_mid: P3, ch: f64, h: &Habit, grow: f64, y
             norm3([rad[0] * 0.8 + face_n[0] * sign * 0.2, rad[1] * 0.8 + face_n[1] * sign * 0.2, rad[2] * 0.8 + face_n[2] * sign * 0.2])
         };
         let (p0, p1, p2, p3) = (p(-1.0, off), p(1.0, off), p(1.0, 1.0), p(-1.0, 1.0));
-        // map one complete organic sprig-cluster tile (0.5 m x 0.5 m) cleanly onto each leaf card
-        const CARD_UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]];
-        b.quad_n_uv(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], CARD_UV, paint);
+        b.quad_n_uv(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], crate::sprig_uv(seed.wrapping_mul(3) + k), paint);
     }
 }
 

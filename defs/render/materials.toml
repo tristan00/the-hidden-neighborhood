@@ -24,7 +24,7 @@
 [material]
 ground = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
 curb = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, puddles = true }
-marking = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
+marking = { roughness = 0.78, metallic = 0.0, reflectance = 0.42, texture = "grain", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
 rail = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
 bridge = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true, puddles = true }
 wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
@@ -35,15 +35,15 @@ sign = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = false, snow =
 lamp = { roughness = 0.25, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 80.0 }
 signal = { roughness = 0.1, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 30.0 }
 bark = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "bark", wet = true, snow = false, solid = true }
-foliage = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "leaves", wet = false, snow = true, solid = false, look = "foliage" }
+foliage = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaves", wet = false, snow = true, solid = false, look = "foliage" }
 # a crown's cards by its leaf's shape (defs/render/trees.toml [leaf_shape]), each painted with leaves
 # of that outline and cut away around them
-"foliage/oval" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "leaf_oval", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/lobed" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "leaf_lobed", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/heart" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "leaf_heart", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/palmate" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "leaf_palmate", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/wedge" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "leaf_wedge", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/needle" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "leaf_needle", wet = false, snow = true, solid = false, look = "foliage" }
+"foliage/oval" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_oval", wet = false, snow = true, solid = false, look = "foliage" }
+"foliage/lobed" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_lobed", wet = false, snow = true, solid = false, look = "foliage" }
+"foliage/heart" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_heart", wet = false, snow = true, solid = false, look = "foliage" }
+"foliage/palmate" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_palmate", wet = false, snow = true, solid = false, look = "foliage" }
+"foliage/wedge" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_wedge", wet = false, snow = true, solid = false, look = "foliage" }
+"foliage/needle" = { roughness = 0.78, metallic = 0.0, reflectance = 0.28, texture = "leaf_needle", wet = false, snow = true, solid = false, look = "foliage" }
 barrier = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
 gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
@@ -71,9 +71,9 @@ soil = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain",
 mulch = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "chips", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
 litter = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "litter", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
 grass = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grass", wet = false, snow = true, solid = false, triplanar = true, cast_shadows = false }
-water = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false, look = "water", cast_shadows = false }
+water = { roughness = 0.05, metallic = 0.0, reflectance = 0.353, wet = false, snow = false, solid = false, look = "water", cast_shadows = false }
 # a pool: water seen to its floor
-"water/pool" = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false, look = "clear_water", cast_shadows = false }
+"water/pool" = { roughness = 0.05, metallic = 0.0, reflectance = 0.353, wet = false, snow = false, solid = false, look = "clear_water", cast_shadows = false }
 deck = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = true, solid = true }
 track = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
 sleeper = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
@@ -324,13 +324,13 @@ layer = [
 
 [texture.asphalt]
 # asphalt concrete: 10-14 mm aggregate in a dark binder (EN 13108-1 AC 14 surf), plus mid-scale
-# wheel-track wear mottle and tactile stone grain
+# wheel-track wear mottle and fine stone grain crisp even at low wildlife eye level
 tile = [2.4, 2.4]
 pixels = 512
 layer = [
-    { kind = "noise", size = 1.0, octaves = 4, tone = 0.22, relief = 0.0065, rough = 0.12 },
-    { kind = "noise", size = 0.22, octaves = 3, tone = 0.16, relief = 0.0042, rough = 0.09 },
-    { kind = "cells", per_m = 55.0, jitter = 0.9, joint = 0.002, share = 1.0, spread = 0.34, joint_tone = 0.64, relief = 0.0048, rough = [0.82, 0.96] },
+    { kind = "noise", size = 1.0, octaves = 4, tone = 0.20, relief = 0.0050, rough = 0.11 },
+    { kind = "noise", size = 0.18, octaves = 3, tone = 0.13, relief = 0.0032, rough = 0.08 },
+    { kind = "cells", per_m = 82.0, jitter = 0.92, joint = 0.0016, share = 1.0, spread = 0.24, joint_tone = 0.72, relief = 0.0032, rough = [0.84, 0.96] },
 ]
 
 [texture.sidewalk]
@@ -405,37 +405,37 @@ layer = [{ kind = "cells", per_m = 15.0, jitter = 0.9, joint = 0.01, share = 1.0
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "oval", per_m = 19.0, size = 0.11, spread = 0.24, vein = 0.14, curl = 0.3, teeth = 0.12, relief = 0.0035, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "oval", per_m = 19.0, size = 0.11, spread = 0.24, vein = 0.14, curl = 0.3, teeth = 0.12, relief = 0.0035, rough = 0.82 }]
 
 [texture.leaf_lobed]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "lobed", per_m = 15.0, size = 0.13, spread = 0.24, vein = 0.14, curl = 0.3, teeth = 0.0, relief = 0.0035, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "lobed", per_m = 15.0, size = 0.13, spread = 0.24, vein = 0.14, curl = 0.3, teeth = 0.0, relief = 0.0035, rough = 0.82 }]
 
 [texture.leaf_heart]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "heart", per_m = 17.0, size = 0.105, spread = 0.24, vein = 0.12, curl = 0.3, teeth = 0.05, relief = 0.0035, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "heart", per_m = 17.0, size = 0.105, spread = 0.24, vein = 0.12, curl = 0.3, teeth = 0.05, relief = 0.0035, rough = 0.82 }]
 
 [texture.leaf_palmate]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "palmate", per_m = 13.0, size = 0.11, spread = 0.24, vein = 0.1, curl = 0.3, teeth = 0.0, relief = 0.0035, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "palmate", per_m = 13.0, size = 0.11, spread = 0.24, vein = 0.1, curl = 0.3, teeth = 0.0, relief = 0.0035, rough = 0.82 }]
 
 [texture.leaf_wedge]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "wedge", per_m = 17.0, size = 0.09, spread = 0.24, vein = 0.0, curl = 0.25, teeth = 0.0, relief = 0.0035, rough = 0.65 }]
+layer = [{ kind = "leaves", shape = "wedge", per_m = 17.0, size = 0.09, spread = 0.24, vein = 0.0, curl = 0.25, teeth = 0.0, relief = 0.0035, rough = 0.82 }]
 
 [texture.leaf_needle]
 tile = [0.5, 0.5]
 pixels = 256
 cut = true
-layer = [{ kind = "leaves", shape = "needle", per_m = 24.0, size = 0.072, spread = 0.24, vein = 0.08, curl = 0.24, teeth = 0.0, relief = 0.0025, rough = 0.58 }]
+layer = [{ kind = "leaves", shape = "needle", per_m = 24.0, size = 0.072, spread = 0.24, vein = 0.08, curl = 0.24, teeth = 0.0, relief = 0.0025, rough = 0.76 }]
 
 # People's and animals' surfaces (render_figures' keys): a plain weave of 1.5 mm yarns (a cotton
 # shirting's 30-40 threads a cm is finer; at a figure's distance the weave reads, not the thread),

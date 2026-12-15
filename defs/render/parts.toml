@@ -74,8 +74,23 @@ parts = [
   { shape = "tube", at = ["w/2", "-d/2", 0], path = [["w/8", "-d/8", "h"]], r = 0.12, sides = 4, colour = [150, 152, 150] },
   { shape = "tube", at = ["-w/2", "d/2", 0], path = [["-w/8", "d/8", "h"]], r = 0.12, sides = 4, colour = [150, 152, 150] },
   { shape = "tube", at = ["w/2", "d/2", 0], path = [["w/8", "d/8", "h"]], r = 0.12, sides = 4, colour = [150, 152, 150] },
-  { shape = "box", at = [0, 0, "h * 0.7"], size = ["w * 1.6", 0.3, 0.4], colour = [150, 152, 150] },
-  { shape = "box", at = [0, 0, "h * 0.85"], size = ["w * 1.2", 0.3, 0.4], colour = [150, 152, 150] },
+  { shape = "tube", at = ["-w*0.44", "-d*0.44", "h*0.16"], path = [["w*0.33", "-d*0.33", "h*0.44"], ["-w*0.23", "-d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
+  { shape = "tube", at = ["w*0.44", "-d*0.44", "h*0.16"], path = [["-w*0.33", "-d*0.33", "h*0.44"], ["w*0.23", "-d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
+  { shape = "tube", at = ["-w*0.44", "d*0.44", "h*0.16"], path = [["w*0.33", "d*0.33", "h*0.44"], ["-w*0.23", "d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
+  { shape = "tube", at = ["w*0.44", "d*0.44", "h*0.16"], path = [["-w*0.33", "d*0.33", "h*0.44"], ["w*0.23", "d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
+  { shape = "tube", at = ["-w*0.44", "-d*0.44", "h*0.16"], path = [["-w*0.33", "d*0.33", "h*0.44"], ["-w*0.23", "-d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
+  { shape = "tube", at = ["w*0.44", "-d*0.44", "h*0.16"], path = [["w*0.33", "d*0.33", "h*0.44"], ["w*0.23", "-d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
+  { shape = "tube", at = ["-w*0.33", "-d*0.33", "h*0.44"], path = [["w*0.33", "-d*0.33", "h*0.44"], ["w*0.33", "d*0.33", "h*0.44"], ["-w*0.33", "d*0.33", "h*0.44"], ["-w*0.33", "-d*0.33", "h*0.44"]], r = 0.055, sides = 4, colour = [146, 148, 148] },
+  { shape = "box", at = [0, 0, "h * 0.7"], size = ["w * 1.65", 0.34, 0.38], colour = [150, 152, 150] },
+  { shape = "box", at = [0, 0, "h * 0.85"], size = ["w * 1.25", 0.34, 0.38], colour = [150, 152, 150] },
+  { shape = "tube", at = ["-w*0.80", 0, "h*0.70"], path = [["-w*0.20", 0, "h*0.77"]], r = 0.06, sides = 4, colour = [146, 148, 148] },
+  { shape = "tube", at = ["w*0.80", 0, "h*0.70"], path = [["w*0.20", 0, "h*0.77"]], r = 0.06, sides = 4, colour = [146, 148, 148] },
+  { shape = "tube", at = ["-w*0.60", 0, "h*0.85"], path = [["-w*0.15", 0, "h*0.92"]], r = 0.06, sides = 4, colour = [146, 148, 148] },
+  { shape = "tube", at = ["w*0.60", 0, "h*0.85"], path = [["w*0.15", 0, "h*0.92"]], r = 0.06, sides = 4, colour = [146, 148, 148] },
+  { shape = "post", at = ["-w*0.78", 0, "h*0.70 - 1.1"], r = 0.09, size = [0, 0, 1.1], colour = [190, 198, 200] },
+  { shape = "post", at = ["w*0.78", 0, "h*0.70 - 1.1"], r = 0.09, size = [0, 0, 1.1], colour = [190, 198, 200] },
+  { shape = "post", at = ["-w*0.58", 0, "h*0.85 - 1.1"], r = 0.09, size = [0, 0, 1.1], colour = [190, 198, 200] },
+  { shape = "post", at = ["w*0.58", 0, "h*0.85 - 1.1"], r = 0.09, size = [0, 0, 1.1], colour = [190, 198, 200] },
 ]
 
 # a street lamp: a column of its height (EN 40-2 lighting columns, 0.12-0.15 m at the foot) and,
@@ -116,11 +131,25 @@ size = [0.35, 0.3, 4.0]
 material = "prop"
 vars = { arm = 5.0 }
 parts = [
-  { shape = "post", r = 0.07, size = [0, 0, "h"], colour = [56, 62, 66], tint = true },
-  { shape = "box", at = [0, 0.15, "h - 1.05"], size = [0.35, 0.25, 1.05], colour = [30, 30, 30] },
-  { shape = "disc", at = [0, 0.28, "h - 0.2"], r = 0.15, sides = 12, size = [0, 0.02, 0], material = "signal", colour = [200, 30, 20] },
-  { shape = "disc", at = [0, 0.28, "h - 0.53"], r = 0.15, sides = 12, size = [0, 0.02, 0], material = "signal", colour = [230, 150, 0] },
-  { shape = "disc", at = [0, 0.28, "h - 0.86"], r = 0.15, sides = 12, size = [0, 0.02, 0], material = "signal", colour = [0, 170, 90] },
+  { shape = "post", at = [0, 0, 0], r = 0.10, size = [0, 0, 0.35], colour = [46, 52, 56], tint = true },
+  { shape = "post", r = 0.068, size = [0, 0, "h"], colour = [56, 62, 66], tint = true },
+  { shape = "box", at = [0, 0.06, "h - 0.54"], size = [0.08, 0.12, 0.14], colour = [46, 52, 56] },
+  { shape = "box", at = [0, 0.16, "h - 1.04"], size = [0.34, 0.24, 1.04], colour = [28, 30, 32] },
+  { shape = "box", at = [0, 0.36, "h - 0.09"], size = [0.28, 0.19, 0.025], colour = [26, 28, 30] },
+  { shape = "box", at = [-0.14, 0.34, "h - 0.22"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
+  { shape = "box", at = [0.14, 0.34, "h - 0.22"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
+  { shape = "box", at = [0, 0.36, "h - 0.41"], size = [0.28, 0.19, 0.025], colour = [26, 28, 30] },
+  { shape = "box", at = [-0.14, 0.34, "h - 0.54"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
+  { shape = "box", at = [0.14, 0.34, "h - 0.54"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
+  { shape = "box", at = [0, 0.36, "h - 0.73"], size = [0.28, 0.19, 0.025], colour = [26, 28, 30] },
+  { shape = "box", at = [-0.14, 0.34, "h - 0.86"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
+  { shape = "box", at = [0.14, 0.34, "h - 0.86"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
+  { shape = "disc", at = [0, 0.282, "h - 0.20"], r = 0.115, sides = 14, size = [0, 0.016, 0], material = "window", colour = [58, 16, 14] },
+  { shape = "disc", at = [0, 0.282, "h - 0.52"], r = 0.115, sides = 14, size = [0, 0.016, 0], material = "window", colour = [64, 44, 12] },
+  { shape = "disc", at = [0, 0.282, "h - 0.84"], r = 0.115, sides = 14, size = [0, 0.016, 0], material = "window", colour = [12, 52, 28] },
+  { shape = "disc", at = [0, 0.292, "h - 0.20"], r = 0.112, sides = 14, size = [0, 0.012, 0], material = "signal", colour = [225, 32, 20], when = "phase=red" },
+  { shape = "disc", at = [0, 0.292, "h - 0.84"], r = 0.112, sides = 14, size = [0, 0.012, 0], material = "signal", colour = [14, 195, 96], when = "!phase" },
+  { shape = "disc", at = [0, 0.292, "h - 0.84"], r = 0.112, sides = 14, size = [0, 0.012, 0], material = "signal", colour = [14, 195, 96], when = "phase=green" },
 ]
 [kind.traffic_signal.form]
 mast_arm = [
@@ -154,8 +183,18 @@ size = [0.75, 0.02, 2.2]
 material = "frame"
 parts = [
   { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
-  { shape = "plate", at = [0, 0.04, "h - w"], size = ["w", "d", "w"], sides = 8, start = 0.0625, colour = [187, 30, 16] },
-  { shape = "text", at = [0, 0.04, "h - w * 0.68"], size = ["w * 0.8", 0.0, "w * 0.36"], text = "STOP", colour = [187, 30, 16], ink = [241, 240, 234] },
+  { shape = "plate", at = [0, 0.04, "h - w"], size = ["w", "d", "w"], sides = 8, start = 0.0625, colour = [241, 240, 234] },
+  { shape = "plate", at = [0, 0.046, "h - w * 0.96"], size = ["w * 0.92", "d * 0.5", "w * 0.92"], sides = 8, start = 0.0625, colour = [187, 30, 16] },
+  { shape = "text", at = [0, 0.052, "h - w * 0.67"], size = ["w * 0.72", 0.0, "w * 0.34"], text = "STOP", colour = [187, 30, 16], ink = [241, 240, 234] },
+]
+[kind.barrier_post]
+size = [0.16, 0.16, 0.95]
+material = "prop"
+parts = [
+  { shape = "post", at = [0, 0, 0], r = 0.085, size = [0, 0, 0.10], colour = [58, 62, 66] },
+  { shape = "post", at = [0, 0, 0.10], r = 0.065, size = [0, 0, "h - 0.14"], colour = [74, 80, 86], tint = true },
+  { shape = "post", at = [0, 0, "h - 0.22"], r = 0.068, size = [0, 0, 0.08], material = "frame", colour = [235, 234, 228] },
+  { shape = "blob", at = [0, 0, "h - 0.07"], r = 0.065, size = [0, 0, 0.07], colour = [74, 80, 86], tint = true },
 ]
 [kind.yield_sign]
 size = [0.9, 0.02, 2.2]

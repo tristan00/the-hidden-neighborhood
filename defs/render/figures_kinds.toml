@@ -123,8 +123,8 @@ coats = [{ coat = [100, 75, 55], under = [90, 65, 48], back = [90, 68, 50], thro
 template = "quadruped"
 length = 0.75
 mass = 12.0
-params = { shoulder = 0.41, hip = 0.44, girth = 0.145, aspect = 1.06, torso = 0.50, head = 0.22, head_r = 0.076, snout_r = 0.032, neck_x = 0.06, neck_z = 0.02, neck_r = 0.098, ear = 0.045, ear_r = 0.042, tail = 0.22, tail_r = 0.044, tail_lift = -0.22, tail_back = 0.98, tip_lift = -0.22, tip_back = 0.98, tail_fur = 0.04, fur = 0.053, leg_r = 0.042, paw = 0.085, hock = 0.08, body_w = 0.092, eye_r = 0.011, mask_l = 0.135, mask_w = 0.021 }
-coats = [{ coat = [118, 116, 112], under = [24, 24, 24], back = [142, 140, 136], throat = [24, 24, 24], muzzle = [238, 238, 234], dark = [22, 22, 22], tail = [142, 140, 136], band = [142, 140, 136], tip = [142, 140, 136], nose = [18, 18, 18], eye = [12, 12, 12] }]
+params = { shoulder = 0.42, hip = 0.45, girth = 0.165, aspect = 1.12, torso = 0.48, head = 0.22, head_r = 0.080, snout_r = 0.034, neck_x = 0.06, neck_z = 0.02, neck_r = 0.112, ear = 0.062, ear_r = 0.050, tail = 0.22, tail_r = 0.048, tail_lift = -0.22, tail_back = 0.98, tip_lift = -0.22, tip_back = 0.98, tail_fur = 0.04, fur = 0.053, leg_r = 0.048, paw = 0.090, hock = 0.08, body_w = 0.098, eye_r = 0.012, mask_l = 0.165, mask_w = 0.028 }
+coats = [{ coat = [128, 126, 122], under = [28, 28, 28], back = [156, 154, 150], throat = [28, 28, 28], muzzle = [242, 242, 238], dark = [24, 24, 24], tail = [148, 146, 142], band = [148, 146, 142], tip = [148, 146, 142], nose = [20, 20, 20], eye = [14, 14, 14] }]
 
 # Trichosurus vulpecula. Kerle, J. A. (2001) "Possums: the brushtails, ringtails and greater
 # glider", UNSW Press (head-body 0.42 m, tail 0.32, mass 3 kg; silver grey, pale belly, large ears,
@@ -172,7 +172,7 @@ length = 0.8
 mass = 25.0
 params = { shoulder = 0.68, hip = 0.66, girth = 0.162, aspect = 0.80, torso = 0.48, head = 0.25, head_r = 0.096, snout_r = 0.058, neck_x = 0.09, neck_z = 0.10, neck_r = 0.095, ear = 0.095, ear_r = 0.068, tail = 0.44, tail_r = 0.050, tail_lift = 0.26, tail_back = 0.96, tip_lift = 0.40, tip_back = 0.91, tail_fur = 0.0, fur = 0.0, leg_r = 0.041, paw = 0.085, hock = 0.28, body_w = 0.074, eye_r = 0.016 }
 coats = [
-  { coat = [30, 28, 26], under = [34, 32, 30], back = [26, 24, 22], throat = [34, 32, 30], muzzle = [30, 28, 26], dark = [30, 28, 26], tail = [30, 28, 26], band = [30, 28, 26], tip = [30, 28, 26], nose = [20, 18, 18], eye = [70, 45, 25] },
+  { coat = [46, 44, 42], under = [54, 52, 50], back = [38, 36, 35], throat = [54, 52, 50], muzzle = [46, 44, 42], dark = [42, 40, 38], tail = [44, 42, 40], band = [44, 42, 40], tip = [44, 42, 40], nose = [24, 22, 22], eye = [96, 62, 34] },
   { coat = [200, 160, 105], under = [215, 185, 140], back = [190, 150, 95], throat = [215, 185, 140], muzzle = [200, 160, 105], dark = [195, 155, 100], tail = [195, 155, 100], band = [195, 155, 100], tip = [195, 155, 100], nose = [40, 30, 28], eye = [70, 45, 25] },
   { coat = [110, 70, 40], under = [120, 78, 46], back = [100, 62, 35], throat = [120, 78, 46], muzzle = [110, 70, 40], dark = [105, 66, 38], tail = [105, 66, 38], band = [105, 66, 38], tip = [105, 66, 38], nose = [90, 55, 40], eye = [120, 80, 30] },
   { coat = [235, 232, 225], under = [238, 236, 230], back = [228, 225, 218], throat = [238, 236, 230], muzzle = [235, 232, 225], dark = [232, 229, 222], tail = [232, 229, 222], band = [232, 229, 222], tip = [232, 229, 222], nose = [30, 25, 25], eye = [60, 40, 25] },

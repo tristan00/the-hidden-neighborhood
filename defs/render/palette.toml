@@ -14,7 +14,7 @@ tree = [40, 110, 40]
 tree_outline = [20, 70, 20]
 prop = [230, 40, 40]
 prop_px = 2.0
-marking = { white = [250, 250, 250], yellow = [240, 200, 40] }
+marking = { white = [226, 224, 218], yellow = [226, 186, 42] }
 # a marking whose colour the map states but this table lacks: neutral grey, not a guess at white
 marking_default = [128, 128, 128]
 gate = [250, 200, 0]

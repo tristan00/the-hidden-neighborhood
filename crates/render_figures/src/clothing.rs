@@ -93,10 +93,12 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
                     // meeting open-joint garments (waist/belly/chest, upperarm/forearm) seal
                     let side = |t: f64| (lerp(r[0], r[1], t) * lerp(aspect[0], aspect[1], t) + pad_at(t)) / rad(t);
                     // a garment cut short of a part's end ends in a flat hem; internal open joints
-                    // (cap < 0) stay open so stacked trunk/limb tubes drape as one seamless surface
+                    // (cap < 0) stay open so stacked trunk/limb tubes drape as one seamless surface;
+                    // waist tops always finish in a clean flat waistband hem instead of a V-bulge
                     let hem = |cut: bool, own: f64| if cut { 0.0 } else { own };
                     let (c0, c1) = match c.tag.as_str() {
                         "upperarm" if c.from == 0.0 => (cap[0].max(0.80), hem(c.to < 1.0, cap[1])),
+                        "waist" => (0.0, hem(c.to < 1.0, cap[1])),
                         _ => (hem(c.from > 0.0, cap[0]), hem(c.to < 1.0, cap[1])),
                     };
                     let ed = [if c.from == 0.0 { end_dir[0] } else { None }, if c.to == 1.0 { end_dir[1] } else { None }];
