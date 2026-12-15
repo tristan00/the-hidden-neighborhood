@@ -236,19 +236,25 @@ triangle = [{ shape = "plate", at = [0, 0.05, "h - w"], size = ["w * 1.15", "d",
 [kind.bus_stop]
 size = [0.45, 0.03, 2.8]
 material = "frame"
+vars = { drop = 0.0 }
 parts = [
-  { shape = "post", r = 0.04, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
-  { shape = "text", at = [0, 0.05, "h - 0.6"], size = ["w", "d", 0.6], colour = [0, 91, 140], ink = [241, 240, 234], tint = true },
-]
-[kind.bus_stop.form]
-# a three-bay shelter 4 x 1.5 x 2.5 m (manufacturers' standard bus shelters), glass back and ends
-shelter = [
-  { shape = "box", at = [0, -1.5, 2.45], size = [4.0, 1.5, 0.1], material = "prop", colour = [56, 62, 66] },
-  { shape = "box", at = [0, -2.2, 0.1], size = [4.0, 0.03, 2.3], material = "glass/clear", colour = [170, 195, 205] },
-  { shape = "box", at = [-1.98, -1.5, 0.1], size = [0.03, 1.3, 2.3], material = "glass/clear", colour = [170, 195, 205] },
-  { shape = "box", at = [1.98, -1.5, 0.1], size = [0.03, 1.3, 2.3], material = "glass/clear", colour = [170, 195, 205] },
-  { shape = "post", at = [-1.98, -2.2, 0], r = 0.05, size = [0, 0, 2.45], material = "prop", colour = [56, 62, 66], repeat = { n = 2, step = [3.96, 0, 0] } },
-  { shape = "box", at = [0, -1.95, 0.45], size = [2.0, 0.35, 0.05], material = "prop", colour = [56, 62, 66] },
+  { shape = "post", at = [0, 0, "-drop"], r = 0.04, size = [0, 0, "h + drop"], material = "prop", colour = [150, 152, 150] },
+  { shape = "box", at = [0, 0.045, "h - 0.62"], size = ["w + 0.04", "d + 0.01", 0.64], material = "prop", colour = [50, 56, 60] },
+  { shape = "text", at = [0, 0.055, "h - 0.60"], size = ["w", "d", 0.60], colour = [0, 91, 140], ink = [241, 240, 234], tint = true },
+  # three-bay transit shelter (4 x 1.5 x 2.5 m) drawn when shelter=yes: roof canopy, mullions, glass windscreens
+  { shape = "box", at = [0, -1.5, 2.42], size = [4.1, 1.6, 0.11], material = "prop", colour = [52, 58, 64], when = "shelter=yes" },
+  { shape = "box", at = [0, -1.5, 2.53], size = [4.0, 1.5, 0.03], material = "roof/metal", colour = [88, 94, 100], when = "shelter=yes" },
+  { shape = "box", at = [0, -2.2, 0.14], size = [3.96, 0.025, 2.26], material = "glass/clear", colour = [85, 110, 124], when = "shelter=yes" },
+  { shape = "box", at = [-1.98, -1.5, 0.14], size = [0.025, 1.32, 2.26], material = "glass/clear", colour = [85, 110, 124], when = "shelter=yes" },
+  { shape = "box", at = [1.98, -1.5, 0.14], size = [0.025, 1.32, 2.26], material = "glass/clear", colour = [85, 110, 124], when = "shelter=yes" },
+  { shape = "post", at = [-1.98, -2.2, "-drop"], r = 0.045, size = [0, 0, "2.42 + drop"], material = "prop", colour = [52, 58, 64], repeat = { n = 4, step = [1.32, 0, 0] }, when = "shelter=yes" },
+  { shape = "post", at = [-1.98, -0.84, "-drop"], r = 0.042, size = [0, 0, "2.42 + drop"], material = "prop", colour = [52, 58, 64], repeat = { n = 2, step = [3.96, 0, 0] }, when = "shelter=yes" },
+  { shape = "box", at = [0, -2.2, 0.12], size = [4.0, 0.05, 0.05], material = "prop", colour = [52, 58, 64], when = "shelter=yes" },
+  { shape = "box", at = [0, -2.2, 2.38], size = [4.0, 0.05, 0.05], material = "prop", colour = [52, 58, 64], when = "shelter=yes" },
+  # timber bench inside the shelter when bench=yes
+  { shape = "box", at = [0, -1.92, 0.45], size = [2.1, 0.36, 0.055], material = "wall/wood", colour = [145, 112, 78], when = "bench=yes" },
+  { shape = "box", at = [0, -2.08, 0.56], size = [2.1, 0.04, 0.18], material = "wall/wood", colour = [145, 112, 78], when = "bench=yes" },
+  { shape = "box", at = [-0.82, -1.92, "-drop"], size = [0.06, 0.32, "0.45 + drop"], material = "prop", colour = [52, 58, 64], repeat = { n = 2, step = [1.64, 0, 0] }, when = "bench=yes" },
 ]
 
 # billboards: a 4 x 3 m panel (the European 12 m2 poster) on two posts to its height
@@ -447,11 +453,16 @@ material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
 # a mail collection box or pillar box: 0.5 x 0.5 m to its height; a rural mailbox on its post
 [kind.mailbox]
-size = [0.5, 0.5, 1.25]
+size = [0.42, 0.32, 1.25]
 material = "prop"
+vars = { drop = 0.0 }
 parts = [
-  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, 0.26, "h - 0.4"], size = [0.3, 0.02, 0.05], colour = [30, 30, 30] },
+  # slim steel mounting post, cabinet box with overhanging rain lid, mail slot and nameplate
+  { shape = "post", at = [0, 0, "-drop"], r = 0.035, size = [0, 0, "h * 0.56 + drop"], colour = [70, 74, 78] },
+  { shape = "box", at = [0, 0, "h * 0.52"], size = ["w", "d", "h * 0.44"], colour = [78, 86, 92], tint = true },
+  { shape = "box", at = [0, 0.015, "h * 0.96"], size = ["w + 0.04", "d + 0.05", 0.04], colour = [58, 64, 68] },
+  { shape = "box", at = [0, "d/2 + 0.012", "h * 0.84"], size = ["w * 0.68", 0.02, 0.045], colour = [24, 24, 26] },
+  { shape = "box", at = [0, "d/2 + 0.008", "h * 0.72"], size = ["w * 0.42", 0.012, 0.06], material = "frame", colour = [228, 226, 220] },
 ]
 [kind.mailbox.form]
 pillar = [{ shape = "blob", at = [0, 0, "h - 0.15"], r = "w/2", size = [0, 0, 0.3], colour = [128, 128, 128], tint = true }]
@@ -1010,19 +1021,28 @@ size = [0.8, 0.8, 1.0]
 material = "prop"
 vars = { drop = 0.0 }
 parts = [
-  { shape = "post", at = [0, 0, "-drop"], r = "w/2", size = [0, 0, "drop + 0.04"], colour = [92, 94, 90], tint = true },
-  { shape = "cone", r = "w/2", r1 = "w/2 - 0.1", size = [0, 0, "h - 0.05"], colour = [102, 106, 100], tint = true },
-  { shape = "cone", at = [0, 0, "h - 0.05"], r = "w/2 - 0.08", r1 = "w/2 - 0.12", size = [0, 0, 0.05], colour = [88, 92, 86], tint = true, when = "!open" },
+  { shape = "post", at = [0, 0, "-drop"], r = "w/2", sides = 12, size = [0, 0, "drop + 0.06"], colour = [62, 68, 60], tint = true },
+  { shape = "cone", r = "w/2", r1 = "w/2 - 0.10", sides = 12, size = [0, 0, "h - 0.07"], colour = [68, 76, 66], tint = true },
+  { shape = "cone", at = [0, 0, "h * 0.34"], r = "w/2 - 0.01", r1 = "w/2 - 0.01", sides = 12, size = [0, 0, 0.035], colour = [52, 58, 50] },
+  { shape = "cone", at = [0, 0, "h * 0.66"], r = "w/2 - 0.04", r1 = "w/2 - 0.04", sides = 12, size = [0, 0, 0.035], colour = [52, 58, 50] },
+  { shape = "box", at = [0, "w/2 - 0.02", 0.06], size = [0.34, 0.05, 0.24], colour = [46, 52, 46] },
+  { shape = "cone", at = [0, 0, "h - 0.07"], r = "w/2 - 0.06", r1 = "w/2 - 0.10", sides = 12, size = [0, 0, 0.065], colour = [50, 56, 48], tint = true, when = "!open" },
+  { shape = "box", at = [0, 0, "h - 0.005"], size = [0.16, 0.04, 0.03], colour = [40, 44, 38], when = "!open" },
 ]
 [kind.compost.form]
 open = [{ shape = "cone", at = [0, "-w/2 - 0.03", "h - 0.05"], r = 0.02, r1 = 0.02, size = [0, 0, "w - 0.2"], colour = [128, 128, 128], tint = true }]
-# a barbecue: a 0.6 m kettle on legs, 0.95 m high
+# a barbecue: a 0.6 m charcoal kettle on a tripod with ash tray and lid handle
 [kind.bbq]
 size = [0.6, 0.6, 0.95]
 material = "prop"
 parts = [
-  { shape = "blob", at = [0, 0, "h - 0.45"], r = "w/2", size = [0, 0, 0.5], colour = [40, 40, 40] },
-  { shape = "tube", at = [-0.2, 0, 0], path = [[-0.15, 0, "h - 0.4"]], r = 0.015, colour = [40, 40, 40], repeat = { n = 2, step = [0.4, 0, 0] } },
+  { shape = "blob", at = [0, 0, "h - 0.45"], r = "w/2", sides = 12, size = [0, 0, 0.44], colour = [34, 36, 38] },
+  { shape = "cone", at = [0, 0, "h - 0.24"], r = "w/2 + 0.01", r1 = "w/2 + 0.01", sides = 12, size = [0, 0, 0.025], material = "rail", colour = [180, 184, 188] },
+  { shape = "box", at = [0, 0, "h - 0.01"], size = [0.16, 0.035, 0.04], material = "rail", colour = [175, 178, 182] },
+  { shape = "disc", at = [0, 0, 0.22], r = "w * 0.34", axis = "z", sides = 12, size = [0, 0, 0.018], material = "rail", colour = [165, 168, 172] },
+  { shape = "tube", at = [-0.20, 0.14, 0], path = [[-0.14, 0.08, "h - 0.38"]], r = 0.014, material = "rail", colour = [170, 174, 178] },
+  { shape = "tube", at = [0.20, 0.14, 0], path = [[0.14, 0.08, "h - 0.38"]], r = 0.014, material = "rail", colour = [170, 174, 178] },
+  { shape = "tube", at = [0.0, -0.22, 0], path = [[0.0, -0.14, "h - 0.38"]], r = 0.014, material = "rail", colour = [170, 174, 178] },
 ]
 # a rotary washing line: a 1.8 m post with arms 1.5 m out (the common 40-50 m line airer)
 [kind.washing_line]
@@ -1768,28 +1788,51 @@ size = [2.4, 1.8, 2.25]
 material = "wall/wood"
 vars = { drop = 0.0 }
 parts = [
-  { shape = "box", at = [0, 0, "-drop"], size = ["w + 0.1", "d + 0.1", "0.08 + drop"], material = "concrete", colour = [165, 163, 156] },
-  { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h * 0.72 - 0.08"], colour = [142, 110, 78], tint = true },
-  { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w", "d", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [142, 110, 78], tint = true },
-  { shape = "profile", at = [0, 0, "h * 0.70"], size = ["w + 0.2", "d + 0.24", "h * 0.31"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], material = "roof/asphalt", colour = [78, 78, 82] },
-  { shape = "box", at = [0, "d/2 + 0.01", 0.08], size = [0.78, 0.03, "min(h * 0.66, 1.75)"], material = "door", colour = [108, 80, 54] },
-  { shape = "box", at = ["w/2 + 0.01", 0, "h * 0.36"], size = [0.03, 0.56, 0.56], material = "frame", colour = [232, 230, 224] },
-  { shape = "box", at = ["w/2 + 0.018", 0, "h * 0.39"], size = [0.02, 0.46, 0.46], material = "window", colour = [55, 68, 76] },
+  { shape = "box", at = [0, 0, "-drop"], size = ["w + 0.12", "d + 0.12", "0.08 + drop"], material = "concrete", colour = [160, 158, 152] },
+  { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h * 0.72 - 0.08"], colour = [138, 106, 74], tint = true },
+  { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w", "d", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [138, 106, 74], tint = true },
+  { shape = "profile", at = [0, 0, "h * 0.70"], size = ["w + 0.24", "d + 0.28", "h * 0.31"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], material = "roof/slate", colour = [72, 74, 78] },
+  # corner trim boards and ridge cap
+  { shape = "box", at = ["-w/2", "-d/2", 0.08], size = [0.07, 0.07, "h * 0.72 - 0.08"], material = "trim", colour = [96, 74, 52], repeat = { n = 2, step = ["w", 0, 0] } },
+  { shape = "box", at = ["-w/2", "d/2", 0.08], size = [0.07, 0.07, "h * 0.72 - 0.08"], material = "trim", colour = [96, 74, 52], repeat = { n = 2, step = ["w", 0, 0] } },
+  { shape = "box", at = [0, 0, "h - 0.01"], size = ["w + 0.26", 0.10, 0.06], material = "trim", colour = [58, 60, 64] },
+  # framed door with latch handle
+  { shape = "box", at = [0, "d/2 + 0.008", 0.08], size = [0.86, 0.03, "min(h * 0.67, 1.78)"], material = "trim", colour = [88, 66, 46] },
+  { shape = "box", at = [0, "d/2 + 0.014", 0.08], size = [0.76, 0.03, "min(h * 0.64, 1.72)"], material = "door", colour = [108, 78, 52] },
+  { shape = "box", at = [0.28, "d/2 + 0.036", 0.96], size = [0.03, 0.03, 0.12], material = "rail", colour = [175, 170, 155] },
+  # side window with frame and glazing crossbars
+  { shape = "box", at = ["w/2 + 0.01", 0, "h * 0.36"], size = [0.03, 0.60, 0.60], material = "frame", colour = [230, 226, 218] },
+  { shape = "box", at = ["w/2 + 0.018", 0, "h * 0.39"], size = [0.02, 0.50, 0.50], material = "window", colour = [36, 46, 56] },
+  { shape = "box", at = ["w/2 + 0.024", 0, "h * 0.39"], size = [0.015, 0.03, 0.50], material = "frame", colour = [230, 226, 218] },
+  { shape = "box", at = ["w/2 + 0.024", 0, "h * 0.50"], size = [0.015, 0.50, 0.03], material = "frame", colour = [230, 226, 218] },
 ]
-# a garden greenhouse: brick dwarf base, glazed walls and pitched glass roof framed in aluminium
+# a garden greenhouse: brick dwarf base, clear glazed walls and pitched roof with aluminium glazing bars
 [kind.greenhouse]
 size = [2.4, 3.0, 2.3]
 material = "glass/clear"
 vars = { drop = 0.0 }
 parts = [
-  { shape = "box", at = [0, 0, "-drop"], size = ["w", "d", "0.55 + drop"], material = "wall/brick", colour = [155, 115, 97] },
-  { shape = "box", at = [0, 0, 0.55], size = ["w - 0.04", "d - 0.04", "h * 0.72 - 0.55"], colour = [175, 200, 210] },
-  { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w - 0.04", "d - 0.04", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [175, 200, 210] },
-  { shape = "box", at = ["-w/2 + 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [192, 196, 200], repeat = { n = 2, step = ["w - 0.04", 0, 0] } },
-  { shape = "box", at = ["-w/2 + 0.02", "d/2 - 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [192, 196, 200], repeat = { n = 2, step = ["w - 0.04", 0, 0] } },
-  { shape = "box", at = [0, "-d/2 + 0.02", "h * 0.72"], size = ["w", 0.04, 0.04], material = "frame", colour = [192, 196, 200] },
-  { shape = "box", at = [0, "d/2 - 0.02", "h * 0.72"], size = ["w", 0.04, 0.04], material = "frame", colour = [192, 196, 200] },
-  { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", 0.05, 0.05], material = "frame", colour = [192, 196, 200] },
+  { shape = "box", at = [0, 0, "-drop"], size = ["w", "d", "0.55 + drop"], material = "wall/brick", colour = [152, 108, 88] },
+  { shape = "box", at = [0, 0, 0.55], size = ["w + 0.03", "d + 0.03", 0.04], material = "trim", colour = [184, 188, 192] },
+  { shape = "box", at = [0, 0, 0.59], size = ["w - 0.06", "d - 0.06", "h * 0.72 - 0.59"], colour = [64, 84, 96] },
+  { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w - 0.06", "d - 0.06", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [64, 84, 96] },
+  # vertical aluminium mullions along both long walls and gables
+  { shape = "box", at = ["-w/2 + 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 5, step = ["(w - 0.04) / 4", 0, 0] } },
+  { shape = "box", at = ["-w/2 + 0.02", "d/2 - 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 5, step = ["(w - 0.04) / 4", 0, 0] } },
+  { shape = "box", at = ["-w/2 + 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 4, step = [0, "(d - 0.04) / 3", 0] } },
+  { shape = "box", at = ["w/2 - 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 4, step = [0, "(d - 0.04) / 3", 0] } },
+  # mid-height horizontal glazing rails and eaves beams
+  { shape = "box", at = [0, "-d/2 + 0.02", "h * 0.46"], size = ["w", 0.03, 0.03], material = "frame", colour = [186, 192, 196] },
+  { shape = "box", at = [0, "d/2 - 0.02", "h * 0.46"], size = ["w", 0.03, 0.03], material = "frame", colour = [186, 192, 196] },
+  { shape = "box", at = [0, "-d/2 + 0.02", "h * 0.72"], size = ["w", 0.045, 0.045], material = "frame", colour = [186, 192, 196] },
+  { shape = "box", at = [0, "d/2 - 0.02", "h * 0.72"], size = ["w", 0.045, 0.045], material = "frame", colour = [186, 192, 196] },
+  { shape = "box", at = ["-w/2 + 0.02", 0, "h * 0.72"], size = [0.045, "d", 0.045], material = "frame", colour = [186, 192, 196] },
+  { shape = "box", at = ["w/2 - 0.02", 0, "h * 0.72"], size = [0.045, "d", 0.045], material = "frame", colour = [186, 192, 196] },
+  # pitched roof rafters and ridge bar
+  { shape = "tube", at = ["-w/2 + 0.02", "-d/2 + 0.02", "h * 0.72"], path = [["-w/2 + 0.02", 0, "h - 0.02"], ["-w/2 + 0.02", "d/2 - 0.02", "h * 0.72"]], r = 0.02, sides = 4, material = "frame", colour = [186, 192, 196], repeat = { n = 5, step = ["(w - 0.04) / 4", 0, 0] } },
+  { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", 0.055, 0.055], material = "frame", colour = [186, 192, 196] },
+  # glazed front entry door frame
+  { shape = "box", at = [-0.36, "d/2 + 0.01", 0.0], size = [0.045, 0.045, "h * 0.72"], material = "frame", colour = [174, 180, 184], repeat = { n = 2, step = [0.72, 0, 0] } },
 ]
 # a backyard swimming pool: pale concrete coping rim framing clear blue pool water
 [kind.pool]
@@ -1835,10 +1878,11 @@ size = [0.6, 0.6, 0.4]
 material = "foliage/oval"
 parts = [{ shape = "box", at = [0, 0, 0], size = ["w", 0.0, "h"], turn = "i / 3", colour = [78, 122, 56], repeat = { n = 3 } }]
 # a puddle: a film of water 1.2 by 0.8 m, 3 mm proud of the ground (so it does not fight it)
+# standing puddles are drawn continuously by world.wesl on wet impervious surfaces, avoiding flat-disc slope clipping
 [kind.puddle]
 size = [1.2, 0.8, 0.003]
 material = "water"
-parts = [{ shape = "disc", axis = "z", r = "w/2", size = [0, 0, 0.003], colour = [60, 70, 75] }]
+parts = []
 # fallen leaves: drawn by render_plants (litter.rs, defs/render/litter.toml), so no parts here
 [kind.leaf_litter]
 size = [0.0, 0.0, 0.0]

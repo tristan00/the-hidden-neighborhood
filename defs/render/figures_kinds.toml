@@ -24,7 +24,7 @@ template = "biped"
 template = "quadruped"
 length = 0.68
 mass = 5.5
-params = { shoulder = 0.55, hip = 0.55, girth = 0.138, aspect = 0.82, torso = 0.50, head = 0.22, head_r = 0.084, snout_r = 0.036, neck_x = 0.09, neck_z = 0.11, neck_r = 0.084, ear = 0.14, ear_r = 0.064, tail = 0.62, tail_r = 0.088, tail_lift = -0.22, tail_back = 0.97, tip_lift = -0.10, tip_back = 0.99, tail_fur = 0.0, tail_tip = 0.26, fur = 0.0, leg_r = 0.028, paw = 0.07, hock = 0.28, body_w = 0.056, eye_r = 0.015 }
+params = { shoulder = 0.56, hip = 0.56, girth = 0.132, aspect = 0.80, torso = 0.48, head = 0.22, head_r = 0.084, snout_r = 0.034, neck_x = 0.09, neck_z = 0.11, neck_r = 0.082, ear = 0.145, ear_r = 0.062, tail = 0.64, tail_r = 0.092, tail_lift = -0.18, tail_back = 0.98, tip_lift = -0.05, tip_back = 0.99, tail_fur = 0.0, tail_tip = 0.28, fur = 0.0, leg_r = 0.030, paw = 0.07, hock = 0.28, body_w = 0.056, eye_r = 0.015 }
 coats = [{ coat = [196, 90, 38], under = [238, 232, 222], back = [174, 76, 32], throat = [238, 232, 222], muzzle = [238, 230, 218], dark = [40, 30, 25], tail = [188, 86, 38], band = [188, 86, 38], tip = [242, 242, 236], nose = [26, 22, 22], eye = [165, 110, 32] }]
 
 # Procyon lotor. Lotze, J.-H. & Anderson, S. (1979) "Procyon lotor", Mammalian Species 119: 1-8
@@ -123,8 +123,8 @@ coats = [{ coat = [100, 75, 55], under = [90, 65, 48], back = [90, 68, 50], thro
 template = "quadruped"
 length = 0.75
 mass = 12.0
-params = { shoulder = 0.4, hip = 0.42, girth = 0.17, aspect = 1.15, torso = 0.55, head = 0.19, head_r = 0.073, snout_r = 0.033, neck_x = 0.04, neck_z = 0.03, neck_r = 0.1, ear = 0.033, ear_r = 0.04, tail = 0.2, tail_r = 0.04, tail_lift = -0.2, tail_back = 0.98, tip_lift = -0.2, tip_back = 0.98, tail_fur = 0.04, fur = 0.053, leg_r = 0.03, paw = 0.08, hock = 0.07, body_w = 0.093, eye_r = 0.02 }
-coats = [{ coat = [140, 138, 135], under = [30, 28, 28], back = [152, 150, 146], throat = [30, 28, 28], muzzle = [236, 236, 232], dark = [25, 25, 25], tail = [150, 148, 145], band = [150, 148, 145], tip = [150, 148, 145], nose = [20, 20, 20], eye = [10, 10, 10] }]
+params = { shoulder = 0.38, hip = 0.42, girth = 0.175, aspect = 1.18, torso = 0.50, head = 0.20, head_r = 0.078, snout_r = 0.034, neck_x = 0.05, neck_z = 0.02, neck_r = 0.105, ear = 0.035, ear_r = 0.042, tail = 0.22, tail_r = 0.044, tail_lift = -0.22, tail_back = 0.98, tip_lift = -0.22, tip_back = 0.98, tail_fur = 0.04, fur = 0.053, leg_r = 0.036, paw = 0.085, hock = 0.07, body_w = 0.096, eye_r = 0.024 }
+coats = [{ coat = [132, 130, 126], under = [26, 25, 25], back = [154, 152, 148], throat = [26, 25, 25], muzzle = [238, 238, 234], dark = [24, 24, 24], tail = [148, 146, 142], band = [148, 146, 142], tip = [148, 146, 142], nose = [18, 18, 18], eye = [12, 12, 12] }]
 
 # Trichosurus vulpecula. Kerle, J. A. (2001) "Possums: the brushtails, ringtails and greater
 # glider", UNSW Press (head-body 0.42 m, tail 0.32, mass 3 kg; silver grey, pale belly, large ears,
@@ -153,7 +153,7 @@ coats = [{ coat = [126, 114, 102], under = [224, 216, 200], back = [108, 96, 86]
 template = "quadruped"
 length = 0.46
 mass = 4.0
-params = { shoulder = 0.54, hip = 0.56, girth = 0.145, aspect = 0.85, torso = 0.54, head = 0.19, head_r = 0.095, snout_r = 0.048, neck_x = 0.055, neck_z = 0.075, neck_r = 0.082, ear = 0.085, ear_r = 0.052, tail = 0.66, tail_r = 0.042, tail_lift = -0.10, tail_back = 0.99, tip_lift = 0.35, tip_back = 0.94, tail_fur = 0.0, fur = 0.0, leg_r = 0.026, paw = 0.065, hock = 0.32, body_w = 0.068, eye_r = 0.018 }
+params = { shoulder = 0.54, hip = 0.56, girth = 0.140, aspect = 0.84, torso = 0.50, head = 0.165, head_r = 0.098, snout_r = 0.056, neck_x = 0.05, neck_z = 0.08, neck_r = 0.080, ear = 0.082, ear_r = 0.050, tail = 0.66, tail_r = 0.044, tail_lift = 0.12, tail_back = 0.98, tip_lift = 0.45, tip_back = 0.89, tail_fur = 0.0, fur = 0.0, leg_r = 0.028, paw = 0.065, hock = 0.30, body_w = 0.066, eye_r = 0.020 }
 coats = [
   { coat = [140, 110, 80], under = [175, 150, 120], back = [100, 78, 55], throat = [175, 150, 120], muzzle = [160, 130, 100], dark = [130, 100, 72], tail = [130, 100, 72], band = [130, 100, 72], tip = [70, 55, 40], nose = [190, 120, 120], eye = [150, 160, 60] },
   { coat = [30, 28, 28], under = [32, 30, 30], back = [26, 24, 24], throat = [32, 30, 30], muzzle = [30, 28, 28], dark = [30, 28, 28], tail = [30, 28, 28], band = [30, 28, 28], tip = [30, 28, 28], nose = [30, 25, 25], eye = [170, 160, 50] },
@@ -170,7 +170,7 @@ coats = [
 template = "quadruped"
 length = 0.8
 mass = 25.0
-params = { shoulder = 0.68, hip = 0.68, girth = 0.155, aspect = 0.82, torso = 0.52, head = 0.26, head_r = 0.092, snout_r = 0.056, neck_x = 0.09, neck_z = 0.09, neck_r = 0.092, ear = 0.1, ear_r = 0.072, tail = 0.42, tail_r = 0.04, tail_lift = 0.24, tail_back = 0.97, tip_lift = 0.36, tip_back = 0.93, tail_fur = 0.0, fur = 0.0, leg_r = 0.036, paw = 0.082, hock = 0.3, body_w = 0.074, eye_r = 0.015 }
+params = { shoulder = 0.68, hip = 0.66, girth = 0.162, aspect = 0.80, torso = 0.48, head = 0.25, head_r = 0.096, snout_r = 0.058, neck_x = 0.09, neck_z = 0.10, neck_r = 0.095, ear = 0.095, ear_r = 0.068, tail = 0.44, tail_r = 0.050, tail_lift = 0.26, tail_back = 0.96, tip_lift = 0.40, tip_back = 0.91, tail_fur = 0.0, fur = 0.0, leg_r = 0.041, paw = 0.085, hock = 0.28, body_w = 0.074, eye_r = 0.016 }
 coats = [
   { coat = [30, 28, 26], under = [34, 32, 30], back = [26, 24, 22], throat = [34, 32, 30], muzzle = [30, 28, 26], dark = [30, 28, 26], tail = [30, 28, 26], band = [30, 28, 26], tip = [30, 28, 26], nose = [20, 18, 18], eye = [70, 45, 25] },
   { coat = [200, 160, 105], under = [215, 185, 140], back = [190, 150, 95], throat = [215, 185, 140], muzzle = [200, 160, 105], dark = [195, 155, 100], tail = [195, 155, 100], band = [195, 155, 100], tip = [195, 155, 100], nose = [40, 30, 28], eye = [70, 45, 25] },

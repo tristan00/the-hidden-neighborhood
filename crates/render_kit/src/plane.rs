@@ -153,6 +153,7 @@ pub fn bbox(rings: &[Vec<Pt>]) -> [f64; 4] {
 }
 
 /// an outline with holes as triangles (earcut): the points without closing repeats, and indices
+/// oriented counter-clockwise (+Z normal) so double-sided shaders never flip surface normals
 pub fn triangulate(poly: &[&Vec<Pt>]) -> (Vec<Pt>, Vec<u32>) {
     let mut pts: Vec<Pt> = vec![];
     let mut holes: Vec<u32> = vec![];
@@ -164,5 +165,28 @@ pub fn triangulate(poly: &[&Vec<Pt>]) -> (Vec<Pt>, Vec<u32>) {
     }
     let mut tris: Vec<u32> = vec![];
     earcut::Earcut::new().earcut(pts.iter().copied(), &holes, &mut tris);
+    for t in tris.chunks_exact_mut(3) {
+        let (a, b, c) = (pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]);
+        if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0.0 {
+            t.swap(1, 2);
+        }
+    }
     (pts, tris)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triangulate_enforces_ccw_winding_for_cw_outlines() {
+        let cw = vec![[0.0, 0.0], [0.0, 4.0], [4.0, 4.0], [4.0, 0.0], [0.0, 0.0]];
+        let (pts, tris) = triangulate(&[&cw]);
+        assert!(!tris.is_empty());
+        for t in tris.chunks_exact(3) {
+            let (a, b, c) = (pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]);
+            let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            assert!(cross >= 0.0, "expected CCW triangle, got signed area {cross}");
+        }
+    }
 }

@@ -56,7 +56,7 @@ trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow =
 glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.72, wet = false, snow = false, solid = true, look = "rooms" }
 # glazing with the map's own interior behind it (render_buildings draws fill/interior's rooms):
 # seen through while keeping crisp architectural sky reflections from outside
-"glass/clear" = { roughness = 0.05, metallic = 0.0, reflectance = 0.72, wet = false, snow = false, solid = true, alpha = 0.28 }
+"glass/clear" = { roughness = 0.04, metallic = 0.0, reflectance = 0.78, wet = false, snow = false, solid = true, alpha = 0.36 }
 # keys the area crates draw with directly (render_ground, render_things): measured values as cited
 # at the top (asphalt, concrete 0.8-0.95, setts and flags 0.7-0.8, grass 0.8); water and glass smooth (under 0.1),
 # painted vehicle bodies and fabric as painted metal and cloth (0.3-0.6 and 0.8-0.9, Physically Based
@@ -122,11 +122,11 @@ stair = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow 
 # (F0 0.028: reflectance 0.42 in the engine's mapping, sqrt(F0 / 0.16)); hair index 1.55 (F0 0.047,
 # reflectance 0.54) with roughness 0.35; the eye's cornea wet and smooth, index 1.376 (F0 0.025,
 # reflectance 0.40); fur and feathers matte keratin; cloth and knits 0.8-0.9; leather 0.4-0.6
-figure_skin = { roughness = 0.52, metallic = 0.0, reflectance = 0.38, texture = "skin", wet = false, snow = false, solid = false }
-figure_hair = { roughness = 0.35, metallic = 0.0, reflectance = 0.54, texture = "hair", wet = false, snow = false, solid = false }
-figure_eye = { roughness = 0.05, metallic = 0.0, reflectance = 0.40, texture = "iris", wet = false, snow = false, solid = false }
-figure_fur = { roughness = 0.74, metallic = 0.0, reflectance = 0.48, texture = "fur", wet = false, snow = false, solid = false }
-figure_feather = { roughness = 0.62, metallic = 0.0, reflectance = 0.52, texture = "feather", wet = false, snow = false, solid = false }
+figure_skin = { roughness = 0.54, metallic = 0.0, reflectance = 0.36, texture = "skin", wet = false, snow = false, solid = false }
+figure_hair = { roughness = 0.62, metallic = 0.0, reflectance = 0.42, texture = "hair", wet = false, snow = false, solid = false }
+figure_eye = { roughness = 0.05, metallic = 0.0, reflectance = 0.45, texture = "iris", wet = false, snow = false, solid = false }
+figure_fur = { roughness = 0.84, metallic = 0.0, reflectance = 0.40, texture = "fur", wet = false, snow = false, solid = false }
+figure_feather = { roughness = 0.80, metallic = 0.0, reflectance = 0.42, texture = "feather", wet = false, snow = false, solid = false }
 figure_cloth = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "weave", wet = true, snow = false, solid = false }
 # skin lined with age (figures_people.toml [aged]) and printed cloth (figures_clothing.toml prints): as their plain rows
 "figure_skin/aged" = { roughness = 0.5, metallic = 0.0, reflectance = 0.42, texture = "skin_aged", wet = false, snow = false, solid = false }
@@ -328,9 +328,9 @@ layer = [
 tile = [2.4, 2.4]
 pixels = 512
 layer = [
-    { kind = "noise", size = 1.0, octaves = 4, tone = 0.19, relief = 0.0055, rough = 0.10 },
-    { kind = "noise", size = 0.22, octaves = 3, tone = 0.14, relief = 0.0035, rough = 0.08 },
-    { kind = "cells", per_m = 55.0, jitter = 0.9, joint = 0.002, share = 1.0, spread = 0.30, joint_tone = 0.70, relief = 0.0040, rough = [0.82, 0.96] },
+    { kind = "noise", size = 1.0, octaves = 4, tone = 0.22, relief = 0.0065, rough = 0.12 },
+    { kind = "noise", size = 0.22, octaves = 3, tone = 0.16, relief = 0.0042, rough = 0.09 },
+    { kind = "cells", per_m = 55.0, jitter = 0.9, joint = 0.002, share = 1.0, spread = 0.34, joint_tone = 0.64, relief = 0.0048, rough = [0.82, 0.96] },
 ]
 
 [texture.sidewalk]
@@ -459,24 +459,24 @@ layer = [{ kind = "noise", size = 0.05, octaves = 3, tone = 0.06, relief = 0.001
 [texture.hair]
 tile = [0.02, 0.1]
 pixels = 128
-layer = [{ kind = "courses", unit = [0.0008, 0.1], joint = [0.0002, 0.0], offset = 0.0, spread = 0.2, joint_tone = 0.7, relief = 0.0002, bevel = 0.0001, rough = [0.35, 0.5] }]
+layer = [{ kind = "courses", unit = [0.0008, 0.1], joint = [0.0002, 0.0], offset = 0.0, spread = 0.22, joint_tone = 0.72, relief = 0.0003, bevel = 0.0001, rough = [0.56, 0.72] }]
 
 [texture.fur]
 # soft multi-scale animal coat: fine directional guard-hair grain with gentle organic coat mottle
 tile = [0.08, 0.16]
 pixels = 128
 layer = [
-    { kind = "courses", unit = [0.003, 0.04], joint = [0.0006, 0.002], offset = 0.5, spread = 0.14, joint_tone = 0.84, relief = 0.0004, bevel = 0.0004, rough = [0.72, 0.84] },
-    { kind = "noise", size = 0.025, octaves = 3, tone = 0.10, relief = 0.0003, rough = 0.05 },
+    { kind = "courses", unit = [0.003, 0.04], joint = [0.0006, 0.002], offset = 0.5, spread = 0.18, joint_tone = 0.80, relief = 0.0005, bevel = 0.0004, rough = [0.78, 0.90] },
+    { kind = "noise", size = 0.025, octaves = 3, tone = 0.14, relief = 0.0004, rough = 0.06 },
 ]
 
 [texture.feather]
-# overlapping plumage barbs: layered soft feather vanes with gentle sheen variation
+# overlapping plumage barbs: layered soft feather vanes with gentle matte plumage relief
 tile = [0.06, 0.08]
 pixels = 128
 layer = [
-    { kind = "courses", unit = [0.012, 0.02], joint = [0.001, 0.0015], offset = 0.5, spread = 0.10, joint_tone = 0.80, relief = 0.0005, bevel = 0.001, profile = "lap", rough = [0.58, 0.72] },
-    { kind = "noise", size = 0.015, octaves = 2, tone = 0.06, relief = 0.0002, rough = 0.04 },
+    { kind = "courses", unit = [0.012, 0.02], joint = [0.001, 0.0015], offset = 0.5, spread = 0.12, joint_tone = 0.78, relief = 0.0006, bevel = 0.001, profile = "lap", rough = [0.74, 0.88] },
+    { kind = "noise", size = 0.015, octaves = 2, tone = 0.08, relief = 0.0002, rough = 0.05 },
 ]
 
 [texture.iris]

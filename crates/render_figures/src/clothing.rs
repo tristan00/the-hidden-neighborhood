@@ -79,19 +79,28 @@ pub fn cover(body: &[Part], g: &Garment, colour: Rgb) -> Vec<Part> {
                     // keep shoulder caps rounded and footwear compact so outerwear drapes smoothly
                     // over deltoids without puffing into square blocks or flat shelves
                     let pad0 = match c.tag.as_str() {
-                        "upperarm" => g.pad * 0.65,
+                        "upperarm" => g.pad * 0.55,
                         "foot" => g.pad * 0.55,
                         _ => g.pad,
                     };
-                    let pad1 = if c.tag == "foot" { g.pad * 0.55 } else { g.pad };
+                    let pad1 = match c.tag.as_str() {
+                        "upperarm" => g.pad * 0.85,
+                        "foot" => g.pad * 0.55,
+                        _ => g.pad,
+                    };
                     let pad_at = |t: f64| lerp(pad0, pad1, t);
                     let rad = |t: f64| lerp(r[0], r[1], t) + pad_at(t);
                     // the padded side radius keeps the section's shape
                     let side = |t: f64| (lerp(r[0], r[1], t) * aspect + pad_at(t)) / rad(t);
-                    // a garment cut short of a part's end ends in a flat hem; shoulder caps stay smoothly rounded
+                    // a garment cut short of a part's end ends in a flat hem; internal trunk seams stay
+                    // shallow so stacked segments drape as one continuous garment without rings
                     let hem = |cut: bool, own: f64| if cut { 0.0 } else { own };
-                    let c0 = if c.tag == "upperarm" && c.from == 0.0 { cap[0].max(0.72) } else { hem(c.from > 0.0, cap[0]) };
-                    let c1 = hem(c.to < 1.0, cap[1]);
+                    let (c0, c1) = match c.tag.as_str() {
+                        "waist" | "belly" => (hem(c.from > 0.0, cap[0].min(0.20)), hem(c.to < 1.0, cap[1].min(0.20))),
+                        "chest" => (hem(c.from > 0.0, cap[0].min(0.20)), hem(c.to < 1.0, cap[1].min(0.28))),
+                        "upperarm" if c.from == 0.0 => (cap[0].max(0.75), hem(c.to < 1.0, cap[1])),
+                        _ => (hem(c.from > 0.0, cap[0]), hem(c.to < 1.0, cap[1])),
+                    };
                     q.shape = Shape::Tube { a: at(c.from), b: at(c.to), r: [rad(c.from), rad(c.to)], aspect: lerp(side(c.from), side(c.to), 0.5), n: *n, cap: [c0, c1] };
                     q.span = [lerp(p.span[0], p.span[1], c.from), lerp(p.span[0], p.span[1], c.to)];
                 }

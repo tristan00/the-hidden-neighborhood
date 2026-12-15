@@ -3,7 +3,7 @@
 # casing and door leaf are the map's (fill/facade where nothing observes them); these are the sizes
 # of the members they are built of.
 # glass seen from outside by day: dark, a little blue (the room behind is darker than the street)
-glass = [46, 56, 68]
+glass = [32, 42, 54]
 
 # a window frame's outer members (m): timber casement and sash frames are 45-70 mm wide and about
 # 70 mm deep (BS 644:2012 frame sections); glazing bars and mullions 25-35 mm (Historic England,

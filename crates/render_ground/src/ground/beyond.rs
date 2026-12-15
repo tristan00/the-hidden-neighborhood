@@ -127,16 +127,18 @@ fn rings(b: &mut Builder, h: &Horizon, d: &Def, inner: f64, edge: &dyn Fn([f64; 
             (pts[ia][0] + pts[ib][0] + pts[ic][0] + pts[id][0]) * 0.25,
             (pts[ia][1] + pts[ib][1] + pts[ic][1] + pts[id][1]) * 0.25,
         ];
-        // gentle macro landscape variation across distant countryside hills and fields
-        let n0 = (mid[0] * 0.0021).sin() * (mid[1] * 0.0019 + 0.7).cos();
-        let n1 = ((mid[0] * 0.0009 + mid[1] * 0.0011).sin()) * 0.5 + 0.5;
-        let shade = 0.90 + 0.14 * (0.5 + 0.5 * n0);
-        let green = 0.94 + 0.12 * n1;
+        // natural macro countryside field/meadow/woodland tonal variation across distant terrain
+        let n0 = (mid[0] * 0.0021 + 0.3).sin() * (mid[1] * 0.0019 + 0.7).cos();
+        let n1 = (mid[0] * 0.00085 + mid[1] * 0.00115).sin() * 0.5 + 0.5;
+        let n2 = ((mid[0] * 0.0037 - mid[1] * 0.0029).cos() * (mid[0] * 0.0014 + mid[1] * 0.0031).sin()) * 0.5 + 0.5;
+        let shade = 0.84 + 0.22 * (0.5 + 0.5 * n0) * (0.85 + 0.25 * n2);
+        let warm_field = (n1 - 0.45).clamp(0.0, 0.55) * 0.24;
+        let deep_wood = (0.45 - n1).clamp(0.0, 0.45) * 0.26;
         let mut qp = paint.clone();
         qp.colour = [
-            (paint.colour[0] as f64 * shade * (1.04 - 0.08 * n1)).clamp(0.0, 255.0).round() as u8,
-            (paint.colour[1] as f64 * shade * green).clamp(0.0, 255.0).round() as u8,
-            (paint.colour[2] as f64 * shade * 0.96).clamp(0.0, 255.0).round() as u8,
+            (paint.colour[0] as f64 * shade * (1.0 + warm_field * 0.85 - deep_wood * 0.55)).clamp(0.0, 255.0).round() as u8,
+            (paint.colour[1] as f64 * shade * (1.0 + warm_field * 0.45 - deep_wood * 0.20)).clamp(0.0, 255.0).round() as u8,
+            (paint.colour[2] as f64 * shade * (0.94 - warm_field * 0.35 - deep_wood * 0.35)).clamp(0.0, 255.0).round() as u8,
         ];
         b.quad_n(pts[ia], pts[ib], pts[ic], pts[id], [normals[ia], normals[ib], normals[ic], normals[id]], &qp);
     }
@@ -189,10 +191,30 @@ pub fn draw(b: &mut Builder, back: &Backdrop, pal: &Palette, d: &Def, outside: R
         ];
         // clamp narrow lidar crown widths to realistic woodland proportions so horizon trees never spike
         let crown_d = t.crown.max(t.height * 0.38);
+        let crown_r = crown_d * 0.5;
+        let crown_h = (t.height * d.crown_share).max(0.5);
         // ground each far tree with a slender trunk so backdrop woods never float above hills
         let trunk_r = (crown_d * 0.055).clamp(0.10, 0.35);
-        b.cylinder(t.p, trunk_r, base_z - 0.15, z0 + t.height * 0.12, 6, &bark);
-        b.revolve(t.p, crown_d / 2.0, z0, base_z + t.height, &d.crown, d.crown_sides, &Paint::new("foliage", col));
+        b.cylinder(t.p, trunk_r, base_z - 0.15, z0 + crown_h * 0.28, 6, &bark);
+        // cluster three asymmetric shaded bough lobes instead of a single smooth balloon sphere
+        let ang = h0 * std::f64::consts::TAU;
+        let lobes: [(f64, f64, f64, f64, f64, f64); 3] = [
+            (0.0, 0.0, 0.06, 0.90, 0.80, 0.92),
+            (ang, crown_r * 0.34, -0.04, 0.72, 0.68, 0.80),
+            (ang + 2.3, crown_r * 0.28, 0.24, 0.74, 0.66, 1.06),
+        ];
+        let sides = d.crown_sides.clamp(6, 8);
+        for (a, off, z_frac, r_scale, h_scale, shade) in lobes {
+            let lp = [t.p[0] + a.cos() * off, t.p[1] + a.sin() * off];
+            let lz0 = z0 + crown_h * z_frac;
+            let lz1 = lz0 + crown_h * h_scale;
+            let lc = [
+                (col[0] as f64 * shade).clamp(0.0, 255.0).round() as u8,
+                (col[1] as f64 * shade).clamp(0.0, 255.0).round() as u8,
+                (col[2] as f64 * shade).clamp(0.0, 255.0).round() as u8,
+            ];
+            b.revolve(lp, crown_r * r_scale, lz0, lz1, &d.crown, sides, &Paint::new("foliage", lc));
+        }
     }
     let asphalt = Paint::new("asphalt", pal.surface.get("asphalt").copied().unwrap_or(outside));
     for r in &back.roads {

@@ -139,11 +139,15 @@ fn drains(b: &mut Builder, map: &Map, d: &BelowDef, at: [f64; 2]) {
     tube(b, [at[0], at[1], deepest - d.soil_below], [at[0], at[1], top], d.hole, d.sides, &soil);
 }
 
-/// the insides of the dens near the body
-fn dens(b: &mut Builder, map: &Map, layer: &map::game::GameLayer, d: &BelowDef, at: [f64; 2]) {
+/// the insides of the dens near the body; subterranean burrows/setts/crawlspaces are only drawn
+/// while the player is below ground so underground tunnels never poke up above the lawn
+fn dens(b: &mut Builder, map: &Map, layer: &map::game::GameLayer, d: &BelowDef, at: [f64; 2], under: bool) {
     let ground = |p: [f64; 2]| map.terrain.as_ref().map_or(0.0, |t| t.at(p));
     for den in layer.dens.iter().filter(|x| (x.p[0] - at[0]).hypot(x.p[1] - at[1]) <= d.den_reach) {
         let Some(s) = d.den.get(&den.kind) else { continue };
+        if !under && (s.shape == "tunnel" || den.kind == "under") {
+            continue;
+        }
         let paint = Paint::new(&s.material, s.colour);
         let f = den.facing;
         let z = ground(den.p) + den.z;
@@ -170,10 +174,10 @@ fn dens(b: &mut Builder, map: &Map, layer: &map::game::GameLayer, d: &BelowDef, 
             }
             "cylinder" => tube(b, [c[0], c[1], z - s.drop], [c[0], c[1], z - s.drop + h], w / 2.0, d.sides, &paint),
             "tunnel" => {
-                // from each entrance a tunnel falls to the chamber, which is a short wide tube
-                let chamber = [c[0], c[1], z - s.drop];
+                // subterranean tunnels drop cleanly from just under each surface entrance to the buried chamber
+                let chamber = [c[0], c[1], ground(den.p) - s.drop];
                 for hole in std::iter::once(den.p).chain(den.holes.iter().copied()) {
-                    tube(b, [hole[0], hole[1], ground(hole) + h / 2.0], chamber, h / 2.0, d.sides, &paint);
+                    tube(b, [hole[0], hole[1], ground(hole) - h * 0.55], chamber, h / 2.0, d.sides, &paint);
                 }
                 tube(b, [chamber[0] - f[0] * dd / 2.0, chamber[1] - f[1] * dd / 2.0, chamber[2]], [chamber[0] + f[0] * dd / 2.0, chamber[1] + f[1] * dd / 2.0, chamber[2]], w / 2.0, d.sides, &paint);
             }
@@ -230,7 +234,7 @@ pub fn draw(mut commands: Commands, play: Res<Play>, defs: Res<Defs>, table: Res
         drains(&mut b, &s.map, d, p);
         shown.light = Some(commands.spawn((PointLight { intensity: d.light as f32, range: d.light_range as f32, ..default() }, Transform::from_translation(eye))).id());
     }
-    dens(&mut b, &s.map, &s.layer, d, p);
+    dens(&mut b, &s.map, &s.layer, d, p, under);
     for piece in b.finish() {
         let Some(mat) = defs.materials.row(&piece.material).ok().and_then(|(r, _)| table.handles.get(r)).cloned() else { continue };
         shown.entities.push(commands.spawn((Mesh3d(meshes.add(crate::stream::dynamic_mesh(piece.mesh, None))), MeshMaterial3d(mat), Transform::default())).id());
