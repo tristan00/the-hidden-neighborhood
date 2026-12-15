@@ -169,6 +169,41 @@ range = { luma = ["otsu_within", "inf"] }
 [[class]]
 name = "paved"
 is = { seg = "impervious|car" }
+# where seg_ortho does not apply (orthophoto coarser than its 0.05 m Potsdam training scale),
+# FLAIR (trained at 0.20 m) takes over roofs, pavement, pervious ground (IGN surface perméable,
+# mapped to gravel like CoSIA unsealed above) and vegetation with the same lidar and brightness splits
+[[class]]
+name = "roof"
+absent = ["seg"]
+is = { flair = "building" }
+range = { height = [2.0, "inf"] }
+[[class]]
+name = "roof"
+absent = ["seg", "height"]
+is = { flair = "building" }
+[[class]]
+name = "concrete"
+absent = ["seg"]
+is = { flair = "building" }
+range = { height = ["-inf", 2.0], luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+absent = ["seg"]
+is = { flair = "building" }
+range = { height = ["-inf", 2.0] }
+[[class]]
+name = "concrete"
+absent = ["seg"]
+is = { flair = "impervious" }
+range = { luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+absent = ["seg"]
+is = { flair = "impervious" }
+[[class]]
+name = "gravel"
+absent = ["seg"]
+is = { flair = "pervious" }
 [[class]]
 name = "tree"
 range = { chm = [2.5, "inf"] }
@@ -177,62 +212,66 @@ range = { chm = [2.5, "inf"] }
 name = "vegetation"
 absent = ["ndvi"]
 is = { seg = "low_vegetation|tree" }
-# no near-infrared image and no model: greenness from colour stands in for the vegetation index
-[[class]]
-name = "roof"
-absent = ["seg", "ndvi"]
-range = { exg = ["-inf", "otsu"], height = [2.0, "inf"] }
-[[class]]
-name = "concrete"
-absent = ["seg", "ndvi"]
-range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0], luma = ["otsu", "inf"] }
-[[class]]
-name = "paved"
-absent = ["seg", "ndvi"]
-range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0] }
-[[class]]
-name = "roof"
-absent = ["seg", "ndvi", "height"]
-range = { exg = ["-inf", "otsu"], footprint = [0.5, "inf"] }
-[[class]]
-name = "concrete"
-absent = ["seg", "ndvi", "height"]
-range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5], luma = ["otsu", "inf"] }
-[[class]]
-name = "paved"
-absent = ["seg", "ndvi", "height"]
-range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
 [[class]]
 name = "vegetation"
 absent = ["seg", "ndvi"]
+is = { flair = "coniferous|deciduous|brushwood|vineyard|herbaceous|agricultural" }
+# no near-infrared image and no model: greenness from colour stands in for the vegetation index
+[[class]]
+name = "roof"
+absent = ["seg", "flair", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = [2.0, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["seg", "flair", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0], luma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["seg", "flair", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0] }
+[[class]]
+name = "roof"
+absent = ["seg", "flair", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = [0.5, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["seg", "flair", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5], luma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["seg", "flair", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["seg", "flair", "ndvi"]
 range = { exg = ["otsu", "inf"] }
 # with no segmentation model: what is not green is a roof where the lidar stands it up, else
 # pavement, concrete brighter than asphalt by the place's own brightness split
 [[class]]
 name = "roof"
-absent = ["seg"]
+absent = ["seg", "flair"]
 range = { ndvi = ["-inf", "otsu"], height = [2.0, "inf"] }
 [[class]]
 name = "concrete"
-absent = ["seg"]
+absent = ["seg", "flair"]
 range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0], nluma = ["otsu", "inf"] }
 [[class]]
 name = "paved"
-absent = ["seg"]
+absent = ["seg", "flair"]
 range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0] }
 # with neither the model nor lidar: mapped footprints tell roofs from pavement (a building no
 # source maps is left with the pavement)
 [[class]]
 name = "roof"
-absent = ["seg", "height"]
+absent = ["seg", "flair", "height"]
 range = { ndvi = ["-inf", "otsu"], footprint = [0.5, "inf"] }
 [[class]]
 name = "concrete"
-absent = ["seg", "height"]
+absent = ["seg", "flair", "height"]
 range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5], nluma = ["otsu", "inf"] }
 [[class]]
 name = "paved"
-absent = ["seg", "height"]
+absent = ["seg", "flair", "height"]
 range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
 [[class]]
 name = "vegetation"
@@ -243,3 +282,8 @@ range = { ndvi = ["otsu", "inf"] }
 name = "bare"
 range = { ndvi = ["-inf", "otsu"] }
 is = { seg = "low_vegetation" }
+[[class]]
+name = "bare"
+absent = ["seg"]
+range = { ndvi = ["-inf", "otsu"] }
+is = { flair = "herbaceous|brushwood|agricultural" }

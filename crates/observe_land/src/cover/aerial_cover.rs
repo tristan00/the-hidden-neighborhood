@@ -251,14 +251,16 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         let within: Option<Vec<bool>> = (!is.is_empty() && usable).then(|| (0..n * n).map(|k| is.iter().all(|(l, vals): &(String, Vec<f32>)| vals.contains(&layers[l][k]))).collect());
         let mut rng = vec![];
-        for (l, [a, b]) in &c.range {
-            if !layers.contains_key(l) {
-                usable = false;
-                continue;
-            }
-            match (bound(&c.name, l, a, within.as_deref(), &layers, w)?, bound(&c.name, l, b, within.as_deref(), &layers, w)?) {
-                (Some(lo), Some(hi)) => rng.push((l.clone(), lo, hi)),
-                _ => usable = false,
+        if usable {
+            for (l, [a, b]) in &c.range {
+                if !layers.contains_key(l) {
+                    usable = false;
+                    continue;
+                }
+                match (bound(&c.name, l, a, within.as_deref(), &layers, w)?, bound(&c.name, l, b, within.as_deref(), &layers, w)?) {
+                    (Some(lo), Some(hi)) => rng.push((l.clone(), lo, hi)),
+                    _ => usable = false,
+                }
             }
         }
         // a class with no usable condition never matches (its layers are missing here)

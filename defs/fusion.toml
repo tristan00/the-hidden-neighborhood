@@ -10,3 +10,7 @@ line_share = 0.6
 cell = 50.0
 # a matched outline under this share of the other's area is a part of it: its attributes are not the whole's
 part_ratio = 0.5
+# placeholder values that only mean "it exists" (OSM building=yes, register defaults): a specific
+# value from a merged source replaces them, and they never raise a conflict against a specific one
+[generic]
+type = ["yes"]

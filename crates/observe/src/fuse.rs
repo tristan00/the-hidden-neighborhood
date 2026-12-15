@@ -30,6 +30,9 @@ pub struct FuseDef {
     pub part_ratio: f64,
     /// grid cell of the spatial index
     pub cell: f64,
+    /// placeholder attribute values (e.g. type = "yes") that yield to any specific value from a merged source
+    #[serde(default)]
+    pub generic: BTreeMap<String, Vec<String>>,
 }
 
 static D: OnceLock<FuseDef> = OnceLock::new();
@@ -96,6 +99,11 @@ fn rank(c: &Claim, attr: &str, authority: &BTreeMap<String, BTreeMap<String, i64
     authority.get(&c.source).and_then(|a| a.get(attr)).copied().unwrap_or(c.priority)
 }
 
+/// whether `v` is a generic placeholder for `attr` (e.g. `type = "yes"`) that yields to any specific value
+fn is_generic(d: &FuseDef, attr: &str, v: &serde_json::Value) -> bool {
+    v.as_str().is_some_and(|s| d.generic.get(attr).is_some_and(|gs| gs.iter().any(|g| g.eq_ignore_ascii_case(s))))
+}
+
 pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i64>>, ledger: &mut Ledger) -> ByKind {
     let d = defs::once(&D, "fusion");
     let mut by: BTreeMap<String, Vec<Claim>> = BTreeMap::new();
@@ -139,6 +147,11 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
                             None => {
                                 k.attrs.insert(a.clone(), v.clone());
                             }
+                            // a generic placeholder (e.g. type = "yes") yields to a specific value
+                            Some(o) if is_generic(d, a, o) && !v.is_null() && !is_generic(d, a, v) => {
+                                k.attrs.insert(a.clone(), v.clone());
+                            }
+                            Some(_) if is_generic(d, a, v) => {}
                             // the merged source is the better authority for this attribute (EVL-088)
                             Some(o) if o != v && !v.is_null() && rank(&c, a, authority) > rank(k, a, authority) => {
                                 ledger.conflicts.push(format!("{kind} {} vs {}: {a} = {v} kept over {o} (authority)", c.key(), k.key()));
@@ -176,4 +189,56 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::gx;
+    use serde_json::json;
+
+    fn square(x: f64, y: f64, s: f64) -> Geom {
+        Geom::Area(gx::mp(gx::poly(vec![
+            Coord { x, y },
+            Coord { x: x + s, y },
+            Coord { x: x + s, y: y + s },
+            Coord { x, y: y + s },
+            Coord { x, y },
+        ])))
+    }
+
+    fn claim(source: &str, fid: &str, priority: i64, x: f64, btype: &str) -> Claim {
+        let mut attrs = BTreeMap::new();
+        attrs.insert("type".into(), json!(btype));
+        Claim { source: source.into(), unit: source.into(), fid: fid.into(), kind: "building".into(), geom: square(x, 0.0, 10.0), attrs, priority, attrs_only: false }
+    }
+
+    #[test]
+    fn generic_type_yields_to_specific_and_raises_no_conflict() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let mut ledger = Ledger::default();
+        let out = fuse(
+            vec![
+                // high-priority register says generic "yes"; OSM says "apartments"
+                claim("reg", "1", 55, 0.0, "yes"),
+                claim("osm", "1", 50, 0.0, "apartments"),
+                // high-priority register says specific "roof"; OSM says generic "yes"
+                claim("reg", "2", 55, 20.0, "roof"),
+                claim("osm", "2", 50, 20.0, "yes"),
+                // genuine disagreement: both specific -> higher priority wins and logs conflict
+                claim("reg", "3", 55, 40.0, "house"),
+                claim("osm", "3", 50, 40.0, "apartments"),
+            ],
+            &BTreeMap::new(),
+            &mut ledger,
+        );
+        let b = out.get("building");
+        assert_eq!(b.len(), 3);
+        assert_eq!(b[0].s("type"), Some("apartments"));
+        assert_eq!(b[1].s("type"), Some("roof"));
+        assert_eq!(b[2].s("type"), Some("house"));
+        assert_eq!(ledger.conflicts.len(), 1);
+        assert!(ledger.conflicts[0].contains("\"house\" kept over \"apartments\""));
+    }
 }

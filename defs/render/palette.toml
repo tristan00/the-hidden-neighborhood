@@ -3,7 +3,7 @@
 # (crates/render_ground, render_plants, render_things); the rest is the plan's alone.
 px_per_m = 2.0
 background = [196, 214, 160]
-surface_order = ["water", "pool", "wetland", "forest_floor", "long_grass", "scrub", "allotment", "grass", "lawn", "vegetation", "bed", "mulch", "bare", "sand", "rock", "clay", "gravel", "turf", "track", "rubber", "acrylic", "concrete", "asphalt", "sett", "paving", "parking_lane", "parking_bay", "cycle_track", "island", "driveway", "walk", "tree_pit", "patio", "deck", "hot_tub"]
+surface_order = ["water", "pool", "wetland", "forest_floor", "long_grass", "scrub", "allotment", "grass", "lawn", "vegetation", "bed", "mulch", "bare", "sand", "rock", "clay", "gravel", "turf", "track", "rubber", "acrylic", "concrete", "asphalt", "turning_head", "sett", "paving", "parking_lane", "parking_bay", "cycle_track", "island", "driveway", "walk", "tree_pit", "patio", "deck", "hot_tub"]
 building_default = [150, 150, 150]
 lot_outline = [120, 140, 100]
 curb = [240, 240, 240]
@@ -40,6 +40,7 @@ bare = [124, 108, 89]
 gravel = [115, 113, 109]
 concrete = [149, 149, 147]
 asphalt = [97, 97, 97]
+turning_head = [97, 97, 97]
 paving = [149, 142, 134]
 # granite setts and cobbles (grey stone blocks)
 sett = [130, 125, 120]
