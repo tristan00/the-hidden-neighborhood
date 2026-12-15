@@ -1,15 +1,26 @@
-// The world's vertices: the engine's own mesh vertex stage (bevy_pbr render/mesh.wesl, without
-// skinning or morph targets, which the map's meshes never have), and a sway for the rows whose look
-// is foliage (crates/render/src/material/look.rs): leaves and blades swing with the wind, the
-// gusts running along the wind at its speed, and shiver; values from the surface uniform
-// (defs/render/materials.toml [look.foliage], the weather's wind). The wind's bearing is stated
-// nowhere: it blows along the engine's x. The main pass only: shadows keep the rest pose.
+// The world's vertices: the engine's own mesh vertex stage (bevy_pbr render/mesh.wesl and
+// prepass/prepass.wesl, without skinning or morph targets, which the map's meshes never have),
+// and a sway for the rows whose look is foliage (crates/render/src/material/look.rs): leaves and
+// blades swing with the wind, the gusts running along the wind at its speed, and shiver; values
+// from the surface uniform (defs/render/materials.toml [look.foliage], the weather's wind). The
+// wind's bearing is stated nowhere: it blows along the engine's x. Runs in both the main pass and
+// the depth/normal/motion/shadow prepass so foliage depth, shadows and TAA motion vectors match.
+@if(PREPASS_PIPELINE)
+import bevy_pbr::prepass::io::{Vertex, VertexOutput, decompress_vertex};
+@if(PREPASS_PIPELINE)
+import bevy_pbr::render::{mesh_functions, view_transformations::position_world_to_clip};
+@if(PREPASS_PIPELINE)
+import bevy_render::globals::Globals;
+@if(!PREPASS_PIPELINE)
 import bevy_pbr::render::{
     mesh_functions,
     forward_io::{Vertex, VertexOutput, decompress_vertex},
     view_transformations::position_world_to_clip,
     mesh_view_bindings::globals,
 };
+
+@if(PREPASS_PIPELINE)
+@group(0) @binding(1) var<uniform> globals: Globals;
 
 const TAU: f32 = 6.2831853;
 
@@ -84,26 +95,51 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let vertex = decompress_vertex(vertex_in, vertex_in.instance_index);
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
-@if(VERTEX_NORMALS)
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex_in.instance_index);
-@if(VERTEX_POSITIONS) {
-    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
     var sway_weight = 1.0;
 @if(VERTEX_COLORS) {
     // grass blade roots carry low sky occlusion (foot_sky) so roots stay anchored while tips sway
     sway_weight = clamp((vertex.color.a - 0.35) / 0.65, 0.0, 1.0);
 }
+@if(PREPASS_PIPELINE) {
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    let d = sway(out.world_position.xyz, globals.time, sway_weight);
+    out.world_position.x = out.world_position.x + d.x;
+    out.world_position.z = out.world_position.z + d.y;
+    out.position = position_world_to_clip(out.world_position.xyz);
+@if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
+    out.unclipped_depth = out.position.z;
+    out.position.z = min(out.position.z, 1.0);
+}
+@if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_NORMALS)
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex_in.instance_index);
+@if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_TANGENTS)
+    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex_in.instance_index);
+@if(MOTION_VECTOR_PREPASS) {
+    let prev_world_from_local = mesh_functions::get_previous_world_from_local(vertex_in.instance_index);
+    var prev_pos = mesh_functions::mesh_position_local_to_world(prev_world_from_local, vec4<f32>(vertex.position, 1.0));
+    let prev_d = sway(prev_pos.xyz, globals.time - globals.delta_time, sway_weight);
+    prev_pos.x = prev_pos.x + prev_d.x;
+    prev_pos.z = prev_pos.z + prev_d.y;
+    out.previous_world_position = prev_pos;
+}
+}
+@else {
+@if(VERTEX_NORMALS)
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex_in.instance_index);
+@if(VERTEX_POSITIONS) {
+    out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
     let d = sway(out.world_position.xyz, globals.time, sway_weight);
     out.world_position.x = out.world_position.x + d.x;
     out.world_position.z = out.world_position.z + d.y;
     out.position = position_world_to_clip(out.world_position.xyz);
 }
+@if(VERTEX_TANGENTS)
+    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex_in.instance_index);
+}
 @if(VERTEX_UVS_A)
     out.uv = vertex.uv;
 @if(VERTEX_UVS_B)
     out.uv_b = vertex.uv_b;
-@if(VERTEX_TANGENTS)
-    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex_in.instance_index);
 @if(VERTEX_COLORS)
     out.color = vertex.color;
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)

@@ -10,8 +10,9 @@
 use anyhow::Result;
 use map::schema::Map;
 use render_kit::plane::{bbox, dir, inside, polygons};
-use render_kit::{Builder, Paint, Pt, Rgb};
+use render_kit::{scale, Builder, Paint, Pt, Rgb, P3};
 use serde::Deserialize;
+use std::f64::consts::{PI, TAU};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,27 +67,85 @@ fn frac(x: f64) -> f64 {
     x - x.floor()
 }
 
-/// an ellipsoid puff standing on z0, r across, rising to z1
-fn puff(b: &mut Builder, p: Pt, r: f64, z0: f64, z1: f64, sides: usize, paint: &Paint) {
-    let n = (sides / 2).max(2);
+fn norm3(v: P3) -> P3 {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(f64::EPSILON);
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+
+/// subtle natural hue and brightness variation per shrub/puff so undergrowth reads organically
+fn vary_leaf(base: Rgb, q0: f64, q1: f64) -> Rgb {
+    let dr = 1.0 + 0.16 * (q0 - 0.5) + 0.12 * (q1 - 0.5);
+    let dg = 1.0 + 0.14 * (q1 - 0.5);
+    let db = 1.0 - 0.10 * (q0 - 0.5) + 0.12 * (q1 - 0.5);
+    [
+        (base[0] as f64 * dr).clamp(0.0, 255.0).round() as u8,
+        (base[1] as f64 * dg).clamp(0.0, 255.0).round() as u8,
+        (base[2] as f64 * db).clamp(0.0, 255.0).round() as u8,
+    ]
+}
+
+/// a cut-out leaf card centred at `c`, tangent along `u`/`v`, carrying smooth radial normals from
+/// `centre` so overlapping foliage clusters shade volumetrically without harsh X-seams
+#[allow(clippy::too_many_arguments)]
+fn leaf_card(b: &mut Builder, c: P3, centre: P3, u: P3, v: P3, hu: f64, hv: f64, paint: &Paint) {
+    let p = |su: f64, sv: f64| [c[0] + u[0] * su * hu + v[0] * sv * hv, c[1] + u[1] * su * hu + v[1] * sv * hv, c[2] + u[2] * su * hu + v[2] * sv * hv];
+    let n_at = |pt: P3| norm3([pt[0] - centre[0], pt[1] - centre[1], (pt[2] - centre[2]) + hv * 0.35]);
+    let (p0, p1, p2, p3) = (p(-1.0, -1.0), p(1.0, -1.0), p(1.0, 1.0), p(-1.0, 1.0));
+    b.quad_n(p0, p1, p2, p3, [n_at(p0), n_at(p1), n_at(p2), n_at(p3)], paint);
+}
+
+/// an organic shrub puff standing on z0, r across, rising to z1: a compact shaded inner leafy core
+/// surrounded by angled cut-out leaf cards with smooth outward radial normals
+#[allow(clippy::too_many_arguments)]
+fn puff(b: &mut Builder, p: Pt, r: f64, z0: f64, z1: f64, sides: usize, phase: f64, colour: Rgb) {
+    let h = z1 - z0;
+    if r <= 0.0 || h <= 0.0 {
+        return;
+    }
+    // shaded inner core keeps the bush dense without exposing a smooth faceted silhouette
+    let core_sides = sides.clamp(6, 8);
+    let n = 3usize;
     let outline: Vec<[f64; 2]> = (0..=n)
         .map(|k| {
-            let a = std::f64::consts::PI * k as f64 / n as f64;
+            let a = PI * k as f64 / n as f64;
             [(1.0 - a.cos()) / 2.0, a.sin()]
         })
         .collect();
-    b.revolve(p, r, z0, z1, &outline, sides, paint);
+    let core = Paint::new("foliage", scale(colour, 0.72));
+    b.revolve(p, r * 0.70, z0, z0 + h * 0.82, &outline, core_sides, &core);
+
+    // outer airy layer of cut-out leaf cards arranged in a golden-angle spiral over the dome
+    let centre: P3 = [p[0], p[1], z0 + h * 0.38];
+    let card_r = (r * 0.58).max(0.24);
+    let card_h = (h * 0.44).clamp(0.20, card_r * 1.15);
+    let golden = 2.399963229728653;
+    let count = 8usize;
+    for k in 0..count {
+        let s = (k as f64 + 0.5) / count as f64;
+        let a = phase + k as f64 * golden;
+        let elev = 0.16 + 0.78 * s;
+        let ring_r = r * (0.62 + 0.28 * (PI * elev).sin());
+        let cz = z0 + h * (0.20 + 0.68 * elev);
+        let c: P3 = [p[0] + ring_r * a.cos(), p[1] + ring_r * a.sin(), cz];
+        let yaw = a + PI * 0.5 + 0.35 * ((k % 3) as f64 - 1.0);
+        let tilt = 0.45 + 0.75 * (1.0 - s);
+        let u: P3 = [yaw.cos(), yaw.sin(), 0.0];
+        let v: P3 = [-yaw.sin() * tilt.cos(), yaw.cos() * tilt.cos(), tilt.sin()];
+        let tone = 0.86 + 0.24 * s;
+        let card_paint = Paint::new("foliage/oval", scale(colour, tone));
+        leaf_card(b, c, centre, u, v, card_r, card_h, &card_paint);
+    }
 }
 
 pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: crate::Season) -> Result<()> {
     let d: Def = map::defs::load("render/shrubs")?;
     let pal: Palette = map::defs::load("render/palette")?;
-    let paint = Paint::new("foliage", pal.shrub);
-    b.stand(None);
-    for s in &map.shrubs {
+    let ground_at = |b: &Builder, p: Pt| b.ground().map(|g| g.at(p));
+    for (si, s) in map.shrubs.iter().enumerate() {
         if s.height <= 0.0 {
             continue;
         }
+        let shrub_col = vary_leaf(pal.shrub, frac(si as f64 * d.r2[0]), frac(si as f64 * d.r2[1]));
         for poly in polygons(&s.rings) {
             let rings: Vec<Vec<Pt>> = poly.iter().map(|r| r.to_vec()).collect();
             let bb = bbox(&rings);
@@ -99,11 +158,15 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: cr
                 // rows offset by half a pitch (a hexagonal packing)
                 let mut x = bb[0] + pitch / 2.0 * (1.0 + (row % 2) as f64);
                 while x < bb[2] {
-                    let jitter = [(frac(k as f64 * d.r2[0]) - 0.5) * pitch / 2.0, (frac(k as f64 * d.r2[1]) - 0.5) * pitch / 2.0];
+                    let q0 = frac(k as f64 * d.r2[0]);
+                    let q1 = frac(k as f64 * d.r2[1]);
+                    let jitter = [(q0 - 0.5) * pitch / 2.0, (q1 - 0.5) * pitch / 2.0];
                     let p = [x + jitter[0], y + jitter[1]];
                     if inside(&rings, p) {
                         let h = s.height * (1.0 - d.vary * frac(k as f64 * d.r2[0] + d.r2[1]));
-                        puff(b, p, pitch * d.overlap, 0.0, h, d.sides, &paint);
+                        let col = vary_leaf(shrub_col, q1, frac((si + k) as f64 * d.r2[0]));
+                        b.stand(ground_at(b, p));
+                        puff(b, p, pitch * d.overlap, 0.0, h, d.sides, (q0 + q1) * TAU, col);
                     }
                     k += 1;
                     x += pitch;
@@ -114,7 +177,7 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: cr
             }
         }
     }
-    for br in map.barriers.iter().filter(|br| plant(&br.form)) {
+    for (bi, br) in map.barriers.iter().enumerate().filter(|(_, br)| plant(&br.form)) {
         // the hedge's genus as its source states it (genus, else a species' first word)
         let genus = br.attrs.get("genus").cloned().or_else(|| br.attrs.get("species").and_then(|x| x.split_whitespace().next()).map(String::from)).unwrap_or_default();
         let winter = if d.marcescent.contains(&genus) {
@@ -124,9 +187,11 @@ pub fn draw(b: &mut Builder, map: &Map, plant: &dyn Fn(&str) -> bool, season: cr
         } else {
             None
         };
-        let colour = winter.map_or(pal.shrub, |w| mix(pal.shrub, w, 1.0 - season.leaf));
-        hedge(b, &br.line, br.height, br.thickness.filter(|t| *t > 0.0).unwrap_or(d.unstated_thickness), &d, &Paint::new("foliage", colour));
+        let base_col = vary_leaf(pal.shrub, frac(bi as f64 * d.r2[0]), frac(bi as f64 * d.r2[1]));
+        let colour = winter.map_or(base_col, |w| mix(base_col, w, 1.0 - season.leaf));
+        hedge(b, &br.line, br.height, br.thickness.filter(|t| *t > 0.0).unwrap_or(d.unstated_thickness), &d, colour);
     }
+    b.stand(None);
     flowers(b, map, &d, season);
     Ok(())
 }
@@ -164,8 +229,9 @@ fn flowers(b: &mut Builder, map: &Map, d: &Def, season: crate::Season) {
     }
 }
 
-/// a hedge along its line: a body with rounded top corners, and puffs along it
-fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, paint: &Paint) {
+/// a hedge along its line: an inset shaded inner body with rounded top corners dressed in outer
+/// cut-out leaf cards so hedges read as living clipped foliage rather than flat green slabs
+fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, colour: Rgb) {
     if h <= 0.0 || line.len() < 2 {
         return;
     }
@@ -177,18 +243,69 @@ fn hedge(b: &mut Builder, line: &[Pt], h: f64, t: f64, d: &Def, paint: &Paint) {
         run[n - 1] = [run[n - 1][0] + u1[0] * d.reach, run[n - 1][1] + u1[1] * d.reach];
     }
     let w = t / 2.0;
-    let r = d.round.min(w).min(h / 2.0);
+    let cw = (w * 0.86).max(0.08);
+    let ch = (h * 0.92).max(0.15);
+    let r = d.round.min(cw).min(ch / 2.0);
+    let core_paint = Paint::new("foliage", scale(colour, 0.76));
+    let prof = [[-cw, 0.0], [cw, 0.0], [cw, ch - r], [cw - r, ch], [r - cw, ch], [-cw, ch - r]];
     for s in run.windows(2) {
-        b.extrude(s[0], s[1], &[[-w, 0.0], [w, 0.0], [w, h - r], [w - r, h], [r - w, h], [-w, h - r]], paint);
         let Some((u, len)) = dir(s[0], s[1]) else { continue };
-        let mut a = 0.0;
+        let side = [-u[1], u[0]];
+        b.stand(None);
+        b.extrude(s[0], s[1], &prof, &core_paint);
+        // dress both sides and the crown of the hedge with angled cut-out leaf cards kept inside the span
+        let step = d.hedge_pitch.min(0.65).max(0.35);
+        let card_u = (step * 0.56).max(0.24).min(len * 0.48);
+        let card_v = (h * 0.32).clamp(0.20, 0.50);
+        let margin = (card_u * 0.65).min(len * 0.45);
+        let mut a = margin;
         let mut k = 0usize;
-        while a < len {
+        while a <= len - margin + 1e-6 {
             let p = [s[0][0] + u[0] * a, s[0][1] + u[1] * a];
-            let top = h * (1.0 + d.vary * (frac(k as f64 * d.r2[0]) - 0.5));
-            puff(b, p, w.max(d.hedge_pitch / 2.0), top - 2.0 * w.min(top / 2.0), top, d.sides, paint);
-            a += d.hedge_pitch;
+            let q0 = frac(k as f64 * d.r2[0]);
+            let q1 = frac(k as f64 * d.r2[1]);
+            b.stand(b.ground().map(|g| g.at(p)));
+            let centre: P3 = [p[0], p[1], h * 0.45];
+            let c_leaf = vary_leaf(colour, q0, q1);
+            // top foliage tuft breaking the flat roofline
+            let top_z = h * (0.93 + d.vary * 0.35 * (q0 - 0.5));
+            let top_paint = Paint::new("foliage/oval", scale(c_leaf, 1.04));
+            let ta = (q0 + q1) * TAU;
+            leaf_card(b, [p[0] + side[0] * w * 0.25 * (q1 - 0.5), p[1] + side[1] * w * 0.25 * (q1 - 0.5), top_z], centre, [ta.cos(), ta.sin(), 0.0], [-ta.sin() * 0.5, ta.cos() * 0.5, 0.86], (w * 0.68).max(card_u * 0.85), card_u * 0.8, &top_paint);
+            // outer leaf cards along both faces of the hedge
+            for sg in [-1.0, 1.0] {
+                let rows = if h > 1.3 { 2 } else { 1 };
+                for row in 0..rows {
+                    let fz = if rows == 1 { 0.52 } else { 0.34 + 0.38 * row as f64 };
+                    let cz = h * (fz + 0.06 * (q1 - 0.5));
+                    let off = w * (0.86 + 0.07 * q0);
+                    let cp: P3 = [p[0] + side[0] * sg * off, p[1] + side[1] * sg * off, cz];
+                    let yaw_jit = 0.20 * (q0 - 0.5);
+                    let cu: P3 = [u[0] * yaw_jit.cos() - side[0] * yaw_jit.sin(), u[1] * yaw_jit.cos() - side[1] * yaw_jit.sin(), 0.0];
+                    let cv: P3 = [side[0] * sg * 0.24, side[1] * sg * 0.24, 0.97];
+                    let face_paint = Paint::new("foliage/oval", scale(c_leaf, 0.90 + 0.14 * fz));
+                    leaf_card(b, cp, centre, cu, cv, card_u, card_v, &face_paint);
+                }
+            }
+            a += step;
             k += 1;
         }
+    }
+    b.stand(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn puff_emits_shaded_core_and_radial_leaf_cards() {
+        let mut b = Builder::new(None);
+        puff(&mut b, [0.0, 0.0], 0.8, 0.0, 1.4, 8, 0.5, [70, 125, 45]);
+        let pieces = b.finish();
+        assert!(pieces.iter().any(|p| p.material == "foliage"));
+        let cards = pieces.iter().find(|p| p.material == "foliage/oval").expect("shrub leaf cards");
+        assert!(cards.mesh.triangles() >= 16);
+        assert!(cards.mesh.normals.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-3));
     }
 }

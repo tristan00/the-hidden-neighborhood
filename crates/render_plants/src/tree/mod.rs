@@ -180,12 +180,31 @@ pub struct Foliage {
 
 impl Foliage {
     pub fn of(t: &Tree, d: &Def, s: Season) -> Foliage {
-        let leaf = *d.leaf.get(&t.genus).or(d.leaf.get(&t.leaf)).unwrap_or(&d.leaf[UNSTATED]);
-        let deciduous = t.leaf_cycle == "deciduous";
+        let base_leaf = *d.leaf.get(&t.genus).or(d.leaf.get(&t.leaf)).unwrap_or(&d.leaf[UNSTATED]);
+        // subtle deterministic per-tree foliage tone/hue variation (mixes position and dimensions so
+        // both placed trees and origin-instanced flora models vary naturally across a stand)
+        let (sx, sy) = (t.p[0] + t.height * 3.7, t.p[1] + t.crown * 5.3);
+        let h0 = ((sx * 12.9898 + sy * 78.233).sin() * 43758.5453).fract().abs();
+        let h1 = ((sx * 39.3468 + sy * 11.1353).sin() * 24634.6345).fract().abs();
+        let leaf = [
+            (base_leaf[0] as f64 * (1.0 + 0.14 * (h0 - 0.5) + 0.10 * (h1 - 0.5))).clamp(0.0, 255.0).round() as u8,
+            (base_leaf[1] as f64 * (1.0 + 0.12 * (h1 - 0.5))).clamp(0.0, 255.0).round() as u8,
+            (base_leaf[2] as f64 * (1.0 - 0.08 * (h0 - 0.5) + 0.10 * (h1 - 0.5))).clamp(0.0, 255.0).round() as u8,
+        ];
+        // temperate broadleaves with unstated leaf_cycle still respond to climate-driven autumn/winter
+        let evergreen_genus = matches!(t.genus.as_str(), "Olea" | "Cupressus" | "Taxus" | "Pinus" | "Picea" | "Abies" | "Cedrus" | "Ilex");
+        let deciduous = t.leaf_cycle == "deciduous" || (t.leaf_cycle.is_empty() && t.leaf == "broadleaved" && !evergreen_genus);
         let turned = if let (true, Some(c)) = (s.bloom > 0.0, d.blossom.get(&t.genus)) {
             Some((s.bloom.clamp(0.0, 1.0), *c))
         } else if deciduous && s.turn > 0.0 {
-            Some((s.turn.clamp(0.0, 1.0), *d.autumn.get(&t.genus).unwrap_or(&d.autumn["default"])))
+            let autumn = if let Some(&c) = d.autumn.get(&t.genus) {
+                c
+            } else {
+                // varied temperate autumn canopy palette (ochre, golden, amber, russet) when genus is unstated
+                let palette = [d.autumn["default"], [195, 145, 48], [178, 92, 38], [206, 168, 56], [156, 82, 42]];
+                palette[(h0 * palette.len() as f64) as usize % palette.len()]
+            };
+            Some((s.turn.clamp(0.0, 1.0), autumn))
         } else {
             None
         };

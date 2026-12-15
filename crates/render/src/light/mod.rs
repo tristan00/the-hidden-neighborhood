@@ -205,19 +205,39 @@ fn cloud_image(d: &SkyDef) -> Image {
 }
 
 /// clear night sky gradient: deep midnight indigo zenith rising smoothly to subtle cool urban
-/// horizon skyglow (equirectangular, v = 0 zenith, v = 0.5 horizon)
+/// horizon skyglow with crisp sparse stars in the upper sky (equirectangular, v = 0 zenith, v = 0.5 horizon)
 fn night_image(d: &SkyDef) -> Image {
-    let [w, h] = [d.cloud_pixels[0].max(1), d.cloud_pixels[1].max(1)];
+    let [w, h] = [(d.cloud_pixels[0] * 5).max(1920), (d.cloud_pixels[1] * 5).max(960)];
     let mut data = Vec::with_capacity(w * h * 4);
+    let to_u8 = |x: f32| (x.clamp(0.0, 1.0) * u8::MAX as f32).round() as u8;
     for j in 0..h {
         let v = (j as f32 + 0.5) / h as f32;
         let sin_el = (std::f32::consts::PI * (0.5 - v)).sin().max(0.0);
         // horizon urban skyglow band fading smoothly toward dark zenith
         let horizon = (1.0 - sin_el).powf(2.6);
-        let to_u8 = |x: f32| (x.clamp(0.0, 1.0) * u8::MAX as f32).round() as u8;
-        let px = [to_u8(0.08 + 0.34 * horizon), to_u8(0.13 + 0.44 * horizon), to_u8(0.28 + 0.60 * horizon), u8::MAX];
-        for _ in 0..w {
-            data.extend_from_slice(&px);
+        let base_r = 0.08 + 0.34 * horizon;
+        let base_g = 0.13 + 0.44 * horizon;
+        let base_b = 0.28 + 0.60 * horizon;
+        // stars fade out toward the urban horizon glow and away from the pinched zenith pole
+        let star_vis = ((sin_el - 0.14) / 0.34).clamp(0.0, 1.0) * ((1.0 - sin_el) * 8.0).clamp(0.0, 1.0);
+        for i in 0..w {
+            let mut r = base_r;
+            let mut g = base_g;
+            let mut b = base_b;
+            if star_vis > 0.0 && v < 0.48 {
+                let h0 = material::noise::hash(i as i32, j as i32, 911);
+                if h0 > 0.9992 {
+                    let h1 = material::noise::hash(i as i32, j as i32, 1307);
+                    let mag = ((h0 - 0.9992) / 0.0008).powf(1.5) * (0.45 + 0.55 * h1) * star_vis;
+                    // subtle natural stellar colour temperature (warm gold to cool blue-white)
+                    let tint_r = 0.85 + 0.30 * h1;
+                    let tint_b = 1.15 - 0.25 * h1;
+                    r += mag * tint_r;
+                    g += mag;
+                    b += mag * tint_b;
+                }
+            }
+            data.extend_from_slice(&[to_u8(r), to_u8(g), to_u8(b), u8::MAX]);
         }
     }
     sky_image(w, h, data)

@@ -146,9 +146,13 @@ impl MaterialExtension for Surface {
         Self::fragment_shader()
     }
 
-    /// leaves and blades sway in the main pass (their shadows keep the rest pose)
+    /// leaves and blades sway in both the main pass and the depth/normal/motion/shadow prepass
     fn vertex_shader() -> ShaderRef {
         ShaderRef::Path(AssetPath::from_path_buf(embedded_path!("sway.wesl")).with_source("embedded"))
+    }
+
+    fn prepass_vertex_shader() -> ShaderRef {
+        Self::vertex_shader()
     }
 }
 

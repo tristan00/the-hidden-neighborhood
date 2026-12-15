@@ -257,11 +257,11 @@ impl Builder {
         let k = prof.len();
         for i in 0..k {
             let (q0, q1) = (prof[i], prof[(i + 1) % k]);
-            self.quad(at(a, q0), at(e, q0), at(e, q1), at(a, q1), paint);
+            self.quad(at(a, q0), at(a, q1), at(e, q1), at(e, q0), paint);
         }
         for i in 1..k.saturating_sub(1) {
-            self.tri(at(a, prof[0]), at(a, prof[i]), at(a, prof[i + 1]), paint);
-            self.tri(at(e, prof[0]), at(e, prof[i + 1]), at(e, prof[i]), paint);
+            self.tri(at(a, prof[0]), at(a, prof[i + 1]), at(a, prof[i]), paint);
+            self.tri(at(e, prof[0]), at(e, prof[i]), at(e, prof[i + 1]), paint);
         }
     }
 
@@ -303,5 +303,22 @@ mod tests {
         assert!(m.normals.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-3));
         // first side triangle of the cylinder has distinct radial corner normals
         assert_ne!(m.normals[0], m.normals[1]);
+    }
+
+    #[test]
+    fn extrude_emits_outward_normals_on_sides_and_caps() {
+        let mut b = Builder::new(None);
+        let paint = Paint::new("concrete", [180, 180, 180]);
+        let prof = [[-1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [-1.0, 1.0]];
+        b.extrude([0.0, 0.0], [2.0, 0.0], &prof, &paint);
+        let m = &b.finish()[0].mesh;
+        let center = [1.0f32, 0.0, 0.5];
+        for tri in m.positions.chunks_exact(3).zip(m.normals.chunks_exact(3)) {
+            let (ps, ns) = tri;
+            let mid = [(ps[0][0] + ps[1][0] + ps[2][0]) / 3.0, (ps[0][1] + ps[1][1] + ps[2][1]) / 3.0, (ps[0][2] + ps[1][2] + ps[2][2]) / 3.0];
+            let out = [mid[0] - center[0], mid[1] - center[1], mid[2] - center[2]];
+            let dot = out[0] * ns[0][0] + out[1] * ns[0][1] + out[2] * ns[0][2];
+            assert!(dot > 0.0, "extrude face normal {:?} at {:?} points inward", ns[0], mid);
+        }
     }
 }

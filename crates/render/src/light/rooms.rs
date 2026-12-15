@@ -88,7 +88,7 @@ pub fn fixtures(map: &Map, d: &RoomsDef) -> Vec<([f64; 3], f64, f64)> {
                                 (0..pts.len()).map(move |i| render_kit::plane::seg_dist(p, pts[i], pts[(i + 1) % pts.len()]))
                             })
                             .fold(f64::INFINITY, f64::min);
-                        let reach = (wall_dist + d.margin).max(d.drop + d.margin);
+                        let reach = (wall_dist + d.margin).max(0.5);
                         out.push(([p[0], p[1], z], flux, reach));
                     }
                 }
@@ -267,7 +267,7 @@ mod tests {
             max: 4,
             drop: 0.75,
             kelvin: 2700.0,
-            margin: 0.85,
+            margin: 0.18,
             vertical_share: 0.4,
             transmittance: 0.8,
             inset: 0.5,
@@ -277,8 +277,8 @@ mod tests {
         assert_eq!(list.len(), 2);
         for (p, _, reach) in list {
             assert!(p[0] >= 0.0 && p[0] <= 4.0 && p[1] >= 0.0 && p[1] <= 6.0);
-            // nearest wall is 1.5 m away, so reach <= 2.35 m (clears inner wall without crossing streets)
-            assert!(reach <= 2.35 + 1e-6, "reach {reach} exceeds room wall bound");
+            // nearest wall is 1.5 m away, so reach <= 1.68 m (clears inner wall without bleeding through exterior facade)
+            assert!(reach <= 1.68 + 1e-6, "reach {reach} exceeds room wall bound");
         }
     }
 }

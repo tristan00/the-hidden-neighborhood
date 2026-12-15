@@ -261,11 +261,28 @@ fn room(p: vec3<f32>, n: vec3<f32>, colour: vec3<f32>) -> vec3<f32> {
     return (colour * room_var * shade * depth_fade * light_tint * lux / PI + light_tint * lamp) * surface.lamp.z;
 }
 
-// water's normal: three wind-wave trains moving at their deep-water speed (c = sqrt(g / k)),
-// sharing the swell's slope, and rain rings when it rains; flattened where the waves shrink under a
-// pixel (their slope then shows as roughness, LEAN mapping, Olano & Baker 2010)
+// rain-ring normal slope on water or standing puddles, attenuated smoothly as cell size falls
+// below the pixel footprint
 @if(!PREPASS_PIPELINE)
-fn swell(p: vec3<f32>, t: f32, blend: f32) -> vec3<f32> {
+fn rain_ripple(xz: vec2<f32>, cell_size: f32, t: f32, footprint: f32) -> vec2<f32> {
+    let keep = 1.0 - smoothstep(cell_size * 0.3, cell_size * 1.2, footprint);
+    if (keep <= 0.01) {
+        return vec2<f32>(0.0);
+    }
+    let r = surface.ripples;
+    let cell = xz / cell_size;
+    let id = floor(cell);
+    let local = fract(cell) - 0.5;
+    let radius = fract(t * r.y + hash2(id)) * 0.5;
+    let ring = exp(-pow((length(local) - radius) / r.w, 2.0)) * (1.0 - 2.0 * radius);
+    return normalize(local + vec2<f32>(1e-5)) * ring * r.z * keep;
+}
+
+// water's normal: three wind-wave trains moving at their deep-water speed (c = sqrt(g / k)),
+// sharing the swell's slope, and rain rings when it rains; each wave train is attenuated smoothly
+// as its wavelength approaches the pixel footprint (LEAN mapping, Olano & Baker 2010)
+@if(!PREPASS_PIPELINE)
+fn swell(p: vec3<f32>, t: f32, footprint: f32) -> vec3<f32> {
     let share = surface.water.x / sqrt(3.0);
     var slope = vec2<f32>(0.0);
     for (var k = 0u; k < 3u; k++) {
@@ -273,19 +290,13 @@ fn swell(p: vec3<f32>, t: f32, blend: f32) -> vec3<f32> {
         let kk = TAU / w.x;
         let c = sqrt(surface.water.y / kk);
         let dir = vec2<f32>(cos(w.y), sin(w.y));
-        slope += dir * share * sqrt(2.0) * cos(kk * (dot(dir, p.xz) - c * t));
+        let keep = 1.0 - smoothstep(w.x * 0.25, w.x * 1.15, footprint);
+        slope += dir * share * sqrt(2.0) * cos(kk * (dot(dir, p.xz) - c * t)) * keep;
     }
     if (surface.weather.x > 0.0) {
-        let r = surface.ripples;
-        let cell = p.xz / r.x;
-        let id = floor(cell);
-        let local = fract(cell) - 0.5;
-        let radius = fract(t * r.y + hash2(id)) * 0.5;
-        let d = length(local);
-        let ring = exp(-pow((d - radius) / r.w, 2.0)) * (1.0 - 2.0 * radius);
-        slope += normalize(local + vec2<f32>(1e-5)) * ring * r.z * surface.weather.x;
+        slope += rain_ripple(p.xz, surface.ripples.x, t, footprint) * surface.weather.x;
     }
-    return normalize(mix(vec3<f32>(-slope.x, 1.0, -slope.y), vec3<f32>(0.0, 1.0, 0.0), blend));
+    return normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 }
 
 // a wall's weathering: rain streaks (longest under what shelters it: where it sees less sky, under
@@ -361,11 +372,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         colour = vec3<f32>(0.0);
     } else if (kind > 1.5 && kind < 3.5) {
         let footprint = length(fwidth(p.xz));
-        let blend = clamp(footprint / surface.waves[2].x, 0.0, 1.0);
-        pbr_input.N = swell(p, globals.time, blend);
-        rough = mix(rough, sqrt(surface.water.x * sqrt(2.0)), blend);
+        let blend = smoothstep(surface.waves[2].x * 0.35, surface.waves[0].x * 1.2, footprint);
+        pbr_input.N = swell(p, globals.time, footprint);
+        rough = mix(rough, min(sqrt(surface.water.x * 0.35), 0.18), blend);
         let facing = clamp(dot(pbr_input.N, normalize(view.world_position - p)), 0.0, 1.0);
-        colour = colour * facing * select(1.0, surface.water.z, kind > 2.5);
+        colour = colour * (0.25 + 0.75 * facing) * select(1.0, surface.water.z, kind > 2.5);
     } else if (kind > 3.5 && kind < 4.5) {
         // canopy internal multiple scattering: green leaves transmit ~45% of scattered sunlight
         // with a warm chlorophyll shift, keeping shaded crowns lush instead of crushed black
@@ -373,15 +384,35 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         emit = colour * vec3<f32>(1.15, 1.12, 0.65) * (surface.place.x / PI) * 0.08 * hemi * sky;
     }
 
-    // spatially-varying rain wetness: smooth dark standing puddles on horizontal ground contrast
-    // with damp textured aggregate so wet roads gleam naturally instead of washing out flat grey
-    let puddle_n = vnoise(p.xz / 4.5) * 0.6 + vnoise((p.xz * 2.3 + vec2<f32>(11.7, 23.1)) / 4.5) * 0.4;
-    let puddle = smoothstep(0.50, 0.72, puddle_n) * smoothstep(0.7, 0.95, up);
-    let wet = surface.weather.x * surface.answer.x * clamp(0.68 + 0.55 * macro01, 0.0, 1.0);
-    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.72, puddle);
-    let wet_rough = mix(max(surface.answer.z * 2.6, 0.26), surface.answer.z * 0.6, puddle);
+    // spatially-varying rain wetness: domain-warped organic puddles on solid flat ground contrast
+    // with damp textured aggregate and catch subtle Fresnel sky sheen and rain ripples
+    let pq = p.xz / 6.0;
+    let pw = vec2<f32>(vnoise(pq + vec2<f32>(3.1, 7.4)), vnoise(pq + vec2<f32>(19.3, 11.2))) - 0.5;
+    let p1 = pq + pw * 0.9;
+    let p2 = vec2<f32>(p1.x * 0.799 - p1.y * 0.602, p1.x * 0.602 + p1.y * 0.799) * 2.15 + vec2<f32>(11.7, 23.1);
+    let p3 = vec2<f32>(p1.x * 0.326 + p1.y * 0.946, -p1.x * 0.946 + p1.y * 0.326) * 4.3 + vec2<f32>(5.3, 17.9);
+    let puddle_n = vnoise(p1) * 0.52 + vnoise(p2) * 0.32 + vnoise(p3) * 0.16;
+    let flat_solid = select(0.0, 1.0, kind < 0.5 && !clear_glass);
+    let puddle = flat_solid * smoothstep(0.44, 0.76, puddle_n) * smoothstep(0.92, 0.99, up);
+    let wet = surface.weather.x * surface.answer.x * clamp(0.72 + 0.45 * macro01, 0.0, 1.0);
+    let wet_albedo = mix(surface.weather.w, surface.weather.w * 0.66, puddle);
+    let wet_rough = mix(max(surface.answer.z * 2.6, 0.26), surface.answer.z * 0.45, puddle);
     colour = mix(colour, colour * wet_albedo, wet);
     rough = mix(rough, min(rough, wet_rough), wet);
+    let puddle_film = wet * puddle;
+    if (puddle_film > 0.01) {
+        // flatten ground micro-relief under standing water and add gentle rain ripple normals
+        let flat_n = normalize(pbr_input.world_normal);
+        var pn = normalize(mix(pbr_input.N, flat_n, puddle_film * 0.85));
+        let rp = rain_ripple(p.xz, surface.ripples.x * 1.35, globals.time, length(fwidth(p.xz))) * 0.30 * puddle_film;
+        pn = normalize(pn + vec3<f32>(-rp.x, 0.0, -rp.y));
+        pbr_input.N = pn;
+        // Fresnel overcast/open skylight sheen on standing puddles (occluded under eaves/trees via sky)
+        let ndotv = clamp(dot(pn, pbr_input.V), 0.0, 1.0);
+        let fres = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
+        let sky_lum = (surface.place.x / PI) * 0.09 * sky;
+        emit = emit + vec3<f32>(0.88, 0.92, 0.98) * sky_lum * fres * puddle_film;
+    }
     let snow = surface.weather.y * surface.answer.y * step(surface.weather.z, up);
     colour = mix(colour, surface.snow.rgb, snow);
     rough = mix(rough, surface.answer.w, snow);

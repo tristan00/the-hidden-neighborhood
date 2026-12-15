@@ -353,6 +353,38 @@ parts = [
   { shape = "box", at = ["-w/2 + 0.2", 0, 0], size = [0.08, "d", 0.08], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.4", 0, 0] } },
   { shape = "box", at = ["-w/2 + 0.2", 0, 0], size = [0.08, 0.08, "h - 0.05"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.4", 0, 0] } },
 ]
+# a park picnic table (matching furniture/picnic_table when emitted as bare kind picnic_table)
+[kind.picnic_table]
+size = [1.8, 1.5, 0.75]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, "h - 0.05"], size = ["w", 0.75, 0.05], colour = [140, 105, 70] },
+  { shape = "box", at = [0, -0.6, 0.42], size = ["w", 0.3, 0.04], colour = [140, 105, 70], repeat = { n = 2, step = [0, 1.2, 0] } },
+  { shape = "box", at = ["-w/2 + 0.2", 0, 0], size = [0.08, "d", 0.08], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.4", 0, 0] } },
+  { shape = "box", at = ["-w/2 + 0.2", 0, 0], size = [0.08, 0.08, "h - 0.05"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.4", 0, 0] } },
+]
+# generic street furniture when a municipal register states no subtype (e.g. BGT straatmeubilair):
+# a modest timber-and-steel bench so plazas and paths never show a placeholder pole
+[kind.furniture]
+size = [1.5, 0.55, 0.8]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, 0.44], size = ["w", "d", 0.05], colour = [140, 105, 70], tint = true },
+  { shape = "box", at = [0, "-d/2 + 0.04", 0.49], size = ["w", 0.05, "h - 0.49"], colour = [140, 105, 70], tint = true },
+  { shape = "box", at = ["-w/2 + 0.14", 0, 0], size = [0.07, "d - 0.08", 0.44], colour = [56, 62, 66], repeat = { n = 2, step = ["w - 0.28", 0, 0] } },
+]
+# an EV charging pedestal: dark steel column on a base plinth with display face, socket holster and
+# subtle illuminated green status bar
+[kind.charging_station]
+size = [0.38, 0.26, 1.35]
+material = "prop"
+parts = [
+  { shape = "box", at = [0, 0, 0], size = ["w + 0.06", "d + 0.06", 0.08], material = "concrete", colour = [168, 166, 160] },
+  { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h - 0.14"], colour = [54, 60, 66], tint = true },
+  { shape = "box", at = [0, 0, "h - 0.06"], size = ["w + 0.02", "d + 0.02", 0.06], colour = [175, 180, 184] },
+  { shape = "box", at = [0, "d/2 + 0.005", "h * 0.62"], size = ["w * 0.62", 0.01, "h * 0.2"], colour = [22, 26, 30] },
+  { shape = "box", at = [0, "d/2 + 0.008", "h * 0.86"], size = ["w * 0.65", 0.012, 0.045], material = "signal", colour = [32, 195, 110] },
+]
 # a street litter bin: 0.5 m across, 1 m high (a 110 L bin on its post, as manufacturers' catalogues)
 [kind.trash_can]
 size = [0.5, 0.5, 1.0]
@@ -1309,6 +1341,20 @@ parts = [{ shape = "disc", at = [0, 0, 0.01], r = "w/2", axis = "z", sides = 10,
 size = [0.4, 0.05, 0.2]
 material = "prop"
 parts = [{ shape = "plate", size = ["w", 0.01, "h"], colour = [20, 18, 15] }]
+
+# a badger sett: wide excavated earth mound with a dark arched tunnel entrance
+[kind."den/sett"]
+size = [1.8, 1.8, 0.42]
+material = "soil"
+parts = [
+  { shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [108, 86, 62] },
+  { shape = "disc", at = [0, "w * 0.42", 0.14], r = 0.18, sides = 10, size = [0, 0.02, 0], material = "prop", colour = [18, 16, 14] },
+]
+# a ground resting bed (fox, hedgehog, cat): low ring of dry leaves and twigs pressed into cover
+[kind."den/bed"]
+size = [0.65, 0.65, 0.1]
+material = "litter"
+parts = [{ shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [112, 88, 56] }]
 
 # ---------------------------------------------------------------- furniture (interiors)
 # Furniture inside buildings (Level.furniture, made by fill/interior/furnish): drawn as simple
