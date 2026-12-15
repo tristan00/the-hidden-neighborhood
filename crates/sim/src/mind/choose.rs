@@ -137,37 +137,57 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             })
         }
         "roam" => {
-            // a safe cell it can walk to, around its den or where it is when it has none
-            let centre = ag.den.map_or(ag.body.p, |d| sim.layer.dens[d].p);
+            // a safe cell reachable from where it stands, biased gently toward its den
+            let den_p = ag.den.map_or(ag.body.p, |d| sim.layer.dens[d].p);
             let nav = sim.nav.as_ref()?;
-            let cells = nav.reach_within(&ag.body, centre, r.radius_m);
+            let cells = nav.reach_within(&ag.body, ag.body.p, r.radius_m);
             if cells.is_empty() {
                 return None;
             }
-            let best = (0..3)
+            let rw = kingdom::def().risk_weight_m;
+            let best = (0..4)
                 .map(|_| nav.centre(cells[rng.below(cells.len())]))
-                .min_by(|a, b| kingdom::spot_risk(sim, i, *a).total_cmp(&kingdom::spot_risk(sim, i, *b)))?;
+                .min_by(|a, b| {
+                    let sa = kingdom::spot_risk(sim, i, *a) * rw + geom::dist(*a, den_p) * 0.35;
+                    let sb = kingdom::spot_risk(sim, i, *b) * rw + geom::dist(*b, den_p) * 0.35;
+                    sa.total_cmp(&sb)
+                })?;
             Some(Target::Point(best))
         }
-        "meet" => sim.kingdom_seat(ag.kingdom?).map(Target::Point),
+        "meet" => {
+            let s = sim.kingdom_seat(ag.kingdom?)?;
+            let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, s)).unwrap_or(s);
+            Some(Target::Point(snapped))
+        }
         "stash" => {
             let full = ag.kingdom.and_then(|k| sim.kingdoms.get(k)).is_some_and(|s| s.stash >= kingdom::def().max_stash);
             if full && kingdom::can_bury(sim, i) {
                 Some(Target::Point(ag.body.p))
             } else {
-                ag.kingdom
+                let raw = ag
+                    .kingdom
                     .and_then(|k| sim.kingdom_seat(k))
-                    .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))
-                    .map(Target::Point)
+                    .or_else(|| ag.den.and_then(|d| sim.layer.dens.get(d)).map(|d| d.p))?;
+                let snapped = sim.nav.as_ref().and_then(|n| n.snap(&ag.body, raw)).unwrap_or(raw);
+                Some(Target::Point(snapped))
             }
         }
-        "rival_stash" => (ag.cargo == 0).then(|| kingdom::find_rival_stash(sim, i)).flatten().map(Target::Point),
+        "rival_stash" => (ag.cargo == 0)
+            .then(|| kingdom::find_rival_stash(sim, i))
+            .flatten()
+            .map(|s| Target::Point(sim.nav.as_ref().and_then(|n| n.snap(&ag.body, s)).unwrap_or(s))),
         "rally" => ag.mind.rally.filter(|(_, u)| sim.now() < *u).map(|(p, _)| Target::Point(p)),
         "border" => {
-            let nav = sim.nav.as_ref()?;
+            let body = ag.body.clone();
+            let now = sim.now();
+            let kd = kingdom::def();
             // defend contested seat or overmark a smelled rival mark; else patrol a reachable border point
-            if let Some(p) = kingdom::rival_mark_near(sim, i).and_then(|p| nav.snap(&ag.body, p)) {
-                return Some(Target::Point(p));
+            if let Some(p) = kingdom::rival_mark_near(sim, i) {
+                if let Some(nav) = sim.nav.as_mut() {
+                    if let Some(sp) = nav.snap(&body, p).filter(|&sp| nav.path(&body, body.p, sp).is_some()) {
+                        return Some(Target::Point(sp));
+                    }
+                }
             }
             let ki = ag.kingdom?;
             let k = sim.layer.kingdoms.get(ki)?;
@@ -175,12 +195,21 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
             if ring.is_empty() {
                 return None;
             }
-            let now = sim.now();
-            let kd = kingdom::def();
             let rad2 = kd.claim_radius_m * kd.claim_radius_m;
-            let lim = sim.map.meta.half_size - 2.0;
-            let anchor = ag.den.and_then(|d| sim.layer.dens.get(d)).map_or(ag.body.p, |d| d.p);
+            let lim = sim.map.meta.half_size - 6.0;
+            let anchor = ag.den.and_then(|d| sim.layer.dens.get(d)).map_or(body.p, |d| d.p);
             let patrol2 = kd.patrol_m * kd.patrol_m;
+            // prefer real shared frontiers bordering another inhabited kingdom rather than outer map walls
+            let faces_rival = |p: Pt| -> bool {
+                sim.layer.kingdoms.iter().enumerate().any(|(ok, okg)| {
+                    if ok == ki || okg.members == 0 {
+                        return false;
+                    }
+                    let bb = sim.kingdom_bb.get(ok).copied().unwrap_or([f64::MAX, f64::MAX, f64::MIN, f64::MIN]);
+                    p[0] >= bb[0] - 12.0 && p[0] <= bb[2] + 12.0 && p[1] >= bb[1] - 12.0 && p[1] <= bb[3] + 12.0
+                })
+            };
+            let mut frontier_fresh: Vec<Pt> = vec![];
             let mut near_fresh: Vec<Pt> = vec![];
             let mut near_any: Vec<Pt> = vec![];
             let mut all_snapped: Vec<(f64, Pt)> = vec![];
@@ -189,7 +218,7 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 if v[0].abs() >= lim || v[1].abs() >= lim {
                     continue;
                 }
-                let Some(sp) = nav.snap(&ag.body, v) else { continue };
+                let Some(sp) = sim.nav.as_ref().and_then(|n| n.snap(&body, v)) else { continue };
                 let dx = sp[0] - anchor[0];
                 let dy = sp[1] - anchor[1];
                 let d2 = dx * dx + dy * dy;
@@ -203,21 +232,38 @@ fn target(sim: &mut Sim, i: usize, a: &Activity) -> Option<Target> {
                 });
                 if d2 <= patrol2 {
                     if !marked && kingdom::spot_risk(sim, i, sp) < 0.75 {
+                        if faces_rival(sp) {
+                            frontier_fresh.push(sp);
+                        }
                         near_fresh.push(sp);
                     }
                     near_any.push(sp);
                 }
                 all_snapped.push((d2, sp));
             }
-            if !near_fresh.is_empty() {
-                return Some(Target::Point(near_fresh[rng.below(near_fresh.len())]));
+            let mut pool: Vec<Pt> = if !frontier_fresh.is_empty() {
+                frontier_fresh
+            } else if !near_fresh.is_empty() {
+                near_fresh
+            } else if !near_any.is_empty() {
+                near_any
+            } else {
+                all_snapped.sort_by(|a, b| a.0.total_cmp(&b.0));
+                all_snapped.into_iter().take(6).map(|(_, p)| p).collect()
+            };
+            let nav = sim.nav.as_mut()?;
+            // try up to 4 random border candidates so walled courtyards or disconnected blocks are skipped cleanly
+            for _ in 0..4 {
+                if pool.is_empty() {
+                    break;
+                }
+                let idx = rng.below(pool.len());
+                let cand = pool.swap_remove(idx);
+                if nav.path(&body, body.p, cand).is_some() {
+                    return Some(Target::Point(cand));
+                }
             }
-            if !near_any.is_empty() {
-                return Some(Target::Point(near_any[rng.below(near_any.len())]));
-            }
-            all_snapped.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let take = all_snapped.len().min(6);
-            (take > 0).then(|| Target::Point(all_snapped[rng.below(take)].1))
+            None
         }
         "food" => act::find_food(sim, i),
         "water" => act::find_water(sim, i),
@@ -348,13 +394,16 @@ fn start(sim: &mut Sim, i: usize, k: usize, t: Target) {
     let goal = point_of(sim, i, &t);
     let name = sim.agents[i].name.clone();
     let from = sim.agents[i].body.p;
+    let was_same = sim.agents[i].mind.act == Some(k);
     let m = &mut sim.agents[i].mind;
     m.act = Some(k);
     m.until = None;
     m.walker = if inside_now { None } else { goal.map(|g| Walker::new(g, gait)) };
     m.target = Some(t);
     let d = goal.map_or(0.0, |g| geom::dist(from, g));
-    sim.note(format!("{name}: {} ({d:.0} m)", a.name));
+    if !(was_same && d < 1.5) {
+        sim.note(format!("{name}: {} ({d:.0} m)", a.name));
+    }
     if inside_now {
         arrive(sim, i);
     }

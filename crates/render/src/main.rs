@@ -88,9 +88,10 @@ fn main() -> Result<()> {
                 }
             }
             if !explicit_cam {
-                if let Some(p) = play::wild_spawn_spot(l, kind) {
+                if let Some((p, yaw)) = play::wild_spawn_spot(&map, l, kind) {
                     a.cam.x = p[0];
                     a.cam.y = p[1];
+                    a.cam.yaw = yaw;
                     start_third = true;
                 }
             }

@@ -66,7 +66,7 @@ contact_hurt = 0.08
 contact_cooldown_s = 4.0
 # nerve regained when greeting a same-kingdom ally, and cooldown before greeting again (s)
 greet_nerve = 0.25
-greet_cooldown_s = 120.0
+greet_cooldown_s = 240.0
 # how far (m) a kin rally call draws nearby same-kingdom allies, and how long they move toward it (s)
 rally_m = 45.0
 rally_s = 45.0

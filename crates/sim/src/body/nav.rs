@@ -295,6 +295,11 @@ impl Nav {
         (cell.top as f64) > b.t.step_up && (cell.gap as f64) < b.t.squeeze && !(b.t.person && cell.flags & (GATE | DOOR) != 0)
     }
 
+    /// whether cell c is a non-building obstacle (fence, bin, vehicle, prop) that needs a jump/climb
+    fn low_obstacle(&self, b: &Body, c: usize) -> bool {
+        self.cells[c].flags & BUILDING == 0 && self.obstacle(b, c)
+    }
+
     /// the cheapest path from a to goal for body b, as cell centres (the goal last), or None
     /// the cells body b can walk to from `from` (on the ground), as a mask over the grid
     pub fn reach(&self, b: &Body, from: Pt) -> Vec<bool> {
@@ -566,7 +571,8 @@ impl Nav {
             cells.push(c);
         }
         cells.reverse();
-        Some(self.pull_masked(b, gmask, d, &cells, goal))
+        let end = if self.cell_at(goal) == Some(t) { goal } else { self.centre(t) };
+        Some(self.pull_masked(b, gmask, d, &cells, end))
     }
 
     /// keep a cell only where the straight way from the last kept one stops being plain walking
@@ -631,6 +637,7 @@ pub struct Walker {
     next: usize,
     since: f64,
     mark: Pt,
+    mark_z: f64,
     sidestep: f64,
     side: Pt,
     tries: u32,
@@ -639,11 +646,12 @@ pub struct Walker {
 
 impl Walker {
     pub fn new(goal: Pt, gait: Gait) -> Walker {
-        Walker { goal, gait, path: vec![], next: 0, since: f64::INFINITY, mark: [f64::MAX; 2], sidestep: 0.0, side: [0.0; 2], tries: 0, failed: false }
+        Walker { goal, gait, path: vec![], next: 0, since: f64::INFINITY, mark: [f64::MAX; 2], mark_z: 0.0, sidestep: 0.0, side: [0.0; 2], tries: 0, failed: false }
     }
 
     pub fn arrived(&self, b: &Body) -> bool {
-        geom::dist(b.p, self.goal) <= nd().arrive_cells * nd().cell_m
+        let end = self.path.last().copied().unwrap_or(self.goal);
+        geom::dist(b.p, end) <= nd().arrive_cells * nd().cell_m
     }
 
     /// the intent this tick, or None when arrived or given up
@@ -654,8 +662,10 @@ impl Walker {
         }
         self.since += dt;
         if self.since >= d.replan_s {
-            let stuck = geom::dist(b.p, self.mark) < d.stuck_m;
-            if stuck && self.mark[0] != f64::MAX {
+            // measure 3D progress so vertical climbing does not look XY-stuck
+            let moved = if self.mark[0] != f64::MAX { geom::dist(b.p, self.mark).hypot(b.z - self.mark_z) } else { f64::INFINITY };
+            let stuck = moved < d.stuck_m && !matches!(b.mode, super::Mode::Air | super::Mode::Recover { .. });
+            if stuck {
                 self.tries += 1;
                 if self.tries > d.sidesteps {
                     self.failed = true;
@@ -666,6 +676,7 @@ impl Walker {
                 self.sidestep = d.replan_s * 0.5;
             }
             self.mark = b.p;
+            self.mark_z = b.z;
             self.since = 0.0;
             // plan at the start and again when stuck (a path stays good while the body moves along it)
             if self.path.is_empty() || stuck {
@@ -681,17 +692,26 @@ impl Walker {
                 self.next = 0;
             }
         }
-        if self.sidestep > 0.0 {
+        if self.sidestep > 0.0 && !matches!(b.mode, super::Mode::Climb { .. }) {
             self.sidestep -= dt;
             return Some(Intent { dir: self.side, gait: Some(self.gait), jump: false, drop: false, enter: false });
         }
         let reach = nd().cell_m;
-        while self.next + 1 < self.path.len() && geom::dist(b.p, self.path[self.next]) < reach {
-            self.next += 1;
+        while self.next + 1 < self.path.len() {
+            let wp = self.path[self.next];
+            let is_obs = nav.cell_at(wp).is_some_and(|c| nav.obstacle(b, c));
+            let r = if is_obs { reach * 0.4 } else { reach };
+            if geom::dist(b.p, wp) < r {
+                self.next += 1;
+            } else {
+                break;
+            }
         }
         let to = *self.path.get(self.next)?;
         let dir = geom::norm(geom::sub(to, b.p));
-        let jump = nav.cell_at(to).is_some_and(|c| nav.obstacle(b, c));
+        let ahead = geom::add(b.p, geom::mul(dir, b.t.radius + reach * 0.75));
+        let jump = nav.cell_at(to).is_some_and(|c| nav.obstacle(b, c))
+            || nav.cell_at(ahead).is_some_and(|c| nav.low_obstacle(b, c));
         let enter = b.t.person && nav.cell_at(self.goal).is_some_and(|c| nav.cells[c].flags & BUILDING != 0);
         Some(Intent { dir, gait: Some(self.gait), jump, drop: false, enter })
     }

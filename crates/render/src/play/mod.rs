@@ -215,9 +215,10 @@ fn stamp(year: i64, day: u32, minutes: f64) -> String {
     format!("{year:04}-{m:02}-{d:02} {}", t.strftime("%H:%M:%S"))
 }
 
-/// pick a welcoming starting spot for a wild animal player: beside a friendly den or seat in a
-/// kingdom that has members of its species (else the largest populated kingdom's seat)
-pub fn wild_spawn_spot(layer: &GameLayer, kind: &str) -> Option<[f64; 2]> {
+/// pick a welcoming starting spot and outward compass yaw for a wild animal player: beside a
+/// friendly den or seat in a kingdom that has members of its species, stepped clear of walls and
+/// oriented outward into open ground rather than facing a building facade
+pub fn wild_spawn_spot(map: &map::schema::Map, layer: &GameLayer, kind: &str) -> Option<([f64; 2], f64)> {
     let resolved = sim::mind::traits::kind_for(kind).unwrap_or_else(|| kind.to_string());
     let matches_kind = |sp: &str| sim::mind::traits::kind_for(sp).as_deref() == Some(resolved.as_str()) || sp == kind;
     let best_k = layer
@@ -230,12 +231,35 @@ pub fn wild_spawn_spot(layer: &GameLayer, kind: &str) -> Option<[f64; 2]> {
             (own, kg.members)
         })
         .map(|(k, _)| k)?;
-    if let Some(a) = layer.animals.iter().find(|a| a.kingdom == Some(best_k) && matches_kind(&a.species)) {
+    let (anchor, hint_dir) = if let Some(a) = layer.animals.iter().find(|a| a.kingdom == Some(best_k) && matches_kind(&a.species)) {
         if let Some(d) = layer.dens.get(a.core) {
-            return Some([d.p[0] + 1.5, d.p[1] + 1.5]);
+            (d.p, d.facing)
+        } else {
+            (sim::kingdom::seat_of(layer, best_k)?, [0.0, 0.0])
         }
+    } else {
+        (sim::kingdom::seat_of(layer, best_k)?, [0.0, 0.0])
+    };
+    let in_building = |p: [f64; 2]| map.buildings.iter().any(|b| render_kit::plane::inside(&b.rings, p));
+    let mut dirs: Vec<[f64; 2]> = Vec::with_capacity(9);
+    let hl = hint_dir[0].hypot(hint_dir[1]);
+    if hl > 0.01 {
+        dirs.push([hint_dir[0] / hl, hint_dir[1] / hl]);
     }
-    sim::kingdom::seat_of(layer, best_k).map(|s| [s[0] + 1.5, s[1] + 1.5])
+    for k in 0..8 {
+        let ang = std::f64::consts::TAU * k as f64 / 8.0;
+        dirs.push([ang.cos(), ang.sin()]);
+    }
+    // pick the first direction clear at both 1.8 m and 4.0 m ahead so the player opens onto an alley/yard
+    let dir = dirs
+        .iter()
+        .copied()
+        .find(|d| !in_building([anchor[0] + d[0] * 1.8, anchor[1] + d[1] * 1.8]) && !in_building([anchor[0] + d[0] * 4.0, anchor[1] + d[1] * 4.0]))
+        .or_else(|| dirs.iter().copied().find(|d| !in_building([anchor[0] + d[0] * 1.8, anchor[1] + d[1] * 1.8])))
+        .unwrap_or([1.0, 0.0]);
+    let pos = [anchor[0] + dir[0] * 1.8, anchor[1] + dir[1] * 1.8];
+    let yaw = crate::camera::bearing(dir[0].atan2(dir[1]).to_degrees());
+    Some((pos, yaw))
 }
 
 /// the month (1-12) of a day of the year
@@ -370,6 +394,22 @@ pub fn start(app: &mut App, map: Arc<map::schema::Map>, mut layer: GameLayer, fi
     let mut explored = explore::Explored::new(map.meta.half_size, d.explore_cell);
     let mut rec = Recorder::of(map, layer, files.clone(), spec)?;
     rec.sim.watch = true;
+    // a wild player already knows its own home ward (its kingdom's dens and seat), while rival
+    // territories remain shrouded in fog until scouted
+    if let Some(ki) = rec.sim.player.and_then(|i| rec.sim.agents[i].kingdom) {
+        if let Some(seat) = rec.sim.kingdom_seat(ki) {
+            explored.see(seat, d.explore_m);
+        }
+        for a in &rec.sim.agents {
+            if a.kingdom == Some(ki) {
+                for &di in &a.dens {
+                    if let Some(dn) = rec.sim.layer.dens.get(di) {
+                        explored.see(dn.p, d.explore_m * 0.75);
+                    }
+                }
+            }
+        }
+    }
     let weather = render_figures::Weather { air_c: air.unwrap_or(d.unstated_air_c), rain };
     let speed_mult = d.speeds.get(d.start_speed).copied().unwrap_or(1.0);
     let init_health = rec.sim.player.map_or(1.0, |i| rec.sim.agents[i].vitals.health);
@@ -473,7 +513,7 @@ fn keys(
         let shift = input.pressed(KeyCode::ShiftLeft) || input.pressed(KeyCode::ShiftRight);
         let sim = &play.rec.sim;
         let player = sim.player.map(|i| sim.agents[i].id);
-        let mut active: Vec<u32> = vec![];
+        let mut active: Vec<(u8, u32)> = vec![];
         let mut resting: Vec<u32> = vec![];
         for (idx, a) in sim.agents.iter().enumerate() {
             if !a.present || a.sheltered || a.vitals.health <= 0.0 || a.body.t.person || Some(a.id) == player {
@@ -482,10 +522,25 @@ fn keys(
             if sim::kingdom::is_asleep(sim, idx) {
                 resting.push(a.id);
             } else {
-                active.push(a.id);
+                // surface dramatic moments (standoffs/chases/raids), rulers, and food carriers first
+                let drama = a.mind.react.as_ref().is_some_and(|r| matches!(r.does.as_str(), "warn" | "chase" | "stalk"))
+                    || a.mind.activity().is_some_and(|act| matches!(act.name.as_str(), "raid" | "rally"));
+                let prio = if drama {
+                    4
+                } else if a.society_role == sim::kingdom::SocietyRole::Ruler {
+                    3
+                } else if a.cargo > 0 {
+                    2
+                } else if a.society_role == sim::kingdom::SocietyRole::Warden {
+                    1
+                } else {
+                    0
+                };
+                active.push((prio, a.id));
             }
         }
-        let mut animals = active;
+        active.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut animals: Vec<u32> = active.into_iter().map(|(_, id)| id).collect();
         animals.extend(resting);
         if animals.is_empty() && play.follow.is_none() {
             *notice = hud::Notice { text: "no wildlife out right now".into(), until: time.elapsed_secs_f64() + defs.ui.notice_s };
@@ -597,8 +652,7 @@ fn step(
     }
     let player = play.rec.sim.player.map(|i| play.rec.sim.agents[i].id);
     let me_p = play.rec.sim.player.map(|i| &play.rec.sim.agents[i]).filter(|a| a.present).map(|a| a.body.p);
-    let mut cmds = vec![];
-    if let (Some(me_p), true) = (me_p, on_foot) {
+    let want_steer = if let (Some(me_p), true) = (me_p, on_foot) {
         let (dir, fast) = if let Some(g) = &mut play.goal {
             let off = [g.p[0] - me_p[0], g.p[1] - me_p[1]];
             let dist = off[0].hypot(off[1]);
@@ -622,36 +676,44 @@ fn step(
             (view.wish, view.want_run)
         };
         let gait = if dir == [0.0, 0.0] { Gait::Still } else if play.sneaking { Gait::Sneak } else if fast { Gait::Run } else { Gait::Walk };
-        let steer = (dir, gait);
-        if play.last_steer != Some(steer) {
-            play.last_steer = Some(steer);
-            cmds.push(Command::Steer { dir, gait });
-        }
+        Some((dir, gait))
     } else if play.last_steer.is_some_and(|(d, _)| d != [0.0, 0.0]) {
-        play.last_steer = Some(([0.0, 0.0], Gait::Still));
-        cmds.push(Command::Steer { dir: [0.0, 0.0], gait: Gait::Still });
-    }
+        Some(([0.0, 0.0], Gait::Still))
+    } else {
+        None
+    };
     // keep the 3D goal marker entity in sync with `play.goal` (handles arrival, cancel, and save loads)
     if play.goal.is_none() {
         if let Some(e) = play.marker.take() {
             commands.entity(e).despawn();
         }
     }
-    cmds.append(&mut play.pending);
     if play.paused {
         view.sprinting = false;
         return;
     }
     play.owed += dt * play.speed_mult;
     let tick = play.rec.sim.clock.dt;
-    let mut n = 0;
-    while play.owed >= tick && n < d.max_ticks {
-        play.rec.step(if n == 0 { &cmds } else { &[] });
-        play.owed -= tick;
-        n += 1;
-    }
-    if n == d.max_ticks {
-        play.owed = 0.0;
+    // only consume steer changes and pending action presses on frames that actually step the sim
+    // (at 60+ fps, most frames have `owed < tick` and must preserve queued inputs for the next tick)
+    if play.owed >= tick {
+        let mut cmds = vec![];
+        if let Some(steer) = want_steer {
+            if play.last_steer != Some(steer) {
+                play.last_steer = Some(steer);
+                cmds.push(Command::Steer { dir: steer.0, gait: steer.1 });
+            }
+        }
+        cmds.append(&mut play.pending);
+        let mut n = 0;
+        while play.owed >= tick && n < d.max_ticks {
+            play.rec.step(if n == 0 { &cmds } else { &[] });
+            play.owed -= tick;
+            n += 1;
+        }
+        if n == d.max_ticks {
+            play.owed = 0.0;
+        }
     }
     let running_clock = !play.is_stopped();
     let wet = play.wet(conditions.weather.wet);
@@ -882,7 +944,8 @@ fn readout(
                 .count();
             let cars = s.traffic.vehicles.len();
             let traffic_tag = if cars > 0 { format!(" · {cars} vehicles") } else { String::new() };
-            lines.push(format!("{} bands · {active} active, {resting} resting{traffic_tag}", s.kingdoms.len()));
+            let bands = s.layer.kingdoms.iter().filter(|k| k.members > 0).count();
+            lines.push(format!("{bands} bands · {active} active, {resting} resting{traffic_tag}"));
         }
         if matches!(a.body.t.defence.as_str(), "spray" | "play_dead" | "curl") {
             let now = s.now();

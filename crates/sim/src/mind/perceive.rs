@@ -461,8 +461,14 @@ fn reaction(sim: &mut Sim, i: usize, now: f64, idx: &AgentIndex) {
                     return false;
                 }
             }
-            if r.does == "greet" && (now < me.mind.greet_until || now < o.mind.greet_until) {
-                return false;
+            if r.does == "greet" {
+                if now < me.mind.greet_until || now < o.mind.greet_until {
+                    return false;
+                }
+                let busy = me.mind.activity().is_some_and(|a| matches!(a.name.as_str(), "eat" | "drink" | "stash" | "raid" | "rally" | "border_walk"));
+                if busy && geom::dist(me.body.p, o.body.p) > 3.0 {
+                    return false;
+                }
             }
             true
         })?;

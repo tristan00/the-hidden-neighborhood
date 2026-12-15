@@ -230,7 +230,7 @@ share = 0.5
 target = "meet"
 gait = "walk"
 pose = "sniff"
-secs = [120.0, 240.0]
+secs = [240.0, 480.0]
 
 [[activity]]
 name = "border_walk"
