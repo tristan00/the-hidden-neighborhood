@@ -1,0 +1,41 @@
+{
+ "id": "lights_us_ma_dcr_streetlights",
+ "name": "DCR Streetlights (light, MA)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   41.6923,
+   -73.2141,
+   42.8335,
+   -70.0316
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://arcgisserver.digital.mass.gov/arcgisserver/rest/services/DCR/Streetlights_NoEdits_Public/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {}
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  42.3333,
+  -71.03186
+ ]
+}

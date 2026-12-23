@@ -30,10 +30,16 @@ pub struct Crown {
     pub cell_m: f64,
 }
 
-#[derive(PartialEq, PartialOrd)]
+#[derive(PartialEq)]
 struct Ordered(f64);
 
 impl Eq for Ordered {}
+
+impl PartialOrd for Ordered {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
 
 impl Ord for Ordered {
     fn cmp(&self, o: &Self) -> std::cmp::Ordering {
@@ -183,12 +189,20 @@ pub fn find(r: &Raster, band: usize, d: &CrownDef, w: &World) -> Vec<Crown> {
             let hi = mine.iter().max_by(|p, q| raw(p.0, p.1).total_cmp(&raw(q.0, q.1)).then((q.1, q.0).cmp(&(p.1, p.0)))).unwrap();
             let at = if parts == 1 { (tops[ti].0, tops[ti].1) } else { **hi };
             let crown = 2.0 * ((mine.len() as f64 * pm * pm) / std::f64::consts::PI).sqrt();
+            let top_h = raw(hi.0, hi.1);
             let b = base.and_then(|(b, bi, gi)| {
-                let mut l: Vec<f64> = mine.iter().map(|&&(x, y)| ((y * nx + x) as usize, x, y)).filter(|(k, _, _)| b.data[gi].get(*k) > 0.0).map(|(k, _, _)| b.data[bi].get(k) as f64).filter(|v| *v > 0.0).collect();
-                (l.len() as f64 >= d.base_min_share * mine.len() as f64).then(|| super::median(&mut l)).flatten()
+                let mut l: Vec<f64> = mine
+                    .iter()
+                    .map(|&&(x, y)| (y * nx + x) as usize)
+                    .filter(|&k| b.data[gi].get(k) > 0.0)
+                    .map(|k| b.data[bi].get(k) as f64)
+                    .filter(|&v| v >= 0.5 && v < top_h)
+                    .collect();
+                let need = (d.base_min_share * mine.len() as f64).ceil() as usize;
+                (l.len() >= need.max(3.min(mine.len()))).then(|| map::median(&mut l)).flatten()
             });
             let heights: Vec<f32> = mine.iter().map(|c| raw(c.0, c.1) as f32).collect();
-            out.push(Crown { p: r.at_px(at.0 as f64, at.1 as f64), height: raw(hi.0, hi.1), crown: crown.min(d.max_crown), base: b, cells: heights, cell_m: pm });
+            out.push(Crown { p: r.at_px(at.0 as f64, at.1 as f64), height: top_h, crown: crown.min(d.max_crown), base: b, cells: heights, cell_m: pm });
         }
     }
     out.into_iter().filter(|c| c.crown >= d.min_crown && c.crown >= d.min_crown_per_height * c.height).filter(|c| w.in_bounds(c.p)).collect()

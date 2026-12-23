@@ -1,0 +1,43 @@
+{
+ "id": "buildings_us_ut_statewide",
+ "name": "Utah Statewide Building Footprints (UGRC)",
+ "license": "CC0 / Public Domain (Utah Geospatial Resource Center)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   36.99,
+   -114.06,
+   42.01,
+   -109.04
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.78093,
+  -111.93343
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Buildings/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,NAME,TYPE,ADDRESS&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "OBJECTID",
+    "name": "NAME",
+    "address": "ADDRESS"
+   }
+  }
+ ]
+}

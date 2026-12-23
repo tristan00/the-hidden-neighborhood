@@ -1,0 +1,136 @@
+{
+ "id": "addresses_arcgis",
+ "name": "Address points (county or city GIS)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 55,
+ "coverage": "global",
+ "sample": [
+  28.34478,
+  -82.59323
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "kind": "address",
+  "geometry": "point",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "address points",
+    "site addresses"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "pinned": {
+   "file": "sources/index/addresses_us.json",
+   "kind": "address"
+  },
+  "layer_words": [
+   "address"
+  ],
+  "layer_not_words": [
+   "school",
+   "facility",
+   "business",
+   "form",
+   "application",
+   "range",
+   "grid",
+   "boundary"
+  ],
+  "not_personal": [
+   "FULL_STREET_NAME",
+   "STREET_NAME",
+   "ST_NAME",
+   "STNAM_FULL",
+   "STREETNAME",
+   "FULL_ST_NAME",
+   "BASE_NAME"
+  ],
+  "fields": {
+   "housenumber": [
+    "ADDRESS_NUMBER",
+    "AddNo_Full",
+    "Add_Number",
+    "ADDR_NUM",
+    "HOUSENUM",
+    "HOUSE_NUM",
+    "ST_NUM",
+    "STR_NUM",
+    "HNO",
+    "addr_housenumber"
+   ],
+   "street": [
+    "FULL_STREET_NAME",
+    "StNam_Full",
+    "STREET_NAME",
+    "FULL_ST_NAME",
+    "STREETNAME",
+    "ST_NAME",
+    "addr_street"
+   ],
+   "unit": [
+    "UNIT_IDENTIFIER",
+    "Unit",
+    "UNIT",
+    "APT",
+    "SUB_UNIT",
+    "addr_unit"
+   ],
+   "postcode": [
+    "ZIP_CODE5",
+    "Zip_Code",
+    "ZIP",
+    "ZIPCODE",
+    "POSTCODE",
+    "addr_postcode"
+   ],
+   "status": [
+    "STATUS",
+    "LIFECYCLE",
+    "ACTIVE"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   1.0,
+   250.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "ABANDONED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED",
+    "DELETED",
+    "HISTORIC"
+   ]
+  }
+ }
+}

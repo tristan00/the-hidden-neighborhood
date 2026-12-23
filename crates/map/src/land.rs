@@ -102,3 +102,54 @@ pub struct FarRoad {
     pub line: Vec<Pt>,
     pub width: f64,
 }
+
+impl Backdrop {
+    pub fn covered_buildings(&self, buildings: &[crate::schema::Building], half: f64) -> Vec<bool> {
+        use geo::{Area, BooleanOps, BoundingRect, Intersects};
+        let mut candidates = Vec::new();
+        let mut edge = half;
+        for b in buildings {
+            let shape = crate::gx::poly_of(&b.rings);
+            let Some(bounds) = shape.bounding_rect() else { continue };
+            let radius = [bounds.min().x, bounds.max().x, bounds.min().y, bounds.max().y].into_iter().map(f64::abs).fold(0.0, f64::max);
+            if radius + 0.1 < half { continue; }
+            edge = edge.max(radius);
+            candidates.push((bounds, shape));
+        }
+        self.buildings.iter().map(|b| {
+            if candidates.is_empty() { return false; }
+            let footprint = crate::gx::poly_of(&b.rings);
+            let Some(bounds) = footprint.bounding_rect() else { return false };
+            if bounds.min().x > edge || bounds.min().y > edge || bounds.max().x < -edge || bounds.max().y < -edge { return false; }
+            let area = footprint.unsigned_area();
+            area > 0.0 && candidates.iter().any(|(bb, shape)| {
+                bb.intersects(&bounds) && footprint.intersection(shape).unsigned_area() >= 0.985 * area
+            })
+        }).collect()
+    }
+}
+
+#[cfg(test)]
+mod backdrop_tests {
+    use super::*;
+
+    #[test]
+    fn boundary_match_uses_coverage_including_courtyards() {
+        let square = |x: f64, y: f64, w: f64| vec![[x,y],[x+w,y],[x+w,y+w],[x,y+w],[x,y]];
+        let building = crate::schema::Building {
+            rings: vec![square(45., 1., 18.), square(51., 6., 6.)], ..Default::default()
+        };
+        let far = |rings| FarBuilding { rings, height: 6.0, inferred: false };
+        let back = Backdrop {
+            buildings: vec![
+                far(building.rings.clone()),
+                far(vec![square(52., 7., 3.)]),
+                far(vec![square(63., 1., 18.)]),
+                far(vec![square(60., 1., 8.)]),
+                far(vec![square(47., 2., 3.)]),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(back.covered_buildings(&[building], 50.), [true, false, false, false, true]);
+    }
+}

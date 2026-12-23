@@ -1,0 +1,50 @@
+{
+ "id": "heritage_nz_auckland",
+ "name": "Auckland Unitary Plan Historic Heritage Places (New Zealand)",
+ "license": "CC BY 4.0 (Auckland Council)",
+ "notes": [
+  "Auckland Unitary Plan Historic_Heritage_Overlay_Extent_of_Place/FeatureServer/0 mapped to historic civic_place polygons in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   -37.3,
+   174.1,
+   -35.85,
+   175.55
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -36.86887,
+  174.75532
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/n4yPwebTjJCmXB6W/arcgis/rest/services/Historic_Heritage_Overlay_Extent_of_Place/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,NAME,SCHEDULE&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "civic_place",
+   "geom": "area",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "NAME",
+    "register_id": "SCHEDULE"
+   }
+  }
+ ]
+}

@@ -1,0 +1,71 @@
+{
+ "id": "zoning_jp_mlit",
+ "name": "MLIT City Planning Land-Use Zoning (Japan, 都市計画決定GIS 用途地域)",
+ "license": "CC BY 4.0 compatible (MLIT National Land Numerical Information / Esri Japan)",
+ "notes": [
+  "Nationwide Japan Urban Planning Act zoning districts (用途地域 1-13) with Floor Area Ratio (FAR %) and Building Coverage Ratio (BCR %).",
+  "Source: Esri Japan hosted CityPlaningGIS_YOUTOView/FeatureServer/0."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   24.0,
+   122.9,
+   45.6,
+   146.0
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  35.72776,
+  139.793
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/wlVTGRSYTzAbjjiC/arcgis/rest/services/CityPlaningGIS_YOUTOView/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,YoutoID,YoutoName,FAR,BCR&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "YoutoID": "*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "zoning",
+   "attrs": {
+    "use": "YoutoID",
+    "zoning_name": "YoutoName",
+    "far_pct": "FAR",
+    "bcr_pct": "BCR"
+   },
+   "codes": {
+    "use": [
+     [
+      "1|2|3|4|5|6|7|8",
+      "residential"
+     ],
+     [
+      "9|10",
+      "commercial"
+     ],
+     [
+      "11|12|13",
+      "industrial"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

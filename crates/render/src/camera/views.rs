@@ -223,9 +223,9 @@ pub fn keys(
     mut notice: ResMut<crate::ui::hud::Notice>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
-    if crate::ui::modal_open(&settings, help.as_deref())
+    if play.is_some()
+        || crate::ui::modal_open(&settings, help.as_deref())
         || plan.is_some_and(|p| p.big)
-        || play.is_some_and(|p| p.blocking_overlay())
     {
         return;
     }
@@ -247,7 +247,7 @@ pub fn keys(
     };
     views.at = Some(i);
     let v = views.list[i].clone();
-    *notice = crate::ui::hud::Notice { text: format!("{} ({} of {})", v.name, i + 1, n), until: time.elapsed_secs_f64() + defs.ui.notice_s };
+    *notice = crate::ui::hud::Notice::info(format!("{} ({} of {})", v.name, i + 1, n), time.elapsed_secs_f64() + defs.ui.notice_s);
     sound.write(crate::audio::Play::ui("click"));
     let (dx, dy, dz) = (v.target[0] - v.eye[0], v.target[1] - v.eye[1], v.target[2] - v.eye[2]);
     let to_yaw = dx.atan2(dy).to_degrees().rem_euclid(map::units::DEG_TURN);

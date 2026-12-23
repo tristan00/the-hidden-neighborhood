@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 map.workspace = true
 observe.workspace = true
+sources_raster.workspace = true
 anyhow.workspace = true
 geo.workspace = true
 serde.workspace = true

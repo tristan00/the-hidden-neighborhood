@@ -30,7 +30,8 @@
   "url": "https://services.arcgis.com/KTcxiTD9dsQw4r7Z/arcgis/rest/services/TxDOT_AADT/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=RTE_NM,AADT_CUR&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
   "page": 500,
   "max_pages": 10,
-  "axis": "lonlat"
+  "axis": "lonlat",
+  "centroid": true
  },
  "rules": [
   {
@@ -42,7 +43,7 @@
     "road": "RTE_NM"
    },
    "kind": "traffic_count",
-   "geom": "line"
+   "geom": "point"
   }
  ]
 }

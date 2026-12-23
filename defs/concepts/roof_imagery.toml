@@ -1,12 +1,8 @@
-raster = "roof_class_owl"
-band = "class"
-classes = ["none", "flat", "gabled", "hipped", "pyramidal", "skillion"]
-min_px = 20
-share = 0.6
-
-[shapes]
-flat = "flat"
-gabled = "gabled"
-hipped = "hipped"
-pyramidal = "pyramidal"
-skillion = "skillion"
+raster = "ortho"
+weights = "assets/models/roof_net.pt"
+script = "tools/roof_infer.py"
+python = "python"
+min_shape_conf = 0.62
+min_mat_conf = 0.75
+min_solar_conf = 0.90
+min_edge_px = 14

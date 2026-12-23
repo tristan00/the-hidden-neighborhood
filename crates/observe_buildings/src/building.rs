@@ -1,9 +1,9 @@
 use map::claims::{matches, Claim};
 use map::gx;
-use map::schema::Building;
+use map::area::ObservedBuilding;
 use observe::world::{Bld, World};
 use anyhow::Result;
-use geo::{Area, Contains, InteriorPoint, Intersects};
+use geo::{Area, Contains, Intersects};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -12,8 +12,6 @@ use std::collections::BTreeMap;
 pub struct Rule {
     #[serde(default)]
     when: BTreeMap<String, String>,
-    #[serde(default)]
-    zone: Option<String>,
     #[serde(default)]
     area: Option<[f64; 2]>,
     #[serde(default)]
@@ -35,28 +33,22 @@ pub struct TypeFact {
     wall_material: Option<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Neighbours {
-    k: usize,
-    radius: f64,
-    share: f64,
-    area_q: f64,
-    min_samples: usize,
-}
-
 #[derive(Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
 pub struct Class {
     pub levels: f64,
-    pub floor_height: f64,
-    pub plinth: f64,
     pub wall_material: String,
     pub main: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AttachedDef {
+    pub touch_m: f64,
+    pub shared_min: f64,
+    pub min_area: f64,
+}
+
+#[derive(Deserialize)]
 pub struct Def {
     pub rule: Vec<Rule>,
     pub class: BTreeMap<String, Class>,
@@ -68,7 +60,7 @@ pub struct Def {
     not_building: Vec<BTreeMap<String, String>>,
     open_types: String,
     type_fact: Vec<TypeFact>,
-    neighbours: Neighbours,
+    pub attached: AttachedDef,
     bridge: crate::building_bridge::BridgeDef,
 }
 
@@ -80,98 +72,111 @@ pub fn year_of(v: &str, valid: [i32; 2]) -> Option<i32> {
         .filter(|y| *y >= valid[0] && *y <= valid[1])
 }
 
-fn zone_of(w: &World, b: &geo::MultiPolygon) -> Option<String> {
-    let p = b.interior_point()?;
-    w.facts.get("landuse").iter().filter(|c| c.area().is_some_and(|a| a.contains(&p))).filter_map(|c| c.s("use").map(String::from)).next()
-}
-
-pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
-    let k = d.class.get(class).cloned().unwrap_or_else(|| d.class["other"].clone());
-    let c = &b.claim;
-    b.b.class = class.to_string();
-    b.b.inferred.retain(|x| x != "levels" && x != "height" && x != "wall_material");
-    let fact = d.type_fact.iter().find(|f| matches(c.s("type"), &f.when));
-    let levels = c.f("levels").filter(|x| *x >= d.levels_valid[0] && *x <= d.levels_valid[1]).or(fact.and_then(|f| f.levels));
-    let lv = levels.unwrap_or_else(|| {
-        b.b.inferred.push("levels".into());
-        k.levels
-    });
-    b.b.levels = lv;
-    b.b.base = c.f("min_height").unwrap_or(0.0);
-    let valid = |x: &f64| *x >= d.height_valid[0] && *x <= d.height_valid[1];
-    let height_estimated = c
-        .attrs
-        .get("estimated")
-        .and_then(|v| v.as_array())
-        .is_some_and(|a| a.iter().any(|x| matches!(x.as_str(), Some("height" | "eave_height"))))
-        || c.s("height_source").is_some_and(|s| {
-            let l = s.to_ascii_lowercase();
-            l.contains("microsoft") || l.contains("google") || l.contains("ml")
-        });
-    let eave = match (c.f("height").filter(valid), c.f("eave_height").filter(valid)) {
-        (Some(_), None) | (None, Some(_)) if height_estimated && levels.is_some() => {
-            b.b.inferred.push("height".into());
-            b.b.base + k.plinth + lv * k.floor_height
-        }
-        (Some(h), _) | (None, Some(h)) if height_estimated => {
-            b.b.inferred.push("height".into());
-            b.b.base + h
-        }
-        (Some(h), _) => b.b.base + h,
-        (None, Some(h)) => b.b.base + h,
-        (None, None) => {
-            b.b.inferred.push("height".into());
-            b.b.base + k.plinth + lv * k.floor_height
-        }
-    };
-    b.b.eave = eave;
-    b.b.ridge = eave;
-    b.b.wall_material = match c.s("wall_material").map(str::to_lowercase).or(fact.and_then(|f| f.wall_material.clone())) {
-        Some(m) => m,
-        None => {
-            b.b.inferred.push("wall_material".into());
-            k.wall_material.clone()
-        }
-    };
-    b.b.wall_colour = c.s("colour").and_then(map::colour::parse).map(|c| c.to_vec()).unwrap_or_default();
-    let by_model: Vec<String> = c.attrs.keys().filter_map(|k| k.strip_suffix(":inferred")).map(String::from).filter(|k| !b.b.inferred.contains(k)).collect();
-    b.b.inferred.extend(by_model);
-    if !why.is_empty() {
-        b.b.inferred.push(format!("class: {why}"));
+pub fn derive_typology(b: &ObservedBuilding, c: &Claim) -> Option<String> {
+    let raw_type = c.s("type").map(|s| s.to_ascii_lowercase());
+    let bf = c.s("built_form").map(|s| s.to_ascii_lowercase());
+    let gsi = c.s("gsi_class").map(|s| s.to_ascii_lowercase());
+    if gsi.as_deref() == Some("high_rise") {
+        return Some("apartments".into());
     }
-}
-
-pub fn reclass(b: &mut Bld, d: &Def, rd: &super::roof::Def, learnt: &std::collections::BTreeMap<String, String>, class: &str, why: &str) {
-    let k = d.class.get(class).cloned().unwrap_or_else(|| d.class["other"].clone());
-    let guessed = |b: &Bld, n: &str| b.b.inferred.iter().any(|x| x == n);
-    b.b.class = class.to_string();
-    if guessed(b, "levels") {
-        b.b.levels = k.levels;
-    }
-    if guessed(b, "height") {
-        let roof_h = b.b.ridge - b.b.eave;
-        b.b.eave = b.b.base + k.plinth + b.b.levels * k.floor_height;
-        b.b.ridge = b.b.eave + roof_h;
-    }
-    if guessed(b, "wall_material") {
-        b.b.wall_material = k.wall_material.clone();
-    }
-    if guessed(b, "roof") {
-        let half_short = gx::obb(&b.poly).map(|(.., h)| h).unwrap_or(0.0);
-        let half_short = super::roof::wing_half_width(&b.poly, half_short, rd.width_step, rd.width_cells);
-        b.b.roof = super::roof::guess_shape(rd, learnt, class, half_short);
-        if guessed(b, "roof_height") || b.b.ridge == b.b.eave {
-            let roof_h = if matches(Some(&b.b.roof), &rd.sloped) { super::roof::guess_height(rd, half_short) } else { 0.0 };
-            if !guessed(b, "roof_height") && roof_h > 0.0 {
-                b.b.inferred.push("roof_height".into());
+    if let Some(cl) = b.class.as_deref() {
+        let typ = match cl {
+            "house" => {
+                if bf.as_deref().is_some_and(|x| x.contains("terrace") || x.contains("semi") || x.contains("row") || x.contains("attached"))
+                    || matches!(raw_type.as_deref(), Some("terrace" | "semidetached_house" | "semi_detached" | "semi-detached" | "townhouse" | "row" | "rowhouse"))
+                {
+                    "attached_house"
+                } else {
+                    "detached_house"
+                }
             }
-            b.b.ridge = b.b.eave + roof_h;
+            "apartments" | "commercial" | "civic" | "industrial" | "outbuilding" => cl,
+            _ => cl,
+        };
+        return Some(typ.to_string());
+    }
+    if b.units.is_some_and(|u| u >= 3) {
+        return Some("apartments".into());
+    }
+    if let Some(bf_s) = bf.as_deref() {
+        if bf_s.contains("terrace") || bf_s.contains("semi") || bf_s.contains("row") || bf_s.contains("attached") {
+            return Some("attached_house".into());
+        }
+        if bf_s.contains("detached") {
+            return Some("detached_house".into());
         }
     }
-    if guessed(b, "roof_material") {
-        b.b.roof_material = super::roof::material_for(rd, class, &b.b.roof);
+    if let Some(u) = b.use_.as_deref() {
+        match u {
+            "residential" => return Some(if b.units.is_some_and(|n| n >= 3) { "apartments" } else { "detached_house" }.into()),
+            "commercial" | "retail" | "office" => return Some("commercial".into()),
+            "industrial" => return Some("industrial".into()),
+            "civic" | "public" => return Some("civic".into()),
+            _ => {}
+        }
     }
-    b.b.inferred.push(format!("class: {why}"));
+    None
+}
+
+pub fn apply_observed(b: &mut Bld, d: &Def, class: Option<(&str, &str)>) {
+    let c = &b.claim;
+    if let Some((cl, src)) = class {
+        b.b.class = Some(cl.to_string());
+        b.b.attr_sources.insert("class".into(), src.to_string());
+    }
+    let fact = d.type_fact.iter().find(|f| matches(c.s("type"), &f.when));
+    if let Some(lv) = c.f("levels").or_else(|| c.f("storeys_total")).filter(|x| *x >= d.levels_valid[0] && *x <= d.levels_valid[1]) {
+        b.b.levels = Some(lv);
+        b.b.attr_sources.insert("levels".into(), c.source.clone());
+    } else if let Some(lv) = fact.and_then(|f| f.levels) {
+        b.b.levels = Some(lv);
+        b.b.attr_sources.insert("levels".into(), c.source.clone());
+    }
+    if let Some(mh) = c.f("min_height").filter(|h| *h >= 0.0) {
+        b.b.base = Some(mh);
+        b.b.attr_sources.insert("base".into(), c.source.clone());
+    }
+    let valid = |x: &f64| *x >= d.height_valid[0] && *x <= d.height_valid[1];
+    let h_src = c.s("height_source").unwrap_or(&c.source);
+    let base = b.b.base.unwrap_or(0.0);
+    let alt_ridge = c.f("roof_top_elevation").zip(c.f("ground_elevation")).map(|(r, g)| r - g).filter(valid);
+    let alt_eave = c.f("eave_altitude").zip(c.f("ground_altitude")).map(|(e, g)| e - g).filter(valid);
+    match (c.f("height").filter(valid).or(alt_ridge), c.f("eave_height").filter(valid).or(alt_eave)) {
+        (Some(h), Some(e)) => {
+            b.b.eave = Some(base + e.min(h));
+            b.b.ridge = Some(base + h);
+            b.b.attr_sources.insert("eave".into(), h_src.to_string());
+            b.b.attr_sources.insert("ridge".into(), h_src.to_string());
+        }
+        (Some(h), None) | (None, Some(h)) => {
+            b.b.eave = Some(base + h);
+            b.b.ridge = Some(base + h);
+            b.b.attr_sources.insert("eave".into(), h_src.to_string());
+            b.b.attr_sources.insert("ridge".into(), h_src.to_string());
+        }
+        (None, None) => {}
+    }
+    if b.b.typology.is_none() {
+        b.b.typology = derive_typology(&b.b, c);
+    }
+    if let Some(m) = c
+        .s("wall_material")
+        .map(str::to_lowercase)
+        .or_else(|| {
+            ["building_wall_material", "facade_material", "exterior_wall", "cladding"]
+                .into_iter()
+                .find_map(|k| c.s(k))
+                .and_then(crate::walls::normalize_wall_tag)
+        })
+        .or_else(|| fact.and_then(|f| f.wall_material.clone()))
+    {
+        b.b.wall_material = Some(m);
+        b.b.attr_sources.insert("wall_material".into(), c.source.clone());
+    }
+    if let Some(col) = c.s("colour").and_then(map::colour::parse) {
+        b.b.wall_colour = Some(col);
+        b.b.attr_sources.insert("wall_colour".into(), c.source.clone());
+    }
 }
 
 pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
@@ -180,27 +185,41 @@ pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
     if area < d.min_area || not_standing(d, &c) {
         return None;
     }
-    let zone = zone_of(w, &a);
     let inside = |kinds: &str| w.facts.kinds().filter(|(k, _)| matches(Some(k), kinds)).flat_map(|(_, v)| v.iter()).filter(|c| c.point().is_some_and(|p| a.contains(&geo::Point(p)))).collect::<Vec<_>>();
     let rule = d.rule.iter().find(|r| {
-        r.when.iter().all(|(k, p)| matches(c.s(k), p))
-            && r.zone.as_ref().is_none_or(|z| matches(zone.as_deref(), z))
+        (!r.when.is_empty() || r.holds.is_some() || r.min_units.is_some())
+            && r.when.iter().all(|(k, p)| matches(c.s(k), p))
             && r.area.is_none_or(|[lo, hi]| area >= lo && area < hi)
             && r.holds.as_ref().is_none_or(|k| !inside(k).is_empty())
             && r.min_units.is_none_or(|u| c.f("units").is_some_and(|n| n >= u))
     });
-    let class = rule.map(|r| r.class.clone()).unwrap_or_else(|| "other".into());
+    let class = rule.map(|r| {
+        let src = if r.holds.is_some() { "poi" } else { c.source.as_str() };
+        (r.class.clone(), src.to_string())
+    });
+    let rule_kind = rule.and_then(|r| r.kind.clone());
     let shops = inside(&d.shop_kinds);
+    let kind = c.s("type").filter(|t| !t.eq_ignore_ascii_case("yes")).map(str::to_string);
     let mut b = Bld {
-        b: Building { fid: c.key(), kind: c.s("type").unwrap_or("yes").to_string(), rings: gx::rings_of(&a), shop: !shops.is_empty(), ..Default::default() },
+        b: ObservedBuilding {
+            fid: c.key(),
+            kind,
+            rings: gx::rings_of(&a),
+            shop: !shops.is_empty(),
+            source: c.source.clone(),
+            ..Default::default()
+        },
         poly: a,
         claim: c,
     };
-    apply_class(&mut b, d, &class, "");
+    if b.b.kind.is_some() {
+        b.b.attr_sources.insert("kind".into(), b.claim.source.clone());
+    }
+    apply_observed(&mut b, d, class.as_ref().map(|(cl, s)| (cl.as_str(), s.as_str())));
     b.b.open = matches(b.claim.s("type"), &d.open_types);
-    if let Some(k) = rule.and_then(|r| r.kind.as_ref()).filter(|_| untyped(&b.claim)) {
-        b.b.kind = k.clone();
-        b.b.inferred.push("kind".into());
+    if let Some(k) = rule_kind.filter(|_| untyped(&b.claim)) {
+        b.b.kind = Some(k);
+        b.b.attr_sources.insert("kind".into(), "poi".into());
     }
     Some(b)
 }
@@ -213,108 +232,111 @@ fn not_standing(d: &Def, c: &Claim) -> bool {
     d.not_building.iter().any(|m| m.iter().all(|(k, p)| matches(c.s(k), p)))
 }
 
-fn by_neighbours(bld: &mut [Bld], d: &Def, bd_rules_zone: &dyn Fn(&Bld) -> bool, ledger: &mut map::ledger::Ledger) {
-    let n = &d.neighbours;
-    let typed: Vec<(gx::P, String, f64)> = bld
+pub fn classify_attached(blds: &mut [Bld], cfg: &AttachedDef) -> usize {
+    let idx: Vec<usize> = blds
         .iter()
-        .filter(|b| !untyped(&b.claim))
-        .filter_map(|b| Some((geo::Centroid::centroid(&b.poly)?.0, b.b.class.clone(), b.poly.unsigned_area())))
+        .enumerate()
+        .filter(|(_, b)| {
+            (b.b.class.as_deref() == Some("house") || matches!(b.b.typology.as_deref(), Some("detached_house" | "attached_house")))
+                && b.poly.unsigned_area() >= cfg.min_area
+        })
+        .map(|(i, _)| i)
         .collect();
-    let mut cap: BTreeMap<String, f64> = BTreeMap::new();
-    let mut by: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    for (_, c, a) in &typed {
-        by.entry(c.clone()).or_default().push(*a);
+    if idx.len() < 2 {
+        return 0;
     }
-    for (c, mut v) in by.into_iter().filter(|(_, v)| v.len() >= n.min_samples) {
-        v.sort_by(|a, b| a.total_cmp(b));
-        let q = v[((v.len() - 1) as f64 * n.area_q).round() as usize];
-        ledger.param(&format!("building.neighbours.{c}.max_area"), serde_json::json!(q), true, v.len());
-        cap.insert(c, q);
+    let polys: Vec<geo::MultiPolygon> = idx.iter().map(|&i| blds[i].poly.clone()).collect();
+    let groups = crate::walls::attached_groups(&polys, cfg.touch_m, cfg.shared_min);
+    let mut sizes: BTreeMap<usize, usize> = BTreeMap::new();
+    for &g in &groups {
+        *sizes.entry(g).or_default() += 1;
     }
-    let mut changed = 0;
-    let mut out: Vec<(usize, String)> = vec![];
-    for (i, b) in bld.iter().enumerate() {
-        if !untyped(&b.claim) || bd_rules_zone(b) {
-            continue;
+    let mut promoted = 0;
+    for (&bi, &g) in idx.iter().zip(&groups) {
+        if sizes.get(&g).copied().unwrap_or(0) >= 2 && matches!(blds[bi].b.typology.as_deref(), None | Some("detached_house")) {
+            blds[bi].b.typology = Some("attached_house".into());
+            blds[bi].b.attr_sources.insert("typology".into(), "adjacency".into());
+            promoted += 1;
         }
-        let Some(c) = geo::Centroid::centroid(&b.poly).map(|p| p.0) else { continue };
-        let mut near: Vec<(f64, &str)> = typed.iter().map(|(p, cl, _)| (gx::dist(*p, c), cl.as_str())).filter(|(dd, _)| *dd <= n.radius).collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        near.truncate(n.k);
-        if near.len() < n.k {
-            continue;
-        }
-        let mut votes: BTreeMap<&str, usize> = BTreeMap::new();
-        for (_, cl) in &near {
-            *votes.entry(cl).or_default() += 1;
-        }
-        let Some((win, v)) = votes.into_iter().max_by_key(|(_, v)| *v) else { continue };
-        if (v as f64) < n.share * near.len() as f64 || win == b.b.class || cap.get(win).is_none_or(|q| b.poly.unsigned_area() > *q) {
-            continue;
-        }
-        out.push((i, win.to_string()));
     }
-    for (i, class) in out {
-        apply_class(&mut bld[i], d, &class, "typed neighbours");
-        changed += 1;
-    }
-    ledger.infer("untyped buildings classed by their typed neighbours", changed);
+    promoted
 }
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("building")?;
     let mut claims: Vec<Claim> = w.facts.get("building").to_vec();
     claims.sort_by(|a, b| b.priority.cmp(&a.priority));
-    let mut kept: Vec<geo::MultiPolygon> = vec![];
+    let mut kept: Vec<(geo::MultiPolygon, usize)> = vec![];
     let mut trimmed = 0;
-    for c in claims.iter_mut() {
-        let Some(a) = c.area().cloned() else { continue };
+    let merge_keys = ["levels", "height", "eave_height", "min_height", "min_level", "roof_shape", "roof_height", "roof_levels", "wall_material", "roof_material", "colour", "roof_colour", "name", "start_date", "units", "height_source", "estimated"];
+    for i in 0..claims.len() {
+        let Some(a) = claims[i].area().cloned() else { continue };
         let bb = geo::BoundingRect::bounding_rect(&a);
-        let near: Vec<&geo::MultiPolygon> = kept
+        let near: Vec<(geo::MultiPolygon, usize)> = kept
             .iter()
-            .filter(|k| match (bb, geo::BoundingRect::bounding_rect(*k)) {
+            .filter(|(k, _)| match (bb, geo::BoundingRect::bounding_rect(k)) {
                 (Some(x), Some(y)) => !(x.max().x < y.min().x || y.max().x < x.min().x || x.max().y < y.min().y || y.max().y < x.min().y),
                 _ => false,
             })
+            .cloned()
             .collect();
         let mut a2 = a.clone();
-        for k in near {
-            if a2.intersects(k) {
-                a2 = geo::BooleanOps::difference(&a2, k);
+        let a_orig = a.unsigned_area();
+        for (k, ki) in near {
+            if a2.intersects(&k) {
+                let ov = gx::clean(geo::BooleanOps::intersection(&a2, &k)).unsigned_area();
+                if ov > 0.35 * a_orig.min(k.unsigned_area()) {
+                    let (lo, hi) = claims.split_at_mut(i);
+                    let donor = &hi[0];
+                    let mut attrs_to_copy: Vec<(String, serde_json::Value)> = vec![];
+                    if untyped(&lo[ki]) && !untyped(donor) {
+                        if let Some(v) = donor.attrs.get("type") {
+                            attrs_to_copy.push(("type".into(), v.clone()));
+                        }
+                    }
+                    for key in merge_keys {
+                        if !lo[ki].attrs.contains_key(key) {
+                            if let Some(v) = donor.attrs.get(key) {
+                                attrs_to_copy.push((key.into(), v.clone()));
+                            }
+                        }
+                    }
+                    for (k_attr, v_attr) in attrs_to_copy {
+                        lo[ki].attrs.insert(k_attr, v_attr);
+                    }
+                }
+                a2 = gx::clean(geo::BooleanOps::difference(&a2, &k));
             }
         }
-        if (a2.unsigned_area() - a.unsigned_area()).abs() > gx::gd().sliver_area {
+        if (a2.unsigned_area() - a_orig).abs() > gx::gd().sliver_area {
             trimmed += 1;
-            c.geom = map::claims::Geom::Area(a2.clone());
+            claims[i].geom = map::claims::Geom::Area(a2.clone());
         }
-        kept.push(a2);
+        kept.push((a2, i));
     }
     w.ledger.infer("building outlines trimmed where a better source's footprint overlaps them", trimmed);
     let mut out = vec![];
-    let (mut below, mut zoned) = (0, std::collections::BTreeSet::new());
+    let mut below = 0;
     for c in claims {
         if not_standing(&d, &c) || crate::building_bridge::is_deck(w, &c, &d.bridge) {
             below += 1;
             continue;
         }
-        let z = c.area().map(|a| zone_of(w, &gx::clean(a.clone())).is_some()).unwrap_or(false);
         if let Some(b) = make(w, &d, c) {
-            if z {
-                zoned.insert(b.claim.key());
-            }
             out.push(b);
         }
     }
+    let attached = classify_attached(&mut out, &d.attached);
+    w.ledger.infer("houses classed as attached from shared walls", attached);
     w.ledger.observe("buildings mapped on a bridge or under the ground (not standing buildings, left out)", below);
-    by_neighbours(&mut out, &d, &|b: &Bld| zoned.contains(&b.claim.key()), &mut w.ledger);
     w.ledger.observe("open structures (a roof on posts, no walls)", out.iter().filter(|b| b.b.open).count());
-    w.ledger.infer("building storeys", out.iter().filter(|b| b.b.inferred.iter().any(|x| x == "levels")).count());
-    w.ledger.observe("building wall colours stated", out.iter().filter(|b| !b.b.wall_colour.is_empty()).count());
-    let unknown = out.iter().filter(|b| b.b.wall_material == "unknown").count();
+    w.ledger.observe("building storeys stated", out.iter().filter(|b| b.b.levels.is_some()).count());
+    w.ledger.observe("building wall colours stated", out.iter().filter(|b| b.b.wall_colour.is_some()).count());
+    w.ledger.observe("building wall materials stated", out.iter().filter(|b| b.b.wall_material.is_some()).count());
+    let unknown = out.iter().filter(|b| b.b.wall_material.is_none()).count();
     if unknown > 0 {
-        w.ledger.gap("building wall materials", format!("{unknown} buildings: no source states their material here or nearby"));
+        w.ledger.gap("building wall materials", format!("{unknown} buildings: no source states their material here"));
     }
-    w.ledger.observe("building wall materials stated", out.iter().filter(|b| !b.b.inferred.iter().any(|x| x == "wall_material")).count());
     for attr in ["wall_material", "roof_material", "type"] {
         let key = format!("{attr}_unread");
         let codes: Vec<String> = out.iter().filter_map(|b| b.claim.attrs.get(&key).map(|v| v.to_string())).collect();
@@ -322,12 +344,194 @@ pub fn run(w: &mut World) -> Result<()> {
             w.ledger.gap(&format!("building {attr} codes no code table names"), format!("{} buildings: {:?}", codes.len(), map::ledger::examples(codes.iter())));
         }
     }
-    let unread: Vec<String> = out.iter().filter(|b| b.b.wall_colour.is_empty()).filter_map(|b| b.claim.s("colour").map(String::from)).collect();
+    let unread: Vec<String> = out.iter().filter(|b| b.b.wall_colour.is_none()).filter_map(|b| b.claim.s("colour").map(String::from)).collect();
     if !unread.is_empty() {
         w.ledger.gap("building wall colours stated in a form not read (defs/colours.toml)", format!("{} buildings: {:?}", unread.len(), map::ledger::examples(unread.iter())));
     }
-    w.ledger.infer("building wall materials", out.iter().filter(|b| b.b.inferred.iter().any(|x| x == "wall_material")).count());
     w.ledger.observe("buildings", out.len());
     w.bld = out;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::{ByKind, Geom};
+    use map::ledger::Ledger;
+    use observe::world::Place;
+
+    fn mk_bld(id: usize, fid: &str, x0: f64, y0: f64, x1: f64, y1: f64, class: &str, typ: &str) -> Bld {
+        let poly = gx::mp(gx::rect_poly(x0, y0, x1, y1));
+        let claim = Claim {
+            kind: "building".into(),
+            source: "osm".into(),
+            unit: String::new(),
+            fid: fid.into(),
+            priority: 10,
+            attrs_only: false,
+            geom: Geom::Area(poly.clone()),
+            attrs: Default::default(),
+        };
+        Bld {
+            b: ObservedBuilding {
+                id,
+                fid: fid.into(),
+                class: Some(class.into()),
+                typology: Some(typ.into()),
+                rings: gx::rings_of(&poly),
+                ..Default::default()
+            },
+            poly,
+            claim,
+        }
+    }
+
+    #[test]
+    fn rowhouse_pair_becomes_attached_while_detached_and_shed_stay_unchanged() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let cfg = AttachedDef { touch_m: 0.2, shared_min: 3.0, min_area: 40.0 };
+        let mut blds = vec![
+            mk_bld(1, "r1", 0.0, 0.0, 6.0, 10.0, "house", "detached_house"),
+            mk_bld(2, "r2", 6.0, 0.0, 12.0, 10.0, "house", "detached_house"),
+            mk_bld(3, "h_shed", 20.0, 0.0, 28.0, 10.0, "house", "detached_house"),
+            mk_bld(4, "shed", 28.0, 0.0, 31.0, 4.0, "outbuilding", "outbuilding"),
+            mk_bld(5, "h_mis", 40.0, 0.0, 48.0, 10.0, "house", "detached_house"),
+            mk_bld(6, "tiny_mis", 48.0, 0.0, 53.0, 5.0, "house", "detached_house"),
+            mk_bld(7, "gap1", 60.0, 0.0, 68.0, 10.0, "house", "detached_house"),
+            mk_bld(8, "gap2", 68.6, 0.0, 76.6, 10.0, "house", "detached_house"),
+            mk_bld(9, "graze1", 90.0, 0.0, 98.0, 10.0, "house", "detached_house"),
+            mk_bld(10, "graze2", 98.0, 8.5, 106.0, 18.5, "house", "detached_house"),
+        ];
+        let promoted = classify_attached(&mut blds, &cfg);
+        assert_eq!(promoted, 2);
+        assert_eq!(blds[0].b.typology.as_deref(), Some("attached_house"));
+        assert_eq!(blds[1].b.typology.as_deref(), Some("attached_house"));
+        assert_eq!(blds[0].b.attr_sources.get("typology").map(String::as_str), Some("adjacency"));
+        assert_eq!(blds[2].b.typology.as_deref(), Some("detached_house"));
+        assert_eq!(blds[3].b.typology.as_deref(), Some("outbuilding"));
+        assert_eq!(blds[4].b.typology.as_deref(), Some("detached_house"));
+        assert_eq!(blds[5].b.typology.as_deref(), Some("detached_house"));
+        assert_eq!(blds[6].b.typology.as_deref(), Some("detached_house"));
+        assert_eq!(blds[7].b.typology.as_deref(), Some("detached_house"));
+        assert_eq!(blds[8].b.typology.as_deref(), Some("detached_house"));
+        assert_eq!(blds[9].b.typology.as_deref(), Some("detached_house"));
+    }
+
+    #[test]
+    fn zone_and_area_rules_classify_untyped_buildings_with_honest_sources() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let res_poly = gx::mp(gx::rect_poly(-50.0, -50.0, 50.0, 50.0));
+        let mut res_attrs = BTreeMap::new();
+        res_attrs.insert("use".into(), serde_json::json!("residential"));
+        let landuse = Claim {
+            kind: "landuse".into(),
+            source: "osm".into(),
+            unit: String::new(),
+            fid: "lu1".into(),
+            priority: 1,
+            attrs_only: false,
+            geom: Geom::Area(res_poly),
+            attrs: res_attrs,
+        };
+        let shop = Claim {
+            kind: "shop".into(),
+            source: "osm".into(),
+            unit: String::new(),
+            fid: "s1".into(),
+            priority: 1,
+            attrs_only: false,
+            geom: Geom::Point(gx::P { x: 120.0, y: 5.0 }),
+            attrs: Default::default(),
+        };
+        let b_shed = Claim {
+            kind: "building".into(),
+            source: "lod2".into(),
+            unit: String::new(),
+            fid: "b1".into(),
+            priority: 10,
+            attrs_only: false,
+            geom: Geom::Area(gx::mp(gx::rect_poly(80.0, 0.0, 83.0, 3.5))),
+            attrs: Default::default(),
+        };
+        let b_house = Claim {
+            kind: "building".into(),
+            source: "overture_buildings".into(),
+            unit: String::new(),
+            fid: "b2".into(),
+            priority: 10,
+            attrs_only: false,
+            geom: Geom::Area(gx::mp(gx::rect_poly(0.0, 0.0, 12.0, 10.0))),
+            attrs: Default::default(),
+        };
+        let b_shop = Claim {
+            kind: "building".into(),
+            source: "osm".into(),
+            unit: String::new(),
+            fid: "b3".into(),
+            priority: 10,
+            attrs_only: false,
+            geom: Geom::Area(gx::mp(gx::rect_poly(118.0, 2.0, 122.0, 7.0))),
+            attrs: Default::default(),
+        };
+        let mut w = World::new(
+            Place { lat: 0.0, lon: 0.0, half: 150.0, label: "t".into() },
+            ByKind::new(vec![landuse, shop, b_shed, b_house, b_shop]),
+            vec![],
+            Ledger::default(),
+        );
+        run(&mut w).expect("building run succeeds");
+        let find = |fid: &str| w.bld.iter().find(|b| b.claim.fid == fid).unwrap();
+        assert!(find("b1").b.class.is_none());
+        assert!(find("b2").b.class.is_none());
+        assert_eq!(find("b3").b.class.as_deref(), Some("commercial"));
+        assert_eq!(find("b3").b.attr_sources.get("class").map(String::as_str), Some("poi"));
+    }
+
+    #[test]
+    fn ground_anchored_buildings_emit_zero_base_when_terrain_verified_and_preserve_min_height() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let b_ground = Claim {
+            kind: "building".into(),
+            source: "osm".into(),
+            unit: String::new(),
+            fid: "g1".into(),
+            priority: 10,
+            attrs_only: false,
+            geom: Geom::Area(gx::mp(gx::rect_poly(-5.0, -5.0, 5.0, 5.0))),
+            attrs: Default::default(),
+        };
+        let b_elev = Claim {
+            kind: "building".into(),
+            source: "osm".into(),
+            unit: String::new(),
+            fid: "e1".into(),
+            priority: 10,
+            attrs_only: false,
+            geom: Geom::Area(gx::mp(gx::rect_poly(15.0, -5.0, 25.0, 5.0))),
+            attrs: [("min_height".into(), serde_json::json!(4.5))].into(),
+        };
+        let mut w = World::new(
+            Place { lat: 0.0, lon: 0.0, half: 40.0, label: "t".into() },
+            ByKind::new(vec![b_ground, b_elev]),
+            vec![],
+            Ledger::default(),
+        );
+        w.area.terrain = Some(map::area::ObservedTerrain {
+            cell: 10.0,
+            x0: -40.0,
+            y0: -40.0,
+            nx: 9,
+            ny: 9,
+            datum: 120.0,
+            z: vec![Some(1.5); 81],
+            source: "dem/elevation".into(),
+        });
+        run(&mut w).unwrap();
+        let g1 = w.bld.iter().find(|b| b.claim.fid == "g1").unwrap();
+        let e1 = w.bld.iter().find(|b| b.claim.fid == "e1").unwrap();
+        assert_eq!(g1.b.base, None);
+        assert_eq!(g1.b.attr_sources.get("base"), None);
+        assert_eq!(e1.b.base, Some(4.5));
+        assert_eq!(e1.b.attr_sources.get("base").map(String::as_str), Some("osm"));
+    }
 }

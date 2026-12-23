@@ -1,0 +1,105 @@
+{
+ "id": "parcels_us_ma_statewide",
+ "name": "Massachusetts Statewide Property Tax Parcels (MassGIS)",
+ "license": "Public Domain (Commonwealth of Massachusetts, MassGIS)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   41.23,
+   -73.51,
+   42.89,
+   -69.92
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  42.3333,
+  -71.03186
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Property_Tax_Parcels/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=PROP_ID,MAP_PAR_ID,USE_CODE,USE_DESC,ZONING,YEAR_BUILT,UNITS,RES_AREA,STYLE,NUM_ROOMS,STORIES&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "PROP_ID|MAP_PAR_ID",
+    "use": "USE_DESC",
+    "zone": "ZONING",
+    "building_start_date": "YEAR_BUILT",
+    "building_units": "UNITS",
+    "building_rooms": "NUM_ROOMS",
+    "building_levels": "STORIES",
+    "building_style": "STYLE"
+   },
+   "derive": {
+    "building_living_area": [
+     "*",
+     "RES_AREA",
+     0.09290304
+    ]
+   },
+   "words": {
+    "building_start_date": "@count",
+    "building_units": "@count",
+    "building_rooms": "@count",
+    "building_living_area": "@count",
+    "building_levels": "@count",
+    "building_style": "@style_us_assessor",
+    "use": [
+     [
+      "residential",
+      [
+       "residential",
+       "condominium",
+       "single fam",
+       "two fam",
+       "three fam",
+       "apartment",
+       "multi"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "commercial",
+       "retail",
+       "office",
+       "hotel",
+       "motel"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "industrial",
+       "warehouse",
+       "manufactur"
+      ]
+     ],
+     [
+      "vacant",
+      [
+       "vacant",
+       "developable"
+      ]
+     ]
+    ]
+   }
+  }
+ ],
+ "complete": [
+  "parcel"
+ ]
+}

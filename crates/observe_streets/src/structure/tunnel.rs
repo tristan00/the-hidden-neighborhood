@@ -52,5 +52,5 @@ pub fn run(w: &mut World, sd: &super::Def) {
     w.ledger.observe("tunnel pieces under the map", out.len());
     w.ledger.observe("tunnel portals inside the map", portals);
     w.ledger.observe("tunnel pieces whose width and clearance a source states", sized);
-    w.map.tunnels = out;
+    w.area.tunnels = out;
 }

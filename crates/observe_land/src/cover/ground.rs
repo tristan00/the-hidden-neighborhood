@@ -13,6 +13,7 @@ struct Def {
     surface: BTreeMap<String, String>,
     hidden_surface: String,
     min_area: f64,
+    hole_area: f64,
     smooth: f64,
     default: String,
     uses: Vec<UseRule>,
@@ -42,36 +43,52 @@ fn boxed(m: &MultiPolygon, fill: f64) -> MultiPolygon {
     gx::union_all(&pieces.collect::<Vec<_>>())
 }
 
-fn forecourt_of(w: &World, lot: Option<usize>) -> Option<(MultiPolygon, geo::MultiLineString)> {
-    let l = lot.map(|i| &w.lots[i])?;
-    let b = l.house.and_then(|h| w.bld.get(h)).filter(|b| b.b.shop)?;
-    (!l.front.is_empty()).then(|| (b.poly.clone(), geo::MultiLineString(l.front.iter().map(|(a, c)| geo::LineString(vec![*a, *c])).collect())))
-}
-
-fn near<G>(p: P, g: &G, reach: f64) -> bool
-where
-    for<'b> geo::Euclidean: geo::Distance<f64, &'b G, &'b geo::Point<f64>>,
-{
-    geo::Distance::distance(&geo::Euclidean, g, &geo::Point(p)) <= reach
-}
-
-fn commonest(w: &World, region: &MultiPolygon) -> Option<String> {
-    let mut by: BTreeMap<&str, f64> = BTreeMap::new();
-    for s in &w.map.surfaces {
-        let a = gx::inter(&gx::poly_of(&s.rings), region).unsigned_area();
-        if a > 0.0 {
-            *by.entry(&s.kind).or_default() += a;
+fn majority(label: &[u8], inside: &[bool], nx: usize, ny: usize) -> Vec<u8> {
+    use rayon::prelude::*;
+    let mut out = label.to_vec();
+    out.par_chunks_mut(nx.max(1)).enumerate().for_each(|(j, row)| {
+        for (i, o) in row.iter_mut().enumerate() {
+            if !inside[j * nx + i] {
+                continue;
+            }
+            let mut votes: [(u8, u8); 9] = [(0, 0); 9];
+            let mut n = 0;
+            for jj in j.saturating_sub(1)..(j + 2).min(ny) {
+                for ii in i.saturating_sub(1)..(i + 2).min(nx) {
+                    let k = jj * nx + ii;
+                    if !inside[k] {
+                        continue;
+                    }
+                    match votes[..n].iter_mut().find(|v| v.0 == label[k]) {
+                        Some(v) => v.1 += 1,
+                        None => {
+                            votes[n] = (label[k], 1);
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            let votes = &votes[..n];
+            let best = votes.iter().map(|v| v.1).max().unwrap_or(0);
+            let own = votes.iter().find(|v| v.0 == *o).map_or(0, |v| v.1);
+            let mut top = votes.iter().filter(|v| v.1 == best);
+            if own < best {
+                if let (Some(t), None) = (top.next(), top.next()) {
+                    *o = t.0;
+                }
+            }
         }
-    }
-    by.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0.to_string())
+    });
+    out
 }
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("ground")?;
+    let _ = (&d.hidden_surface, &d.default, &d.forecourt);
     use rayon::prelude::*;
     let (free, lots_all) = rayon::join(
         || {
-            let taken = gx::union_all(&w.map.surfaces.iter().map(|s| gx::poly_of(&s.rings)).chain(w.bld.iter().map(|b| b.poly.clone())).collect::<Vec<_>>());
+            let taken = gx::union_all(&w.area.surfaces.iter().map(|s| gx::poly_of(&s.rings)).chain(w.bld.iter().map(|b| b.poly.clone())).collect::<Vec<_>>());
             gx::minus(&w.bounds, &taken)
         },
         || gx::union_all(&w.lots.iter().map(|l| l.poly.clone()).collect::<Vec<_>>()),
@@ -100,44 +117,19 @@ pub fn run(w: &mut World) -> Result<()> {
             local
         })
         .collect();
-    let leaf_off = w.map.season.as_ref().is_some_and(|s| s.imagery_leaf == "off");
-    let cover = w.cover.clone().map(|mut c| {
+    let surf_keys: Vec<&str> = d.surface.keys().map(String::as_str).collect();
+    let leaf_off = w.area.season.as_ref().is_some_and(|s| s.imagery_leaf == "off");
+    let cover = w.cover.clone().filter(|c| c.has_any(&surf_keys)).map(|mut c| {
         if leaf_off {
             c.class = c.under.clone();
         }
         c
     });
-    if leaf_off {
+    if leaf_off && cover.is_some() {
         w.ledger.observe("ground under bare crowns read from the leaf-off orthophoto", 1);
     }
     let Some(cov) = cover else {
-        w.ledger.gap("ground cover from imagery", "no aerial cover here; open ground takes its lot's commonest mapped surface");
-        let (mut from_lot, mut from_use, mut default) = (0, 0, 0);
-        for (lot, u, region) in parts {
-            if region.0.is_empty() {
-                continue;
-            }
-            let around = lot.map(|i| w.lots[i].poly.clone()).unwrap_or_else(|| region.clone());
-            let alike = lot.map(|i| gx::union_all(&w.lots.iter().filter(|l| l.rec.land_use == w.lots[i].rec.land_use).map(|l| l.poly.clone()).collect::<Vec<_>>()));
-            let s = match (commonest(w, &around), alike.and_then(|a| commonest(w, &a))) {
-                (Some(s), _) => {
-                    from_lot += 1;
-                    s
-                }
-                (None, Some(s)) => {
-                    from_use += 1;
-                    s
-                }
-                (None, None) => {
-                    default += 1;
-                    d.default.clone()
-                }
-            };
-            surface_of_use(w, &s, &region, lot, true, "no imagery: its lot's commonest surface", &u);
-        }
-        w.ledger.infer("ground with no imagery: its lot's commonest mapped surface", from_lot);
-        w.ledger.infer("ground with no imagery and nothing mapped on its lot: the commonest mapped surface of lots of its land use", from_use);
-        w.ledger.infer("ground with no imagery and no mapped surface on its lot or lots of its use: the default", default);
+        w.ledger.gap("ground cover from imagery", "no aerial cover here; open ground left unobserved");
         return Ok(());
     };
     let surf_list: Vec<(&String, &String)> = d.surface.iter().collect();
@@ -147,134 +139,109 @@ pub fn run(w: &mut World) -> Result<()> {
             class_slot[id as usize] = si as u8;
         }
     }
-    type Out = (String, MultiPolygon, Option<usize>, bool, &'static str, String);
-    let per_part: Vec<(Vec<Out>, usize, usize, usize)> = parts
+    type Out = (String, MultiPolygon, Option<usize>, String);
+    let per_part: Vec<(Vec<Out>, usize)> = parts
         .into_par_iter()
         .map(|(lot, u, region)| {
-            let (mut outs, mut around_n, mut hidden_n, mut fore_n) = (vec![], 0, 0, 0);
+            let mut outs = vec![];
             if region.0.is_empty() {
-                return (outs, around_n, hidden_n, fore_n);
+                return (outs, 0);
             }
             let win = cov.mask(&[], &region, cov.cell);
             let inside = Mask::of(&win, &region);
             let i0 = ((win.x0 - cov.x0) / cov.cell).round() as usize;
             let j0 = ((win.y0 - cov.y0) / cov.cell).round() as usize;
-            let mut raw_masks: Vec<Mask> = (0..surf_list.len()).map(|_| Mask::like(&win)).collect();
-            let mut has_any = vec![false; surf_list.len()];
+            let mut label = vec![u8::MAX; win.v.len()];
             for j in 0..win.ny {
                 let c_row = (j0 + j) * cov.nx + i0;
                 let w_row = j * win.nx;
                 for i in 0..win.nx {
                     let k = w_row + i;
-                    if !inside.v[k] {
-                        continue;
-                    }
-                    let slot = class_slot[cov.class[c_row + i] as usize];
-                    if slot != u8::MAX {
-                        let s = slot as usize;
-                        raw_masks[s].v[k] = true;
-                        has_any[s] = true;
+                    if inside.v[k] {
+                        label[k] = class_slot[cov.class[c_row + i] as usize];
                     }
                 }
             }
-            let min_cells_area = win.cell * win.cell;
-            let class_results: Vec<(usize, Option<(Mask, MultiPolygon)>)> = raw_masks
+            let label = majority(&label, &inside.v, win.nx, win.ny);
+            let cell_area = win.cell * win.cell;
+            let hole_cells = (d.hole_area / cell_area).floor() as usize;
+            let masks: Vec<Option<(Mask, Vec<usize>)>> = (0..surf_list.len())
                 .into_par_iter()
-                .enumerate()
-                .map(|(si, raw)| {
-                    if !has_any[si] {
-                        return (si, None);
+                .map(|si| {
+                    let mut raw = Mask::like(&win);
+                    let mut any = false;
+                    for (o, &l) in raw.v.iter_mut().zip(&label) {
+                        if l as usize == si {
+                            *o = true;
+                            any = true;
+                        }
                     }
-                    let kept: Vec<usize> = raw.parts().into_iter().filter(|p| (p.len() as f64) * min_cells_area >= d.min_area).flatten().collect();
-                    if kept.is_empty() {
-                        return (si, None);
+                    if !any {
+                        return None;
                     }
-                    let m = Mask::from_cells(&raw, &kept);
-                    let (class, _) = surf_list[si];
-                    let p = m.polys(d.smooth);
-                    let p = if d.boxy.classes.contains(class) { boxed(&p, d.boxy.fill) } else { p };
-                    let p = gx::inter(&p, &gx::parts_near(&region, &p));
-                    (si, Some((m, p)))
+                    let filled = raw.fill_holes(hole_cells);
+                    let kept: Vec<usize> = filled.parts().into_iter().filter(|p| (p.len() as f64) * cell_area >= d.min_area).flatten().collect();
+                    (!kept.is_empty()).then_some((filled, kept))
                 })
                 .collect();
-            let mut done = Mask::like(&win);
-            let mut owner = vec![u8::MAX; win.v.len()];
-            for (si, res) in class_results {
+            let mut claimed = vec![false; win.v.len()];
+            for (_, kept) in masks.iter().flatten() {
+                for &k in kept {
+                    claimed[k] = true;
+                }
+            }
+            let done = claimed.iter().zip(&inside.v).filter(|(c, i)| **c && **i).count();
+            let (nx, ny) = (win.nx, win.ny);
+            let mut shapes: Vec<(usize, usize, MultiPolygon)> = masks
+                .into_par_iter()
+                .enumerate()
+                .filter_map(|(si, m)| {
+                    let (filled, kept) = m?;
+                    let (class, _) = surf_list[si];
+                    let mut cells = kept.clone();
+                    for &k in &kept {
+                        let (i, j) = (k % nx, k / nx);
+                        let nb = [(i > 0).then(|| k - 1), (i + 1 < nx).then(|| k + 1), (j > 0).then(|| k - nx), (j + 1 < ny).then(|| k + nx)];
+                        cells.extend(nb.into_iter().flatten().filter(|&n| claimed[n] && !filled.v[n]));
+                    }
+                    let p = Mask::cells_polys(&filled, &cells, d.smooth);
+                    let p = if d.boxy.classes.contains(class) { boxed(&p, d.boxy.fill) } else { p };
+                    Some((si, kept.len(), p))
+                })
+                .collect();
+            shapes.sort_by_key(|&(si, n, _)| (std::cmp::Reverse(n), si));
+            let mut taken = gx::empty();
+            let mut accepted: Vec<(usize, MultiPolygon)> = vec![];
+            for (si, _, p) in shapes {
+                let p = gx::minus(&p, &taken);
+                let p = gx::drop_small(gx::inter(&p, &gx::parts_near(&region, &p)), d.min_area);
+                if p.0.is_empty() {
+                    continue;
+                }
+                taken = gx::union_all(&[taken, p.clone()]);
+                accepted.push((si, p));
+            }
+            accepted.sort_by_key(|&(si, _)| si);
+            for (si, p) in accepted {
                 let (_, surf) = surf_list[si];
-                if let Some((m, p)) = res {
-                    for (k, &on) in m.v.iter().enumerate() {
-                        if on {
-                            done.v[k] = true;
-                            if owner[k] == u8::MAX {
-                                owner[k] = si as u8;
-                            }
-                        }
-                    }
-                    outs.push((surf.clone(), p, lot, false, "imagery", u.clone()));
-                } else {
-                    outs.push((surf.clone(), gx::empty(), lot, false, "imagery", u.clone()));
-                }
+                outs.push((surf.clone(), p, lot, u.clone()));
             }
-            let done_polys = done.polys(d.smooth);
-            let rest = if done_polys.0.is_empty() { gx::clean(region.clone()) } else { gx::clean(gx::minus(&region, &done_polys)) };
-            if rest.0.is_empty() {
-                return (outs, around_n, hidden_n, fore_n);
-            }
-            let hidden = Mask { nx: inside.nx, ny: inside.ny, x0: inside.x0, y0: inside.y0, cell: inside.cell, v: inside.v.iter().zip(&done.v).map(|(a, b)| *a && !*b).collect() };
-            let shop = forecourt_of(w, lot);
-            let mut chosen: BTreeMap<(String, &'static str), Vec<usize>> = BTreeMap::new();
-            for part in hidden.parts() {
-                let (nx, ny) = (win.nx, win.ny);
-                let mut count: BTreeMap<&str, usize> = BTreeMap::new();
-                for &k in &part {
-                    let (i, j) = (k % nx, k / nx);
-                    let nb = [(i > 0).then(|| k - 1), (i + 1 < nx).then(|| k + 1), (j > 0).then(|| k - nx), (j + 1 < ny).then(|| k + nx)];
-                    for n in nb.into_iter().flatten() {
-                        let o = owner[n];
-                        if o != u8::MAX {
-                            *count.entry(surf_list[o as usize].1.as_str()).or_default() += 1;
-                        }
-                    }
-                }
-                let at = |k: usize| P { x: win.x0 + ((k % win.nx) as f64 + 0.5) * win.cell, y: win.y0 + ((k / win.nx) as f64 + 0.5) * win.cell };
-                let key = if shop.as_ref().is_some_and(|(b, f)| part.iter().any(|&k| near(at(k), b, win.cell)) && part.iter().any(|&k| near(at(k), f, win.cell))) {
-                    fore_n += 1;
-                    (d.forecourt.clone(), "hidden: a shop's forecourt")
-                } else if let Some((s, _)) = count.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0))) {
-                    around_n += 1;
-                    (s.to_string(), "hidden: the surface around it")
-                } else {
-                    hidden_n += 1;
-                    (d.hidden_surface.clone(), "hidden: nothing classed around it")
-                };
-                chosen.entry(key).or_default().extend(part);
-            }
-            let mut left = rest;
-            for ((surf, why), cells) in chosen {
-                let m = Mask::from_cells(&win, &cells).grow(win.cell);
-                let mp = m.polys(d.smooth);
-                let p = gx::inter(&gx::parts_near(&left, &mp), &mp);
-                left = gx::minus(&left, &p);
-                outs.push((surf, p, lot, true, why, u.clone()));
-            }
-            let left = gx::clean(left);
-            if !left.0.is_empty() {
-                outs.push((d.hidden_surface.clone(), left, lot, true, "hidden: nothing classed around it", u.clone()));
-            }
-            (outs, around_n, hidden_n, fore_n)
+            let occluded = inside.count().saturating_sub(done);
+            (outs, occluded)
         })
         .collect();
-    let (mut around_n, mut hidden_n, mut fore_n) = (0, 0, 0);
-    for (outs, an, hn, fn_) in per_part {
-        around_n += an;
-        hidden_n += hn;
-        fore_n += fn_;
-        for (surf, p, lot, inferred, why, u) in outs {
-            surface_of_use(w, &surf, &p, lot, inferred, why, &u);
+    let mut occluded = 0usize;
+    let mut observed = 0usize;
+    for (outs, occ) in per_part {
+        occluded += occ;
+        for (surf, p, lot, u) in outs {
+            observed += 1;
+            surface_of_use(w, &surf, &p, lot, "aerial_cover", &u);
         }
     }
-    w.ledger.infer("hidden ground (under crowns, unclassified) given the surface around it", around_n);
-    w.ledger.infer("hidden ground with nothing classed around it: the hidden surface", hidden_n);
-    w.ledger.infer("hidden ground of shop forecourts (wall to street frontage), paved", fore_n);
+    w.ledger.observe("ground surfaces read directly from aerial cover", observed);
+    if occluded > 0 {
+        w.ledger.gap("occluded ground under crowns", format!("{occluded} cells unclassified under canopy or shadows (left unobserved)"));
+    }
     Ok(())
 }

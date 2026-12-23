@@ -1,56 +1,72 @@
 use anyhow::Result;
 use map::schema::Map;
 use render_kit::plane::dir;
-use render_kit::{Builder, Paint, Rgb, P3};
-use serde::Deserialize;
+use render_kit::{Builder, Paint, P3};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Def {
-    radius: f64,
-    sides: usize,
-    sag: f64,
-    pieces: usize,
-    colour: Rgb,
-}
-
-pub fn hang(za: f64, zb: f64, l: f64, s: f64, u: f64) -> f64 {
-    let chord = za + (zb - za) * u;
-    if s <= 0.0 || l <= 0.0 {
-        return chord;
-    }
-    let sag = |a: f64| a * ((l / (2.0 * a)).cosh() - 1.0);
-    let (mut lo, mut hi) = (f64::MIN_POSITIVE, l * l / s);
-    for _ in 0..(f64::MANTISSA_DIGITS as usize) {
-        let mid = (lo + hi) / 2.0;
-        if sag(mid) > s {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    let a = (lo + hi) / 2.0;
-    let x = (u - 0.5) * l;
-    chord - s + a * ((x / a).cosh() - 1.0)
-}
-
-pub fn draw(b: &mut Builder, map: &Map) -> Result<()> {
-    let d: Def = map::defs::load("render/wires")?;
-    let paint = Paint::new("wire", d.colour);
+pub fn draw(b: &mut Builder, map: &Map, banks: Option<&map::ground::Ground>) -> Result<()> {
+    let d = map::wire::load_def()?;
     b.stand(None);
     for w in &map.wires {
-        for s in w.line.windows(2) {
-            let Some((_, l)) = dir(s[0], s[1]) else { continue };
-            let at = |k: usize| -> P3 {
-                let t = k as f64 / d.pieces as f64;
-                let p = [s[0][0] + (s[1][0] - s[0][0]) * t, s[0][1] + (s[1][1] - s[0][1]) * t];
-                [p[0], p[1], hang(w.height, w.height, l, l * d.sag, t)]
-            };
-            for k in 0..d.pieces {
-                let (a, e) = (at(k), at(k + 1));
-                b.tube(a, e, d.radius, d.sides, &paint);
+        let (kind_key, radius, sag_base, colour, strands_vec) = map::wire::span_params(&d, &w.kind);
+        let paint = Paint::new("wire", colour);
+        let is_drop = kind_key == "service_drop";
+        let (end_min, mid_min) = map::wire::clearance_limits(kind_key);
+        let ground = b.ground().cloned();
+        let height = |p| banks.map_or_else(|| ground.as_ref().map_or(0.0, |g| g.at(p)), |g| g.at(p));
+        for (idx, s) in w.line.windows(2).enumerate() {
+            let Some((u, l)) = dir(s[0], s[1]) else { continue };
+            let perp = [-u[1], u[0]];
+            let (ha, hb) = map::wire::span_heights(w, idx, is_drop);
+            let ga = height(s[0]);
+            let gb = height(s[1]);
+            for &[lat, dz, r_mul, sag_mul] in &strands_vec {
+                let (a0, a1, za, zb) = map::wire::strand_endpoints(s[0], s[1], perp, lat, dz, ha, hb, ga, gb, end_min);
+                let at = |k: usize| -> P3 {
+                    let t = k as f64 / d.pieces as f64;
+                    map::wire::strand_point(a0, a1, za, zb, l, sag_base, sag_mul, mid_min, t, height)
+                };
+                for k in 0..d.pieces {
+                    b.tube(at(k), at(k + 1), radius * r_mul, d.sides, &paint);
+                }
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wires_def_loads_kinds_and_sloping_heights() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let d = map::wire::load_def().expect("wires.toml loads");
+        assert!(d.kind.contains_key("power"));
+        assert!(d.kind.contains_key("telecom"));
+        assert!(d.kind.contains_key("service_drop"));
+        assert!(d.kind.contains_key("contact"));
+        assert_eq!(d.kind["contact"].strands.len(), 2);
+        let mut m = Map::default();
+        m.wires.push(map::schema::Wire {
+            kind: "service_drop".into(),
+            line: vec![[0.0, 0.0], [10.0, 0.0]],
+            height: 7.5,
+            heights: vec![8.0, 3.6],
+            ..Default::default()
+        });
+        m.wires.push(map::schema::Wire {
+            kind: "contact".into(),
+            line: vec![[0.0, 5.0], [20.0, 5.0]],
+            height: 5.4,
+            heights: vec![5.4, 5.4],
+            ..Default::default()
+        });
+        let mut b = Builder::new(None);
+        draw(&mut b, &m, None).expect("wires draw");
+        let pieces = b.finish();
+        assert!(!pieces.is_empty());
+        let zs: Vec<f32> = pieces.iter().flat_map(|p| p.mesh.positions.iter().map(|v| v[2])).collect();
+        assert!(zs.iter().any(|&z| z < 4.0) && zs.iter().any(|&z| z > 7.5));
+    }
 }

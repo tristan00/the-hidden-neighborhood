@@ -1,0 +1,67 @@
+{
+ "id": "census_jp_tokyo_mesh",
+ "name": "Japan 2020 Census 250m/500m Mesh4 (Greater Tokyo, 国勢調査4次メッシュ)",
+ "license": "CC BY 4.0 compatible (Statistics Bureau of Japan / e-Stat / Esri Japan)",
+ "notes": [
+  "Greater Tokyo 2020 Census Mesh4 grid cells with population, 5-year age brackets, household size counts, and housing tenure (owner / public rent / private rent)."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 10,
+ "coverage": [
+  [
+   35.31,
+   139.27,
+   36.01,
+   140.1
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  35.72776,
+  139.793
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/wlVTGRSYTzAbjjiC/arcgis/rest/services/KOKUSEI_MESH4_POP/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=MESH4_ID,TOTPOP_R2,POP_0_4_R2,POP_5_9_R2,POP_10_14_R2,POP_15_19_R2,POP_65_69_R2,POP_70_74_R2,POP_75_79_R2,POP_80_84_R2,POP_85UP_R2,GENHH_ALLPER_R2,GENHH_1PER_R2,GENHH_2PER_R2,GENHH_3PER_R2,GENHH_4PER_R2,GENHH_5PER_R2,GENHH_6PER_R2,GENHH_7UP_R2,GENHHHO_OWN_R2,GENHHHO_PUBRENT_R2,GENHHHO_RNTPRV_R2&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 100,
+  "max_pages": 2,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "TOTPOP_R2": "*"
+   },
+   "kind": "census_cell",
+   "geom": "area",
+   "attrs": {
+    "cell_id": "MESH4_ID",
+    "population": "TOTPOP_R2",
+    "persons_0_4": "POP_0_4_R2",
+    "persons_5_9": "POP_5_9_R2",
+    "persons_10_14": "POP_10_14_R2",
+    "persons_15_19": "POP_15_19_R2",
+    "persons_65_69": "POP_65_69_R2",
+    "persons_70_74": "POP_70_74_R2",
+    "persons_75_79": "POP_75_79_R2",
+    "persons_80_84": "POP_80_84_R2",
+    "persons_85_plus": "POP_85UP_R2",
+    "households": "GENHH_ALLPER_R2",
+    "households_1_person": "GENHH_1PER_R2",
+    "households_2_persons": "GENHH_2PER_R2",
+    "households_3_persons": "GENHH_3PER_R2",
+    "households_4_persons": "GENHH_4PER_R2",
+    "households_5_persons": "GENHH_5PER_R2",
+    "households_6_persons": "GENHH_6PER_R2",
+    "households_7_plus_persons": "GENHH_7UP_R2",
+    "households_owner": "GENHHHO_OWN_R2",
+    "households_social_rented": "GENHHHO_PUBRENT_R2",
+    "households_private_rented": "GENHHHO_RNTPRV_R2"
+   }
+  }
+ ]
+}

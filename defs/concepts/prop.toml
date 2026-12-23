@@ -84,33 +84,28 @@ when = { type = "hump|bump" }
 prop = "speed_hump"
 face = "along"
 height = 0.075
-in_road = true
 [[rule]]
 kind = "traffic_calming"
 when = { type = "table" }
 prop = "speed_table"
 face = "along"
 height = 0.075
-in_road = true
 [[rule]]
 kind = "traffic_calming"
 when = { type = "cushion" }
 prop = "speed_cushion"
 face = "along"
 height = 0.075
-in_road = true
 [[rule]]
 kind = "traffic_calming"
 when = { type = "rumble_strip|dip" }
 prop = "rumble_strip"
 face = "along"
 height = 0.01
-in_road = true
 [[rule]]
 kind = "pothole"
 prop = "pothole"
 height = 0.0
-in_road = true
 [[rule]]
 kind = "street_lamp"
 prop = "street_lamp"
@@ -123,51 +118,61 @@ height = 5.5
 kind = "sign"
 when = { type = "stop" }
 prop = "stop_sign"
+face = "along"
 height = 2.2
 [[rule]]
 kind = "sign"
 when = { type = "give_way" }
 prop = "yield_sign"
+face = "along"
 height = 2.2
 [[rule]]
 kind = "sign"
 when = { type = "street_name" }
 prop = "street_name_sign"
+face = "along"
 height = 2.7
 [[rule]]
 kind = "sign"
 when = { type = "speed_limit" }
 prop = "speed_limit_sign"
+face = "along"
 height = 2.2
 [[rule]]
 kind = "sign"
 when = { type = "no_entry" }
 prop = "no_entry_sign"
+face = "along"
 height = 2.2
 [[rule]]
 kind = "sign"
 when = { type = "one_way" }
 prop = "one_way_sign"
+face = "along"
 height = 2.4
 [[rule]]
 kind = "sign"
 when = { type = "parking" }
 prop = "parking_sign"
+face = "along"
 height = 2.2
 [[rule]]
 kind = "sign"
 when = { type = "school" }
 prop = "school_sign"
+face = "along"
 height = 2.2
 [[rule]]
 kind = "sign"
 when = { type = "pedestrian_crossing" }
 prop = "crossing_sign"
+face = "along"
 height = 2.2
 [[rule]]
 kind = "sign"
 when = { type = "warning" }
 prop = "warning_sign"
+face = "along"
 height = 2.2
 [[rule]]
 kind = "sign"
@@ -436,7 +441,7 @@ height = 0.05
 raster = "lidar"
 height_band = "height"
 low_band = "low"
-min_height = 5.0
+min_height = 4.2
 min_span = 3.0
 around = 1.5
 tall = 2.0

@@ -49,7 +49,6 @@ pub struct Manifest {
     pub name: String,
     pub license: String,
     #[serde(default)]
-    #[allow(dead_code)]
     pub notes: Vec<String>,
     pub role: String,
     pub adapter: String,
@@ -198,10 +197,21 @@ impl Manifest {
 }
 
 pub fn load_all(dir: &Path) -> Result<Vec<Manifest>> {
+    load_all_dirs(&[dir])
+}
+
+pub fn load_all_dirs(dirs: &[&Path]) -> Result<Vec<Manifest>> {
     const OPS: [&str; 3] = ["-", "*", "+"];
     let mut v: Vec<Manifest> = vec![];
-    let mut names: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
-    names.sort();
+    let mut names: Vec<_> = vec![];
+    for dir in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut d_names: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        d_names.sort();
+        names.extend(d_names);
+    }
     for p in names {
         let m: Manifest = serde_json::from_str(&std::fs::read_to_string(&p)?).with_context(|| format!("manifest {}", p.display()))?;
         if !ROLES.contains(&m.role.as_str()) {
@@ -256,5 +266,47 @@ mod tests {
         let without_letter: BTreeMap<String, Value> = [("nummer".into(), json!("25"))].into();
         assert_eq!(m.apply(&with_letter, "point")[0].1["housenumber"], json!("25A"));
         assert_eq!(m.apply(&without_letter, "point")[0].1["housenumber"], json!("25"));
+    }
+
+    #[test]
+    fn all_sources_manifests_are_valid() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let ms = load_all_dirs(&[&root.join("sources"), &root.join("defs/models")]).expect("load_all sources/ + defs/models/");
+        assert!(!ms.is_empty());
+        const ADAPTERS: &[&str] = &[
+            "osm", "citygml", "arcgis_discover", "geojsonl_quadkey", "arcgis_image",
+            "tiff_strips", "arcgis_tiles_discover", "model", "ept", "copc_index",
+            "las_tiles", "ecw_tiles", "features", "gbif_facets", "gbif_species",
+            "xyz", "wms", "pmtiles", "terrarium", "gml_wfs", "stac_cog", "join",
+            "wikidata", "place", "climatology", "json_records", "csv_points",
+            "street_photos", "street_read", "gtfs", "area_table", "dist_table", "discover",
+        ];
+        for m in &ms {
+            assert!(ADAPTERS.contains(&m.adapter.as_str()), "{}: unknown adapter {}", m.id, m.adapter);
+            match &m.coverage {
+                Value::String(g) => assert_eq!(g, "global", "{}: invalid coverage string {g}", m.id),
+                Value::Array(boxes) => {
+                    assert!(!boxes.is_empty(), "{}: empty coverage boxes", m.id);
+                    for b in boxes {
+                        let v: Vec<f64> = b.as_array().unwrap_or_else(|| panic!("{}: box not array", m.id)).iter().filter_map(|x| x.as_f64()).collect();
+                        assert_eq!(v.len(), 4, "{}: box must have 4 numbers", m.id);
+                        assert!(v[0] < v[2] && v[1] < v[3], "{}: inverted box {:?}", m.id, v);
+                        assert!(v[0] >= -90.0 && v[2] <= 90.0 && v[1] >= -180.0 && v[3] <= 180.0, "{}: out-of-range box {:?}", m.id, v);
+                    }
+                }
+                _ => panic!("{}: coverage must be 'global' or array of boxes", m.id),
+            }
+            assert!(m.sample_in_boxes(), "{}: missing or out-of-coverage sample {:?}", m.id, m.sample);
+            if m.role == "raster" {
+                assert_ne!(m.provides.as_deref(), Some("dtm"), "{}: raster provides 'dtm' instead of 'dem'", m.id);
+            }
+            for r in &m.rules {
+                assert!(matches!(r.geom.as_str(), "point" | "line" | "area" | "row"), "{}: invalid rule geom {}", m.id, r.geom);
+                if r.kind == "traffic_count" {
+                    assert_eq!(r.geom, "point", "{}: traffic_count must emit point geometry", m.id);
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,48 @@
+{
+ "id": "waste_au_parramatta",
+ "name": "City of Parramatta Waste & Recycling Collection Zones (NSW, Australia)",
+ "license": "CC BY 4.0 (City of Parramatta)",
+ "notes": [
+  "City of Parramatta CoP_Garbage_Recyle_Jan2020/FeatureServer/0 polygons with collection day and recycling week."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -33.87,
+   150.96,
+   -33.74,
+   151.11
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.84513,
+  151.08367
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services6.arcgis.com/NrOjMi9LSYL3MUze/arcgis/rest/services/CoP_Garbage_Recyle_Jan2020/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,DAY,WEEK&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "waste_zone",
+   "geom": "area",
+   "attrs": {
+    "waste_days": "DAY",
+    "recycling_days": "WEEK",
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+{
+ "id": "addresses_ca_edmonton",
+ "name": "City of Edmonton Parcel Addresses",
+ "license": "City of Edmonton Open Data Licence",
+ "role": "facts",
+ "adapter": "json_records",
+ "priority": 60,
+ "coverage": [
+  [
+   53.39,
+   -113.72,
+   53.72,
+   -113.27
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  53.52535,
+  -113.42305
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "url": "https://data.edmonton.ca/resource/ut27-nrpn.json?$where=latitude%3E%3D{s}%20AND%20latitude%3C%3D{n}%20AND%20longitude%3E%3D{w}%20AND%20longitude%3C%3D{e}&$order=:id&$limit=1000&$offset={offset}",
+  "records": "",
+  "per_page": 1000,
+  "max_pages": 5,
+  "lat_field": "latitude",
+  "lon_field": "longitude",
+  "in_box": true
+ },
+ "rules": [
+  {
+   "match": {
+    "house_number": "*",
+    "street_name": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "house_number",
+    "street": "street_name",
+    "register_id": "record_id"
+   }
+  }
+ ]
+}

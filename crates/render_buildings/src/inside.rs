@@ -7,6 +7,7 @@ use map::schema::Building;
 use render_kit::plane::{dir, inside, open_ring, polygons, seg_dist, triangulate};
 use render_kit::{scale, Builder, Paint, Pt, Rgb};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +66,17 @@ impl RoofPatch {
         }
     }
 
+    fn slope(&self, p: Pt) -> [f64; 2] {
+        match self {
+            RoofPatch::Planes { planes, rise, top, .. } => {
+                let s = planes.slope(p);
+                let k = rise / top;
+                [s[0] * k, s[1] * k]
+            }
+            RoofPatch::Flat { plane, .. } => [plane[1], plane[2]],
+        }
+    }
+
     fn closest(&self, p: Pt) -> (f64, Pt) {
         let rings = self.rings();
         if inside(rings, p) {
@@ -96,11 +108,26 @@ pub struct Under {
     min_eave: f64,
 }
 
-fn push_parametric(patches: &mut Vec<RoofPatch>, rings: &[Vec<Pt>], base: f64, eave: f64, ridge: f64, roof: &str, roof_dir: Pt, d: &Defs) {
+#[allow(clippy::too_many_arguments)]
+fn push_parametric(
+    patches: &mut Vec<RoofPatch>,
+    base_rings: &[Vec<Pt>],
+    exposed_rings: &gx::Rings,
+    eave: f64,
+    ridge: f64,
+    roof: &str,
+    roof_dir: Pt,
+    d: &Defs,
+) {
+    let exposed = gx::poly_of(exposed_rings);
     let rise = ridge - eave;
     let form = d.roofs.form(roof).filter(|f| f.kind != "flat" && rise > 0.0);
-    for poly in polygons(rings) {
+    for poly in polygons(base_rings) {
         let owned: Vec<Vec<Pt>> = poly.iter().map(|r| r.to_vec()).collect();
+        let clipped_rings = gx::rings_of(&gx::clean(gx::inter(&gx::poly_of(&owned), &exposed)));
+        if clipped_rings.is_empty() {
+            continue;
+        }
         if let Some(form) = form {
             let slopes: Vec<bool> = poly[1..].iter().map(|_| true).collect();
             let planes = Planes::of(roof_dir, form, &poly, &slopes, d.roofs.plane_tolerance);
@@ -110,39 +137,71 @@ fn push_parametric(patches: &mut Vec<RoofPatch>, rings: &[Vec<Pt>], base: f64, e
                 planes.pieces([pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]], &mut pieces);
             }
             let top = pieces.iter().flatten().map(|p| planes.share(*p)).fold(f64::NEG_INFINITY, f64::max);
-            patches.push(RoofPatch::Planes { rings: owned, planes, eave: base + eave, rise, top: if top > 0.0 { top } else { 1.0 } });
+            let top = if top > 0.0 { top } else { 1.0 };
+            for cpoly in polygons(&clipped_rings) {
+                let cowned: Vec<Vec<Pt>> = cpoly.iter().map(|r| r.to_vec()).collect();
+                patches.push(RoofPatch::Planes { rings: cowned, planes: planes.clone(), eave, rise, top });
+            }
         } else {
-            patches.push(RoofPatch::Flat { rings: owned, plane: [base + eave, 0.0, 0.0] });
+            for cpoly in polygons(&clipped_rings) {
+                let cowned: Vec<Vec<Pt>> = cpoly.iter().map(|r| r.to_vec()).collect();
+                patches.push(RoofPatch::Flat { rings: cowned, plane: [eave, 0.0, 0.0] });
+            }
         }
     }
 }
 
 impl Under {
     pub fn of(bl: &Building, d: &Defs) -> Option<Under> {
+        let mut bodies = crate::resolved_bodies(bl);
+        if bl.parts.is_empty() {
+            let rise = bl.ridge - bl.eave;
+            let has_faces = bl.roof != "flat"
+                && rise > 0.0
+                && Faces::of(&bl.roof_faces, bl.base, bl.eave, bl.ridge, &bl.rings).is_some();
+            if !has_faces && d.roofs.form(&bl.roof).filter(|f| f.kind != "flat" && rise > 0.0).is_none() {
+                return None;
+            }
+        }
+        bodies.sort_by(|a, b| b.ridge.max(b.eave).total_cmp(&a.ridge.max(a.eave)));
         let mut patches = vec![];
         let mut min_eave = f64::INFINITY;
         let mut max_top = f64::NEG_INFINITY;
-        if !bl.parts.is_empty() {
-            for p in &bl.parts {
-                push_parametric(&mut patches, &p.rings, p.base, p.eave, p.ridge, &p.roof, p.roof_dir, d);
-                min_eave = min_eave.min(p.base + p.eave);
-                max_top = max_top.max(p.base + p.ridge.max(p.eave));
+        let mut covered = gx::poly_of(&Vec::new());
+        for spec in bodies {
+            let spec_poly = gx::poly_of(&spec.rings);
+            let exposed = gx::clean(gx::minus(&spec_poly, &covered));
+            covered = gx::union_all(&[covered, spec_poly]);
+            let exposed_rings = gx::rings_of(&exposed);
+            if exposed_rings.is_empty() {
+                continue;
             }
-        } else if let Some(faces) = Faces::of(&bl.roof_faces, bl.base) {
-            for (ring, plane) in faces.planes() {
-                for &pt in ring {
-                    let z = plane[0] + plane[1] * pt[0] + plane[2] * pt[1];
-                    min_eave = min_eave.min(z);
-                    max_top = max_top.max(z);
+            let spec_faces = crate::body_roof_faces(bl, &spec);
+            let has_sloped_form = d.roofs.form(spec.roof).is_some_and(|f| f.kind != "flat" && spec.ridge > spec.eave);
+            if let Some(faces) = has_sloped_form
+                .then(|| Faces::of(&spec_faces, spec.base, spec.eave, spec.ridge, &spec.rings))
+                .flatten()
+            {
+                for (ring, plane) in faces.planes() {
+                    let face_rings = vec![ring.to_vec()];
+                    let clipped = gx::rings_of(&gx::clean(gx::inter(&gx::poly_of(&face_rings), &exposed)));
+                    for cpoly in polygons(&clipped) {
+                        for r in &cpoly {
+                            for &pt in open_ring(r) {
+                                let z = plane[0] + plane[1] * pt[0] + plane[2] * pt[1];
+                                min_eave = min_eave.min(z);
+                                max_top = max_top.max(z);
+                            }
+                        }
+                        let cowned: Vec<Vec<Pt>> = cpoly.iter().map(|r| r.to_vec()).collect();
+                        patches.push(RoofPatch::Flat { rings: cowned, plane });
+                    }
                 }
-                patches.push(RoofPatch::Flat { rings: vec![ring.to_vec()], plane });
+            } else {
+                push_parametric(&mut patches, &spec.rings, &exposed_rings, spec.eave, spec.ridge, spec.roof, spec.roof_dir, d);
+                min_eave = min_eave.min(spec.eave);
+                max_top = max_top.max(spec.ridge.max(spec.eave));
             }
-        } else {
-            let rise = bl.ridge - bl.eave;
-            let _form = d.roofs.form(&bl.roof).filter(|f| f.kind != "flat" && rise > 0.0)?;
-            push_parametric(&mut patches, &bl.rings, bl.base, bl.eave, bl.ridge, &bl.roof, bl.roof_dir, d);
-            min_eave = bl.base + bl.eave;
-            max_top = bl.base + bl.ridge;
         }
         if patches.is_empty() || !min_eave.is_finite() || (max_top - min_eave) < 0.05 && bl.parts.is_empty() && bl.roof_faces.is_empty() {
             return None;
@@ -168,6 +227,28 @@ impl Under {
             .filter(|((dist, _), _)| *dist <= 0.15)
             .min_by(|a, b| a.0 .0.total_cmp(&b.0 .0))
             .map(|((_, q), patch)| patch.eval(q))
+    }
+
+    pub fn slope_at(&self, p: Pt) -> Option<[f64; 2]> {
+        let mut best_inside: Option<(f64, &RoofPatch, Pt)> = None;
+        for patch in &self.patches {
+            let (d, q) = patch.closest(p);
+            if d <= 1e-4 {
+                let z = patch.eval(q);
+                if best_inside.is_none_or(|(bz, _, _)| z > bz) {
+                    best_inside = Some((z, patch, q));
+                }
+            }
+        }
+        if let Some((_, patch, q)) = best_inside {
+            return Some(patch.slope(q));
+        }
+        self.patches
+            .iter()
+            .map(|patch| (patch.closest(p), patch))
+            .filter(|((dist, _), _)| *dist <= 0.15)
+            .min_by(|a, b| a.0 .0.total_cmp(&b.0 .0))
+            .map(|((_, q), patch)| patch.slope(q))
     }
 
     pub fn eave_at(&self, p: Pt) -> Option<f64> {
@@ -199,6 +280,10 @@ impl Under {
     }
 
     pub fn clip_rings(&self, rings: &gx::Rings, min_z: f64, roof_depth: f64) -> Vec<([Pt; 3], [f64; 3])> {
+        self.clip_band(rings, roof_depth, min_z, None)
+    }
+
+    fn clip_band(&self, rings: &gx::Rings, roof_depth: f64, min_z: f64, clamp_floor: Option<f64>) -> Vec<([Pt; 3], [f64; 3])> {
         let mut rem = gx::poly_of(rings);
         let mut out = vec![];
         for patch in &self.patches {
@@ -218,17 +303,31 @@ impl Under {
                         RoofPatch::Flat { .. } => pieces.push(raw),
                     }
                     for piece in pieces {
-                        let kept = render_kit::plane::clip(&piece, &|p| patch.eval(p) - roof_depth - min_z);
+                        let kept = match clamp_floor {
+                            Some(floor_z) => render_kit::plane::clip(&piece, &|p| patch.eval(p) - floor_z),
+                            None => render_kit::plane::clip(&piece, &|p| patch.eval(p) - roof_depth - min_z),
+                        };
                         for k in 1..kept.len().saturating_sub(1) {
                             let t = [kept[0], kept[k], kept[k + 1]];
-                            let zs = [patch.eval(t[0]) - roof_depth, patch.eval(t[1]) - roof_depth, patch.eval(t[2]) - roof_depth];
-                            out.push((t, zs));
+                            let val = |p: Pt| match clamp_floor {
+                                Some(floor_z) => (patch.eval(p) - roof_depth).max(floor_z),
+                                None => patch.eval(p) - roof_depth,
+                            };
+                            out.push((t, [val(t[0]), val(t[1]), val(t[2])]));
                         }
                     }
                 }
             }
         }
         out
+    }
+
+    pub fn uncovered_rings(&self, rings: &gx::Rings) -> gx::Rings {
+        let mut rem = gx::poly_of(rings);
+        for patch in &self.patches {
+            rem = gx::minus(&rem, &gx::poly_of(patch.rings()));
+        }
+        gx::rings_of(&rem)
     }
 
     pub fn wall_spans(&self, a: Pt, c: Pt, z0: f64, z1: f64, roof_depth: f64) -> Vec<(Pt, Pt, f64, f64)> {
@@ -333,19 +432,43 @@ fn free(len: f64, mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     out
 }
 
-pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: Rgb, t: &Trim) {
+const LINING_START_M: f64 = 0.02;
+const LINING_M: f64 = 0.09;
+
+fn room_paint(paint: &BTreeMap<String, Vec<Rgb>>, room: &map::layers::Room, shell: Rgb) -> Rgb {
+    let Some(tones) = paint.get(&room.kind).or_else(|| paint.get("room")).filter(|t| !t.is_empty()) else { return shell };
+    let at = room.rings.first().and_then(|r| r.first()).copied().unwrap_or_default();
+    let k = ((at[0] * 12.9898 + at[1] * 78.233).sin() * 43758.5453).rem_euclid(1.0);
+    tones[((k * tones.len() as f64) as usize).min(tones.len() - 1)]
+}
+
+pub fn rooms(b: &mut Builder, bl: &Building, lvl: &Level, z: f64, under: Option<&Under>, shell: Rgb, paint: &BTreeMap<String, Vec<Rgb>>, t: &Trim) {
     let top = z + lvl.height;
-    let ceiling = |p: Pt| under.map_or(top, |u| u.z(p).map_or(u.eave() - t.roof_depth, |r| r - t.roof_depth).min(top));
+    let roof_depth = t.roof_depth.max(0.25);
+    let ceiling = |p: Pt| under.map_or(top, |u| u.z(p).map_or(u.eave() - roof_depth, |r| r - roof_depth).min(top));
     let ceil_paint = Paint::new("inner_wall", t.ceiling);
     for r in &lvl.rooms {
         let tiled = t.tile_rooms.contains(&r.kind);
-        if let Some(u) = under.filter(|u| top > u.eave() - t.roof_depth) {
-            for ([p0, p1, p2], [z0, z1, z2]) in u.clip_rings(&r.rings, z, t.roof_depth) {
-                b.tri([p0[0], p0[1], z0.min(top)], [p1[0], p1[1], z1.min(top)], [p2[0], p2[1], z2.min(top)], &ceil_paint);
+        let wall = room_paint(paint, r, shell);
+        if let Some(u) = under.filter(|u| top > u.eave() - roof_depth) {
+            for ([p0, p1, p2], [z0, z1, z2]) in u.clip_band(&r.rings, roof_depth, z, Some(z + 0.06)) {
+                b.tri([p0[0], p0[1], z0.min(top)], [p2[0], p2[1], z2.min(top)], [p1[0], p1[1], z1.min(top)], &ceil_paint);
+            }
+            let rem = u.uncovered_rings(&r.rings);
+            for poly in polygons(&rem) {
+                let (pts, tris) = triangulate(&poly);
+                for tri in tris.chunks(3) {
+                    let (p0, p1, p2) = (pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]);
+                    b.tri([p0[0], p0[1], top], [p2[0], p2[1], top], [p1[0], p1[1], top], &ceil_paint);
+                }
             }
         } else {
             for poly in polygons(&r.rings) {
-                b.cap(&poly, &|p| ceiling(p), &ceil_paint);
+                let (pts, tris) = triangulate(&poly);
+                for tri in tris.chunks(3) {
+                    let (p0, p1, p2) = (pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]);
+                    b.tri([p0[0], p0[1], ceiling(p0)], [p2[0], p2[1], ceiling(p2)], [p1[0], p1[1], ceiling(p1)], &ceil_paint);
+                }
             }
         }
         for poly in polygons(&r.rings) {
@@ -364,46 +487,142 @@ pub fn rooms(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, wall: 
                         } else {
                             vec![(p0, p1, top, top)]
                         };
+                        let ext_holes: Vec<(f64, f64, f64, f64)> = if lvl.kind != "attic" {
+                            let seg_d = ((p1[0] - p0[0]).powi(2) + (p1[1] - p0[1]).powi(2)).sqrt();
+                            let mut holes = vec![];
+                            if seg_d > 0.05 {
+                                let su = [(p1[0] - p0[0]) / seg_d, (p1[1] - p0[1]) / seg_d];
+                                let mut push_open = |cp: Pt, w: f64, oz0: f64, oz1: f64| {
+                                    let rel = [cp[0] - p0[0], cp[1] - p0[1]];
+                                    let along = rel[0] * su[0] + rel[1] * su[1];
+                                    let perp = (rel[0] * -su[1] + rel[1] * su[0]).abs();
+                                    let hw = w * 0.5 + 0.08;
+                                    if perp <= 0.55 && along + hw > 0.0 && along - hw < seg_d && oz1 > z && oz0 < top {
+                                        holes.push(((along - hw).max(0.0), (along + hw).min(seg_d), oz0.max(z), oz1.min(top)));
+                                    }
+                                };
+                                for dr in &bl.doors {
+                                    push_open(dr.p, dr.width, bl.base, bl.base + dr.height);
+                                }
+                                if let Some(oring) = bl.rings.first().filter(|r| r.len() >= 3) {
+                                    for o in bl.openings.iter().filter(|o| o.part.is_none() && o.ring == 0) {
+                                        if let (Some(&oa), Some(&ob)) = (oring.get(o.edge), oring.get((o.edge + 1) % oring.len())) {
+                                            let ol = ((ob[0] - oa[0]).powi(2) + (ob[1] - oa[1]).powi(2)).sqrt();
+                                            if ol > 1e-4 {
+                                                let op = [oa[0] + (ob[0] - oa[0]) * o.along / ol, oa[1] + (ob[1] - oa[1]) * o.along / ol];
+                                                push_open(op, o.width, bl.base + o.sill, bl.base + o.sill + o.height);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            holes
+                        } else {
+                            vec![]
+                        };
                         for (qa, qb, ta, tb) in spans {
                             let cz = ta.min(tb);
                             if cz <= z {
                                 continue;
                             }
                             let left_in = u[0] * n[1] - u[1] * n[0] >= 0.0;
-                            let band_face = |b: &mut Builder, depth: f64, z0: f64, z1: f64, cap: i8, colour: Rgb, material: &str| {
+                            let band_at = |b: &mut Builder, pa: Pt, pb: Pt, depth: f64, z0: f64, z1: f64, cap: i8, colour: Rgb, material: &str| {
                                 let hi = z1.min(cz);
                                 if hi <= z0 {
                                     return;
                                 }
-                                let fa = [qa[0] + n[0] * depth, qa[1] + n[1] * depth];
-                                let fb = [qb[0] + n[0] * depth, qb[1] + n[1] * depth];
+                                let fa = [pa[0] + n[0] * depth, pa[1] + n[1] * depth];
+                                let fb = [pb[0] + n[0] * depth, pb[1] + n[1] * depth];
                                 let paint = Paint::new(material, colour);
                                 if left_in {
                                     b.quad([fb[0], fb[1], z0], [fa[0], fa[1], z0], [fa[0], fa[1], hi], [fb[0], fb[1], hi], &paint);
                                     if cap > 0 {
-                                        b.quad([qa[0], qa[1], hi], [qb[0], qb[1], hi], [fb[0], fb[1], hi], [fa[0], fa[1], hi], &paint);
+                                        b.quad([pa[0], pa[1], hi], [pb[0], pb[1], hi], [fb[0], fb[1], hi], [fa[0], fa[1], hi], &paint);
                                     } else if cap < 0 {
-                                        b.quad([qa[0], qa[1], z0], [fa[0], fa[1], z0], [fb[0], fb[1], z0], [qb[0], qb[1], z0], &paint);
+                                        b.quad([pa[0], pa[1], z0], [fa[0], fa[1], z0], [fb[0], fb[1], z0], [pb[0], pb[1], z0], &paint);
                                     }
                                 } else {
                                     b.quad([fa[0], fa[1], z0], [fb[0], fb[1], z0], [fb[0], fb[1], hi], [fa[0], fa[1], hi], &paint);
                                     if cap > 0 {
-                                        b.quad([qb[0], qb[1], hi], [qa[0], qa[1], hi], [fa[0], fa[1], hi], [fb[0], fb[1], hi], &paint);
+                                        b.quad([pb[0], pb[1], hi], [pa[0], pa[1], hi], [fa[0], fa[1], hi], [fb[0], fb[1], hi], &paint);
                                     } else if cap < 0 {
-                                        b.quad([qb[0], qb[1], z0], [fb[0], fb[1], z0], [fa[0], fa[1], z0], [qa[0], qa[1], z0], &paint);
+                                        b.quad([pb[0], pb[1], z0], [fb[0], fb[1], z0], [fa[0], fa[1], z0], [pa[0], pa[1], z0], &paint);
                                     }
                                 }
                             };
+                            let band_face = |b: &mut Builder, depth: f64, z0: f64, z1: f64, cap: i8, colour: Rgb, material: &str| {
+                                band_at(b, qa, qb, depth, z0, z1, cap, colour, material);
+                            };
+                            if lvl.kind != "attic" {
+                                let qlen = ((qb[0] - qa[0]).powi(2) + (qb[1] - qa[1]).powi(2)).sqrt();
+                                if qlen > 0.02 {
+                                    let qsu = [(qb[0] - qa[0]) / qlen, (qb[1] - qa[1]) / qlen];
+                                    let base_s = (qa[0] - p0[0]) * qsu[0] + (qa[1] - p0[1]) * qsu[1];
+                                    let mut cuts = vec![0.0, qlen];
+                                    for &(h0, h1, _, _) in &ext_holes {
+                                        let (lh0, lh1) = (h0 - base_s, h1 - base_s);
+                                        if lh0 > 0.0 && lh0 < qlen {
+                                            cuts.push(lh0);
+                                        }
+                                        if lh1 > 0.0 && lh1 < qlen {
+                                            cuts.push(lh1);
+                                        }
+                                    }
+                                    cuts.sort_by(|x, y| x.total_cmp(y));
+                                    cuts.dedup();
+                                    let wd = t.ao_depth * 0.4;
+                                    for w in cuts.windows(2) {
+                                        if w[1] - w[0] <= 0.01 {
+                                            continue;
+                                        }
+                                        let sa = [qa[0] + qsu[0] * w[0], qa[1] + qsu[1] * w[0]];
+                                        let sb = [qa[0] + qsu[0] * w[1], qa[1] + qsu[1] * w[1]];
+                                        let mid = (w[0] + w[1]) * 0.5 + base_s;
+                                        let mut blocked: Vec<(f64, f64)> = ext_holes.iter().filter(|h| h.0 <= mid && h.1 >= mid).map(|h| (h.2, h.3)).collect();
+                                        blocked.sort_by(|x, y| x.0.total_cmp(&y.0));
+                                        let mut cur_z = z;
+                                        let shop_dado = lvl.z < 0.5 && cz > z + 1.4 && matches!(r.kind.as_str(), "shop" | "hall" | "office");
+                                        let mut emit_wall_span = |z_lo: f64, z_hi: f64| {
+                                            if !shop_dado {
+                                                band_at(b, sa, sb, wd, z_lo, z_hi, 0, wall, "inner_wall");
+                                                return;
+                                            }
+                                            let w_hi = (z + 0.96).min(z_hi);
+                                            if w_hi > z_lo + 0.01 {
+                                                band_at(b, sa, sb, wd, z_lo, w_hi, 0, [176, 144, 106], "inner_wall");
+                                            }
+                                            let r_lo = z_lo.max(z + 0.96);
+                                            let r_hi = z_hi.min(z + 1.03);
+                                            if r_hi > r_lo + 0.005 {
+                                                band_at(b, sa, sb, wd + 0.015, r_lo, r_hi, 1, [224, 216, 200], "trim");
+                                            }
+                                            let u_lo = z_lo.max(z + 1.03);
+                                            if z_hi > u_lo + 0.01 {
+                                                band_at(b, sa, sb, wd, u_lo, z_hi, 0, wall, "inner_wall");
+                                            }
+                                        };
+                                        for (oz0, oz1) in blocked {
+                                            if oz0 > cur_z + 0.01 {
+                                                emit_wall_span(cur_z, oz0);
+                                            }
+                                            cur_z = cur_z.max(oz1);
+                                        }
+                                        if cz > cur_z + 0.01 {
+                                            emit_wall_span(cur_z, cz);
+                                        }
+                                    }
+                                }
+                            }
                             for (k, shade) in t.ao_shades.iter().enumerate() {
                                 let z0 = z + k as f64 * t.ao_step;
                                 band_face(b, t.ao_depth, z0, z0 + t.ao_step, 0, scale(wall, *shade), "inner_wall");
                             }
                             if tiled {
-                                band_face(b, t.tile_depth, z, z + t.tile_height, 1, t.tile_colour, "inner_wall/tile");
+                                band_face(b, t.tile_depth, z - 0.008, z + t.tile_height, 1, t.tile_colour, "inner_wall/tile");
                             }
-                            band_face(b, t.skirting[1], z, z + t.skirting[0], 1, t.skirting_colour, "trim");
+                            band_face(b, t.skirting[1], z - 0.008, z + t.skirting[0], 1, t.skirting_colour, "trim");
                             if cz >= top - f64::EPSILON {
-                                band_face(b, t.crown[1], top - t.crown[0], top, -1, t.skirting_colour, "trim");
+                                band_face(b, t.crown[1], top - t.crown[0], top + 0.008, -1, t.skirting_colour, "trim");
                             }
                         }
                     }
@@ -537,7 +756,7 @@ pub fn doors(b: &mut Builder, lvl: &Level, z: f64, under: Option<&Under>, t: &Tr
         b.boxy(at(dr.width / 2.0 + fw / 2.0), across, thick, fw, z, z + h + fw, &frame);
         b.boxy(dr.p, along, dr.width + 2.0 * fw, thick.min(fw * 2.0).max(fw), z + h, z + h + fw, &frame);
         let hinge = at(-dr.width / 2.0);
-        let a = t.ajar_deg.to_radians();
+        let a = t.ajar_deg.max(65.0).to_radians();
         let v = [along[0] * a.cos() + across[0] * a.sin(), along[1] * a.cos() + across[1] * a.sin()];
         let end = [hinge[0] + v[0] * dr.width, hinge[1] + v[1] * dr.width];
         b.bar(hinge, end, t.leaf, z + dr.gap, z + h, &leaf);
@@ -661,6 +880,12 @@ pub fn linings(b: &mut Builder, bl: &Building, under: Option<&Under>, t: &Trim) 
         b.boxy(at(-w / 2.0 - t.casing / 2.0, k), u, t.casing, depth, z0, z1 + t.casing, &paint);
         b.boxy(at(w / 2.0 + t.casing / 2.0, k), u, t.casing, depth, z0, z1 + t.casing, &paint);
         b.boxy(at(0.0, k), u, w + 2.0 * t.casing, depth, z1, z1 + t.casing, &paint);
+        let mid = (t.wall_depth + LINING_START_M) / 2.0;
+        let deep = t.wall_depth - LINING_START_M;
+        b.boxy(at(-w / 2.0 - LINING_M / 2.0, mid), u, LINING_M, deep, z0, z1, &paint);
+        b.boxy(at(w / 2.0 + LINING_M / 2.0, mid), u, LINING_M, deep, z0, z1, &paint);
+        b.boxy(at(0.0, mid), u, w + 2.0 * LINING_M, deep, z1, z1 + LINING_M, &paint);
+        b.boxy(at(0.0, mid), u, w + 2.0 * LINING_M, deep, z0 - LINING_M, z0, &paint);
         if o.kind == "window" {
             b.boxy(at(0.0, t.wall_depth + t.sill[0] / 2.0 - depth), u, w + 2.0 * t.casing, t.sill[0], z0 - t.sill[1], z0, &paint);
         }
@@ -754,10 +979,11 @@ mod tests {
             filled_by: String::new(),
         };
         let mut b = Builder::new(None);
-        rooms(&mut b, &lvl, 0.0, None, [200, 200, 200], &defs.interior.trim);
+        let bl = Building::default();
+        rooms(&mut b, &bl, &lvl, 0.0, None, [200, 200, 200], &defs.interior.paint, &defs.interior.trim);
         let pieces = b.finish();
         let total_tris: usize = pieces.iter().map(|p| p.mesh.triangles()).sum();
-        assert_eq!(total_tris, 58);
+        assert_eq!(total_tris, 42);
         let center = [2.0_f32, 2.0_f32];
         for p in &pieces {
             for i in 0..p.mesh.positions.len() {

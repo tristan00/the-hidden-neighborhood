@@ -1,5 +1,5 @@
 use map::gx::{self, P};
-use observe::world::{Frame, World};
+use observe::world::World;
 use anyhow::Result;
 use serde::Deserialize;
 
@@ -22,7 +22,9 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     let mut walls = gx::SegIndex::new();
     for (li, l) in w.lots.iter().enumerate() {
-        walls.add_mp(&l.poly, li);
+        if !l.rec.buildings.is_empty() {
+            walls.add_mp(&l.poly, li);
+        }
     }
     let bld_tag = usize::MAX;
     for b in &w.bld {
@@ -81,14 +83,6 @@ pub fn run(w: &mut World) -> Result<()> {
             fronted += 1;
         }
         lot.rec.street = probe.and_then(|p| edges.near(p, d.access_reach)).map(|(_, _, ei)| w.net.edges[ei].street);
-        if let (Some(h), Some(target)) = (lot.house, probe) {
-            if let Some((c, u, a, b)) = gx::obb(&w.bld[h].poly) {
-                let v = gx::norm(gx::sub(target, c));
-                let cands = [(u, a), (gx::mul(u, -1.0), a), (gx::perp(u), b), (gx::mul(gx::perp(u), -1.0), b)];
-                let (n, ext) = cands.iter().copied().max_by(|x, y| gx::dot(x.0, v).total_cmp(&gx::dot(y.0, v))).unwrap();
-                lot.frame = Some(Frame { c, n, d_front: ext });
-            }
-        }
     }
     w.ledger.observe("lots with street frontage", fronted);
     w.ledger.observe("lots with no frontage (reached across neighbouring land)", landlocked);

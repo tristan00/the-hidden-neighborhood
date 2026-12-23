@@ -1,0 +1,92 @@
+{
+ "id": "zoning_au_parramatta",
+ "name": "City of Parramatta LEP 2023 Land Zoning (NSW, Australia)",
+ "license": "CC BY 4.0 (City of Parramatta)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -33.87,
+   150.96,
+   -33.74,
+   151.11
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.8451,
+  151.0837
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services6.arcgis.com/NrOjMi9LSYL3MUze/arcgis/rest/services/Parramatta_Local_Environmental_Plan_2023/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,SYM_CODE,Status&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SYM_CODE": "W*"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "lu",
+   "set": {
+    "type": "water"
+   },
+   "attrs": {
+    "register_id": "OBJECTID"
+   }
+  },
+  {
+   "match": {
+    "SYM_CODE": "*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "lu",
+   "attrs": {
+    "use": "SYM_CODE",
+    "zoning_code": "SYM_CODE",
+    "register_id": "OBJECTID"
+   },
+   "codes": {
+    "use": [
+     [
+      "R*",
+      "residential"
+     ],
+     [
+      "B*|E1|E2|E3|MU1",
+      "commercial"
+     ],
+     [
+      "IN*|E4|E5",
+      "industrial"
+     ],
+     [
+      "RE*",
+      "recreation_ground"
+     ],
+     [
+      "C*",
+      "nature_reserve"
+     ],
+     [
+      "SP*",
+      "civic"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

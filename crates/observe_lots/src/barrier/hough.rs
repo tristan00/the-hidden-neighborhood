@@ -48,14 +48,6 @@ pub(super) struct Ctx<'a> {
     pub classed_veg: &'a (dyn Fn(P, P) -> Option<f64> + Sync),
 }
 
-fn quantile(v: &mut [f64], q: f64) -> f64 {
-    if v.is_empty() {
-        return 0.0;
-    }
-    v.sort_by(|a, b| a.total_cmp(b));
-    v[((v.len() - 1) as f64 * q).round() as usize]
-}
-
 fn per_m(d: &Lines, density: f64) -> f64 {
     (density * d.per_m_of_density).clamp(d.per_m[0], d.per_m[1])
 }
@@ -152,7 +144,7 @@ pub(super) fn judge(d: &Lines, a: P, b: P, pts: &[Bp], ids: &[usize], cx: &Ctx) 
     let h = &d.hedge;
     let width = if across.len() >= 2 {
         let mut ac = across.clone();
-        quantile(&mut ac, 1.0 - d.q_height) - quantile(&mut across, d.q_height)
+        map::quantile(&mut ac, 1.0 - d.q_height).unwrap_or(0.0) - map::quantile(&mut across, d.q_height).unwrap_or(0.0)
     } else {
         0.0
     };
@@ -170,11 +162,11 @@ pub(super) fn judge(d: &Lines, a: P, b: P, pts: &[Bp], ids: &[usize], cx: &Ctx) 
         && canopy <= h.canopy;
     let classed_hedge = (hedge || (fence && width >= h.width[0])) && (cx.classed_veg)(a, b).is_some_and(|v| v >= h.classed_veg);
     if fence && !classed_hedge {
-        return Some(Seg { a, b, height: quantile(&mut core_h, d.q_height_top()), hedge: false });
+        return Some(Seg { a, b, height: map::quantile(&mut core_h, d.q_height_top()).unwrap_or(0.0), hedge: false });
     }
     if hedge || classed_hedge {
         let mut hs = if wide_h.len() >= core_h.len() { wide_h } else { core_h };
-        return Some(Seg { a, b, height: quantile(&mut hs, d.q_height_top()), hedge: true });
+        return Some(Seg { a, b, height: map::quantile(&mut hs, d.q_height_top()).unwrap_or(0.0), hedge: true });
     }
     None
 }
@@ -447,14 +439,14 @@ pub(super) fn lidar_lines(w: &World, d: &Lines, blocked: &(dyn Fn(P) -> bool + S
                 continue;
             }
             let cv = r.get(vb, x, y);
-            let veg = if cv.is_finite() { cv as f64 >= d.veg_min } else { multi >= d.veg_min };
+            let veg = if w.lidar_veg_trusted && cv.is_finite() { cv as f64 >= d.veg_min } else { multi >= d.veg_min };
             let hag = if h >= d.height[0] && h <= d.height[1] { h } else { f64::NAN };
             pts.push(Bp { p, w: m, hag, veg });
         }
     }
     let density = if dn > 0 { dsum / dn as f64 / pm2 } else { 0.0 };
     let ndsm = |p: P| r.at(hb, p).map(|v| v as f64);
-    let classed = (0..r.w * r.h).any(|i| r.data[vb].get(i).is_finite());
+    let classed = w.lidar_veg_trusted && (0..r.w * r.h).any(|i| r.data[vb].get(i).is_finite());
     let classed_veg = |a: P, b: P| -> Option<f64> {
         if !classed {
             return None;

@@ -12,9 +12,6 @@ across = 5
 window = 10.0
 min_share = 0.5
 default_layer = 1.0
-clearance = 4.5
-depth = 1.0
-grade = 0.06
 round = 0.01
 
 [parapet]

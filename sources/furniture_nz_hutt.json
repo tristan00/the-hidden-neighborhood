@@ -1,0 +1,49 @@
+{
+ "id": "furniture_nz_hutt",
+ "name": "Hutt City Litter Bins (New Zealand)",
+ "license": "CC BY 4.0 (Hutt City Council)",
+ "notes": [
+  "Hutt City Council DownersLitterBins/FeatureServer/0 public litter bin locations in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -41.32,
+   174.82,
+   -41.1,
+   175.05
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -41.20375,
+  174.89007
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/DlsnLEhGfXazS5Er/arcgis/rest/services/DownersLitterBins/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,GlobalID&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "waste_basket"
+   },
+   "attrs": {
+    "register_id": "GlobalID"
+   }
+  }
+ ]
+}

@@ -1,15 +1,18 @@
 pole_kinds = ["pole", "utility_pole", "power_pole"]
-wire_kind = "line"
+wire_kind = "power"
+telecom_kind = "telecom"
 drop_kind = "service_drop"
 wires_only_if_gap = ["wires from lidar"]
-pole_reach = 1.0
+pole_reach = 1.5
 min_spans = 3
+default_span = 68.0
+default_drop = 40.0
 drop_classes = ["house", "apartments", "commercial", "civic"]
 inlet_kind = "storm_inlet"
 manhole_kind = "manhole"
 drain_reach = 3.0
 kerb_sample = 2.0
 drain_classes = ["primary", "secondary", "tertiary", "residential", "unclassified", "living_street"]
-min_inlets = 10
-sag_share = [{ value = 1.0, source = "FHWA HEC-22 (2009) 4.4.5: an inlet at every sag point" }]
-manhole_spacing = [{ value = 121.9, source = "Ten States Standards (2014) 34.1: manholes at most 400 ft apart", coverage = ["USA", "CAN"] }]
+manhole_spacing = [
+  { value = 95.0, source = "EN 752 urban storm and sewer manhole inspection interval (~90-100 m)" },
+]

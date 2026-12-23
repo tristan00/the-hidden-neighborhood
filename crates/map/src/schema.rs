@@ -3,6 +3,34 @@ use serde::{Deserialize, Serialize};
 
 pub type Pt = [f64; 2];
 
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct Fabric {
+    #[serde(default)]
+    pub wall_regime: Option<String>,
+    #[serde(default)]
+    pub roof_regime: Option<String>,
+    #[serde(default)]
+    pub demographic_regime: Option<String>,
+    #[serde(default)]
+    pub frontage_enclosure: Option<String>,
+    #[serde(default)]
+    pub era_regime: Option<String>,
+    #[serde(default)]
+    pub climate_biome: Option<String>,
+    #[serde(default)]
+    pub utility_overhead: Option<String>,
+    #[serde(default)]
+    pub marking_convention: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct ObservedWildlife {
+    pub species: String,
+    pub observations: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_name: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 pub struct Meta {
     pub lat: f64,
@@ -18,6 +46,8 @@ pub struct Meta {
     pub rates: std::collections::BTreeMap<String, (f64, String)>,
     #[serde(default)]
     pub known: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub fabric: Fabric,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -46,6 +76,8 @@ pub struct Street {
     pub filled: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub context: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parking_regime: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -188,6 +220,8 @@ pub struct Building {
     pub roof_faces: Vec<RoofFace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parapet: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typology: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -240,12 +274,24 @@ pub struct Gate {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct FenceHole {
+    pub at: f64,
+    pub width: f64,
+    pub bottom: f64,
+    pub top: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Barrier {
     pub kind: String,
     pub material: String,
     pub line: Vec<Pt>,
     pub height: f64,
     pub gates: Vec<Gate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<FenceHole>,
     pub lot: Option<usize>,
     pub inferred: bool,
     pub source: String,
@@ -361,6 +407,28 @@ pub struct Prop {
     pub filled_by: String,
 }
 
+impl Prop {
+    pub fn bus_shelter(&self) -> bool {
+        match self.kind.as_str() {
+            "bus_shelter" => true,
+            "shelter" => self.attrs.get("form").is_some_and(|s| s == "bus_shelter"),
+            "bus_stop" => self.attrs.get("shelter").is_some_and(|s| matches!(s.as_str(), "yes" | "true" | "1")),
+            _ => false,
+        }
+    }
+
+    pub fn car_size(&self) -> [f64; 2] {
+        let dim = |k: &str, default| self.attrs.get(k).and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0).unwrap_or(default);
+        [dim("length", 4.45), dim("width", 1.82)]
+    }
+
+    pub fn car_footprint(&self) -> crate::gx::Footprint {
+        let [l, w] = self.car_size();
+        crate::gx::Footprint::new(self.p, [self.yaw.sin(), self.yaw.cos()], l, w)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Marking {
     pub kind: String,
@@ -402,6 +470,12 @@ pub struct Bridge {
     pub inferred: Vec<String>,
 }
 
+impl Bridge {
+    pub fn follows_track(track: Pt, span: Pt) -> bool {
+        (track[0] * span[0] + track[1] * span[1]).abs() >= 0.985
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Tunnel {
     pub kind: String,
@@ -426,11 +500,33 @@ pub struct Steps {
     pub inferred: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Underpass {
+    pub a: Pt,
+    pub b: Pt,
+    pub half_width: f64,
+    pub floor_a_z: f64,
+    pub floor_b_z: f64,
+    pub clear_h: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Passage {
+    pub a: Pt,
+    pub b: Pt,
+    pub width: f64,
+    pub height: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building: Option<usize>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Wire {
     pub kind: String,
     pub line: Vec<Pt>,
     pub height: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heights: Vec<f64>,
     pub source: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub filled_by: String,
@@ -476,6 +572,10 @@ pub struct Map {
     pub interiors: Vec<crate::layers::Interior>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub networks: Vec<crate::layers::Network>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub underpasses: Vec<Underpass>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passages: Vec<Passage>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -522,6 +622,34 @@ impl Terrain {
             if !z.is_finite() || z.abs() > MAX_LOCAL_REL_M {
                 bad[i] = true;
                 any_bad = true;
+            }
+        }
+        let spike_thresh = (self.cell as f32 * 1.1).clamp(1.8, 6.0);
+        for i in 0..n {
+            if bad[i] {
+                continue;
+            }
+            let mut vals = [0.0f32; 4];
+            let mut cnt = 0usize;
+            for nb in nbs4(i).into_iter().flatten() {
+                if !bad[nb] && self.z[nb].is_finite() {
+                    vals[cnt] = self.z[nb];
+                    cnt += 1;
+                }
+            }
+            if cnt >= 3 {
+                vals[..cnt].sort_unstable_by(f32::total_cmp);
+                let nb_min = vals[0];
+                let nb_max = vals[cnt - 1];
+                let nb_med = vals[cnt / 2];
+                let z = self.z[i];
+                if z > nb_max + spike_thresh
+                    || z < nb_min - spike_thresh
+                    || ((z - nb_med).abs() > spike_thresh * 1.5 && (nb_max - nb_min) < spike_thresh * 1.25)
+                {
+                    bad[i] = true;
+                    any_bad = true;
+                }
             }
         }
         if !any_bad {
@@ -630,5 +758,13 @@ mod terrain_tests {
         t.z[4 * 9 + 5] = 95.0;
         t.sanitize();
         assert!(t.z.iter().all(|v| v.is_finite() && *v >= -1.0 && *v <= 10.0), "repaired terrain must have no spikes: {:?}", t.z);
+    }
+
+    #[test]
+    fn sanitize_repairs_local_sub_1500m_dem_spike() {
+        let mut t = Terrain { cell: 2.0, x0: 0.0, y0: 0.0, nx: 9, ny: 9, datum: 0.0, z: vec![2.0; 81], filled: vec![] };
+        t.z[4 * 9 + 4] = 12.0;
+        t.sanitize();
+        assert!((t.z[4 * 9 + 4] - 2.0).abs() < 0.05, "isolated 10m spike should flatten to neighbors, got {}", t.z[4 * 9 + 4]);
     }
 }

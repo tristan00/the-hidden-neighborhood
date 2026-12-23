@@ -36,9 +36,15 @@ pub struct Holding<'a> {
     pub water: BTreeMap<&'a str, usize>,
 }
 
-fn holding<'a>(k: &Kingdom, g: &'a GameLayer, d: &Def) -> Holding<'a> {
+fn holding<'a>(ki: usize, k: &Kingdom, g: &'a GameLayer, owners: &[Option<usize>], d: &Def) -> Holding<'a> {
     use geo::Area;
-    let dens: Vec<&Den> = g.dens.iter().filter(|x| inside(&k.rings, x.p)).collect();
+    let dens: Vec<&Den> = g
+        .dens
+        .iter()
+        .enumerate()
+        .filter(|&(di, _)| owners.get(di).copied().flatten() == Some(ki))
+        .map(|(_, x)| x)
+        .collect();
     let things: Vec<&Thing> = g.things.iter().filter(|t| inside(&k.rings, t.p)).collect();
     let mut animals: BTreeMap<String, usize> = count(dens.iter().map(|x| x.species.as_str())).into_iter().map(|(s, n)| (s.to_string(), n)).collect();
     for h in g.homes.iter().filter(|h| inside(&k.rings, h.door)) {
@@ -64,8 +70,10 @@ fn counts<K: std::fmt::Display>(c: &BTreeMap<K, usize>) -> String {
 }
 
 pub fn report(m: &Map, g: &GameLayer, hs: &[Holding]) -> String {
+    let owners = map::kingdoms::den_owner_map(g);
+    let vacant = owners.iter().filter(|o| o.is_none()).count();
     let mut s = String::new();
-    let _ = writeln!(s, "{}: {} kingdoms, {} dens, {} things, {} homes", m.meta.label, g.kingdoms.len(), g.dens.len(), g.things.len(), g.homes.len());
+    let _ = writeln!(s, "{}: {} kingdoms, {} dens ({} vacant), {} things, {} homes", m.meta.label, g.kingdoms.len(), g.dens.len(), vacant, g.things.len(), g.homes.len());
     for (i, (k, h)) in g.kingdoms.iter().zip(hs).enumerate() {
         let at = h.centre.map(|c| format!("{:.0},{:.0}", c[0], c[1])).unwrap_or_else(|| "nowhere".into());
         let _ = writeln!(s, "  {} {} at {at}: {:.0} m2, {} animals ({})", i + 1, k.name, h.area, h.animals.values().sum::<usize>(), counts(&h.animals));
@@ -76,7 +84,14 @@ pub fn report(m: &Map, g: &GameLayer, hs: &[Holding]) -> String {
     s
 }
 
-fn sheet(m: &Map, g: &GameLayer, hs: &[Holding], d: &Def, dd: &den_map::Def) -> Result<Sheet> {
+fn mark_vacant(sh: &mut Sheet, at: crate::sheet::Px, r: f64, c: Rgb3) {
+    let (ink, paper, out) = (sh.d.ink, sh.d.paper, sh.d.mark_outline_px);
+    sh.dot(at, r + out, ink);
+    sh.dot(at, r, c);
+    sh.dot(at, (r * 0.55).max(1.5), paper);
+}
+
+fn sheet(m: &Map, g: &GameLayer, hs: &[Holding], owners: &[Option<usize>], d: &Def, dd: &den_map::Def) -> Result<Sheet> {
     let half = m.meta.half_size;
     let (mut sh, v) = Sheet::plan(m, [-half, -half, half, half], None)?;
     sh.fade();
@@ -95,8 +110,12 @@ fn sheet(m: &Map, g: &GameLayer, hs: &[Holding], d: &Def, dd: &den_map::Def) -> 
             sh.dot(v.px(t.p), d.thing_px, if f { d.food } else { d.water });
         }
     }
-    for den in &g.dens {
-        den_map::mark(&mut sh, dd, den, v.px(den.p))?;
+    for (di, den) in g.dens.iter().enumerate() {
+        if owners.get(di).copied().flatten().is_some() {
+            den_map::mark(&mut sh, dd, den, v.px(den.p))?;
+        } else {
+            mark_vacant(&mut sh, v.px(den.p), dd.mark_px, dd.colour(&den.species)?);
+        }
     }
     let (scale, paper) = (sh.d.text_scale, sh.d.paper);
     for (i, h) in hs.iter().enumerate() {
@@ -109,6 +128,7 @@ fn sheet(m: &Map, g: &GameLayer, hs: &[Holding], d: &Def, dd: &den_map::Def) -> 
         let (tw, th) = (sh.text_w(&label, scale), sh.text_h(scale));
         sh.text((at.0 - tw / 2.0, at.1 - th / 2.0), &label, scale, d.edge);
     }
+    let vacant_n = owners.iter().filter(|o| o.is_none()).count();
     let mut at = sh.add_legend();
     sh.legend_text(&mut at, &format!("{} KINGDOMS {} ANIMALS", g.kingdoms.len(), hs.iter().map(|h| h.animals.values().sum::<usize>()).sum::<usize>()));
     for (i, (k, h)) in g.kingdoms.iter().zip(hs).enumerate() {
@@ -118,6 +138,7 @@ fn sheet(m: &Map, g: &GameLayer, hs: &[Holding], d: &Def, dd: &den_map::Def) -> 
         let display = if name.is_empty() { format!("WARD {}", i + 1) } else { name };
         sh.legend_row(&mut at, &format!("{} {} - {} DENS", i + 1, display, h.dens.len()), |s, q| s.fill(&[vec![(q.0 - r, q.1 - r), (q.0 + r, q.1 - r), (q.0 + r, q.1 + r), (q.0 - r, q.1 + r), (q.0 - r, q.1 - r)]], c));
     }
+    sh.legend_row(&mut at, &format!("VACANT {vacant_n}"), |s, q| mark_vacant(s, q, dd.mark_px, dd.legend_grey));
     den_map::legend_dens(&mut sh, &mut at, dd, &g.dens.iter().collect::<Vec<_>>())?;
     let (food, water, px) = (d.food, d.water, dd.mark_px / 2.0);
     sh.legend_row(&mut at, &format!("FOOD {}", hs.iter().map(|h| h.food.values().sum::<usize>()).sum::<usize>()), |s, q| s.dot(q, px, food));
@@ -131,9 +152,10 @@ pub fn run(args: &[String]) -> Result<()> {
     let dir = Path::new(pos(args, 1, "map directory")?);
     let out = Path::new(pos(args, 2, "out.png")?);
     let (m, g) = (read_map(dir)?, read_game(dir)?);
-    let hs: Vec<Holding> = g.kingdoms.iter().map(|k| holding(k, &g, &d)).collect();
+    let owners = map::kingdoms::den_owner_map(&g);
+    let hs: Vec<Holding> = g.kingdoms.iter().enumerate().map(|(ki, k)| holding(ki, k, &g, &owners, &d)).collect();
     print!("{}", report(&m, &g, &hs));
-    sheet(&m, &g, &hs, &d, &dd)?.save(out)
+    sheet(&m, &g, &hs, &owners, &d, &dd)?.save(out)
 }
 
 fn fold_char(ch: char) -> Option<&'static str> {

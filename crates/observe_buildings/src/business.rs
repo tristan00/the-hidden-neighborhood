@@ -18,9 +18,10 @@ struct Def {
     brand_kind: String,
 }
 
-fn norm(s: &str) -> String {
-    const SUFFIXES: &[&str] = &["aps", "as", "gmbh", "llc", "ltd", "inc", "sarl", "sas", "bv", "ab", "oy", "sl", "sa", "plc", "corp", "co"];
-    let mut words: Vec<String> = s
+fn norm_words(s: &str) -> Vec<String> {
+    const SUFFIXES: &[&str] = &["aps", "as", "gmbh", "llc", "ltd", "limited", "inc", "incorporated", "sarl", "sas", "bv", "ab", "oy", "sl", "sa", "plc", "corp", "corporation", "co", "company"];
+    let expanded = s.replace('&', " and ");
+    let mut words: Vec<String> = expanded
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(|w| w.chars().flat_map(char::to_lowercase).collect())
@@ -28,7 +29,21 @@ fn norm(s: &str) -> String {
     if words.len() > 1 && words.last().is_some_and(|w| SUFFIXES.contains(&w.as_str())) {
         words.pop();
     }
-    words.concat()
+    words
+}
+
+fn norm(s: &str) -> String {
+    norm_words(s).concat()
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    let wa = norm_words(a);
+    let wb = norm_words(b);
+    if wa.concat() == wb.concat() {
+        return true;
+    }
+    let (short, long) = if wa.len() <= wb.len() { (&wa, &wb) } else { (&wb, &wa) };
+    short.len() >= 2 && long.starts_with(short)
 }
 
 struct Biz {
@@ -65,7 +80,7 @@ fn dedupe(mut v: Vec<Biz>, d: &Def) -> (Vec<Biz>, usize) {
     let mut merged = 0;
     for b in v {
         let same = out.iter().position(|o| {
-            gx::dist(o.p, b.p) <= d.dedupe_m && (norm(&o.name) == norm(&b.name) || o.attrs.get("brand").zip(b.attrs.get("brand")).is_some_and(|(x, y)| norm(x) == norm(y)))
+            gx::dist(o.p, b.p) <= d.dedupe_m && (same_name(&o.name, &b.name) || o.attrs.get("brand").zip(b.attrs.get("brand")).is_some_and(|(x, y)| norm(x) == norm(y)))
         });
         match same {
             Some(i) => {
@@ -119,7 +134,7 @@ pub fn run(w: &mut World) -> Result<()> {
         let holder = (0..w.bld.len()).find(|&i| boxes[i].is_some_and(|r| r.contains(&pt)) && w.bld[i].poly.contains(&pt));
         let target = holder.or_else(|| {
             (0..w.bld.len())
-                .filter(|&i| boxes[i].is_some_and(|r| r.intersects(&pr)) && !matches(Some(&w.bld[i].b.class), &d.home_classes))
+                .filter(|&i| boxes[i].is_some_and(|r| r.intersects(&pr)) && !matches(w.bld[i].b.class.as_deref(), &d.home_classes))
                 .map(|i| (i, Euclidean.distance(&pt, &w.bld[i].poly)))
                 .filter(|(_, dd)| *dd <= d.match_m)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -168,12 +183,16 @@ pub fn run(w: &mut World) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::norm;
+    use super::{norm, same_name};
 
     #[test]
     fn norm_strips_corporate_suffixes_for_dedupe() {
         assert_eq!(norm("Smart Group Aps"), norm("SmartGroup"));
         assert_eq!(norm("Acme Baking LLC"), norm("Acme Baking"));
+        assert_eq!(norm("A Abbott & Sons (Rushden) Limited"), norm("A Abbott & Sons (Rushden) Ltd."));
+        assert_eq!(norm("Rushden Food & Wine"), norm("Rushden Food And Wine"));
         assert_eq!(norm("AS"), "as");
+        assert!(same_name("Premier Bedford Road", "Premier Bedford Road Convenience"));
+        assert!(!same_name("Premier", "Premier Bedford Road"));
     }
 }

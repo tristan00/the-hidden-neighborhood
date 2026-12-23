@@ -48,6 +48,7 @@ pub struct SightDef {
     pub motion: BTreeMap<String, f64>,
     pub rate: f64,
     pub forget: f64,
+    pub aware_max: f64,
     pub think_s: f64,
     pub shrub_reveal_m: f64,
     pub reach_m: f64,
@@ -66,6 +67,7 @@ pub struct SoundDef {
     pub door: f64,
     pub rummage: f64,
     pub dig: f64,
+    pub sniff: f64,
     pub facade_db: f64,
     pub ambient_day: f64,
     pub ambient_night: f64,
@@ -266,7 +268,13 @@ impl Senses {
         self.sight_with_clear(solids, eye, eye_z, off, dx * dx + dy * dy, who, t, lux).0
     }
 
-    pub(crate) fn sight_with_clear(
+    #[inline]
+    pub fn gait_motion_of(&self, gait: Gait) -> f64 {
+        self.gait_motion[gait as usize]
+    }
+
+    #[inline]
+    pub fn sight_with_clear_log(
         &self,
         solids: &Solids,
         eye: Pt,
@@ -274,19 +282,24 @@ impl Senses {
         off: f64,
         d2: f64,
         who: &Traits,
+        who_log_gain: f64,
         t: &Seen,
-        lux: f64,
+        log_lux: f64,
     ) -> (f64, Option<f64>) {
         let s = &def().sight;
         if off > who.field {
             return (0.0, None);
         }
         let dist = d2.sqrt().max(who.radius);
-        let rel = interp(&s.acuity_by_lux, (lux * who.night_gain).max(f64::MIN_POSITIVE).log10());
+        let rel = interp(&s.acuity_by_lux, log_lux + who_log_gain);
         let acuity = who.acuity * rel / (1.0 + off.to_degrees() / s.e2_deg);
         let motion = self.gait_motion[t.gait as usize];
         let needed = s.detect_cycles / acuity;
-        let seen = (t.size * motion / dist).atan().to_degrees();
+        let ratio = t.size * motion / dist;
+        if ratio * (180.0 / std::f64::consts::PI) <= needed {
+            return (0.0, None);
+        }
+        let seen = ratio.atan().to_degrees();
         let strength = (seen / needed - 1.0).clamp(0.0, 1.0);
         if strength <= 0.0 {
             return (0.0, None);
@@ -302,14 +315,51 @@ impl Senses {
                 }
             }
         }
+        if t.indoor.is_some() {
+            return (strength, Some(1.0));
+        }
         let (top_clear, mid_clear) = solids.clear_pair(eye, eye_z, t.p, t.z + t.height, t.z + t.height * 0.5, None);
         (strength * top_clear.max(mid_clear), Some(mid_clear))
+    }
+
+    pub(crate) fn in_shrub(&self, p: Pt) -> bool {
+        let key = ((p[0] * self.inv_shrub_cell).floor() as i64, (p[1] * self.inv_shrub_cell).floor() as i64);
+        self.shrub_grid.get(&key).is_some_and(|bucket| {
+            bucket.iter().any(|&si| {
+                let (ref r, bb, _) = self.shrubs[si];
+                p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3] && geom::inside(p, r)
+            })
+        })
+    }
+
+    pub(crate) fn sight_with_clear(
+        &self,
+        solids: &Solids,
+        eye: Pt,
+        eye_z: f64,
+        off: f64,
+        d2: f64,
+        who: &Traits,
+        t: &Seen,
+        lux: f64,
+    ) -> (f64, Option<f64>) {
+        self.sight_with_clear_log(solids, eye, eye_z, off, d2, who, who.night_gain.log10(), t, lux.max(f64::MIN_POSITIVE).log10())
+    }
+
+    #[inline]
+    pub fn roof_step_db_val(&self) -> f64 {
+        self.roof_step_db
+    }
+
+    #[inline]
+    pub fn steps_with_surf(&self, mass_step_db: f64, gait: Gait, surf_db: f64) -> f64 {
+        self.gait_step_db[gait as usize] + mass_step_db + surf_db
     }
 
     #[inline]
     pub fn steps(&self, mass_step_db: f64, gait: Gait, p: Pt, on_roof: bool) -> f64 {
         let surf_db = if on_roof { self.roof_step_db } else { self.surfaces.step_db_at(p) };
-        self.gait_step_db[gait as usize] + mass_step_db + surf_db
+        self.steps_with_surf(mass_step_db, gait, surf_db)
     }
 
     pub fn level(db: f64, src: Pt, src_in: Option<usize>, ear: Pt, ear_in: Option<usize>) -> f64 {

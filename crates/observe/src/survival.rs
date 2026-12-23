@@ -32,15 +32,15 @@ fn reasons(ledger: &Ledger, words: &[String]) -> Vec<String> {
     out
 }
 
-pub fn row(map_json: &Value, list: &str, claims_in: usize, reasons: Vec<String>) -> Value {
-    let drawn = map_json[list].as_array().map_or(0, |a| a.iter().filter(|o| o["filled_by"].as_str().unwrap_or("").is_empty()).count());
+pub fn row(area_json: &Value, list: &str, claims_in: usize, reasons: Vec<String>) -> Value {
+    let drawn = area_json[list].as_array().map_or(0, Vec::len);
     let dropped = claims_in.saturating_sub(drawn);
     json!({"claims_in": claims_in, "drawn_observed": drawn, "dropped": dropped, "unexplained": dropped > 0 && reasons.is_empty(), "reasons": reasons})
 }
 
 pub fn run(w: &mut World) -> anyhow::Result<()> {
     let d: Def = map::defs::load("survival")?;
-    let m = serde_json::to_value(&w.map)?;
+    let m = serde_json::to_value(&w.area)?;
     let mut out = serde_json::Map::new();
     for r in &d.row {
         let n = r.claims.iter().flat_map(|k| w.facts.get(k)).filter(|c| place(c).is_some_and(|p| w.in_bounds(p))).count();

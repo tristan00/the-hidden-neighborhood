@@ -1,0 +1,46 @@
+{
+ "id": "addresses_ca_vancouver",
+ "name": "City of Vancouver Property Addresses",
+ "license": "Open Government Licence - Vancouver",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.1953,
+   -123.2246,
+   49.3043,
+   -123.0137
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  49.25753,
+  -123.16052
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/property-addresses/exports/geojson?where=in_bbox(geom,{s},{w},{n},{e})&limit={count}&offset={start}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "civic_number": "*",
+    "std_street": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "civic_number",
+    "street": "std_street",
+    "register_id": "site_id"
+   }
+  }
+ ]
+}

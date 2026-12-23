@@ -1,0 +1,64 @@
+{
+ "id": "bus_stops_au_wa",
+ "name": "Western Australia Public Transport Authority Stops (PTA / SLIP)",
+ "license": "CC BY 4.0 (Public Transport Authority of Western Australia)",
+ "notes": [
+  "SLIP_Public_Services/Transport/MapServer/14 PTA Stops with stopname, stopid, and shelter."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   -35.2,
+   112.9,
+   -13.7,
+   129.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -32.08998,
+  115.94267
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/Transport/MapServer/14/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=stopid,stopname,shelter&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "stopid": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "stop_id": "stopid",
+    "name": "stopname"
+   },
+   "set": {
+    "mode": "bus",
+    "operator": "Transperth"
+   }
+  },
+  {
+   "match": {
+    "shelter": "Y"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "shelter"
+   },
+   "attrs": {
+    "ref": "stopid"
+   }
+  }
+ ]
+}

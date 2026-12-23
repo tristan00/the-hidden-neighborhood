@@ -1,0 +1,58 @@
+{
+ "id": "census_il_cbs",
+ "name": "Israel CBS Statistical Areas Socio-Economic & Demographic Census (2021)",
+ "license": "Israel Central Bureau of Statistics Open Data (via CBS ArcGIS Feature Service)",
+ "notes": [
+  "CBS Israel Statistical Areas layer SOEC_Stat11_2021/FeatureServer/27: population, 5-year age bands (age_0_4 through age_85_up), and statistical area identifiers in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   29.45,
+   34.2,
+   33.35,
+   35.9
+  ]
+ ],
+ "countries": [
+  "ISR"
+ ],
+ "sample": [
+  32.08137,
+  34.7791
+ ],
+ "tile_zoom": 0,
+ "radius_m": 600.0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/xMRYm7cNgdR5RN6F/arcgis/rest/services/SOEC_Stat11_2021/FeatureServer/27/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=YISHUV_STAT11,Shem_Yishuv_English,Pop_Total,age_0_4,age_5_9,age_10_14,age_15_19,age_65_69,age_70_74,age_75_79,age_80_84,age_85_up&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 200,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "YISHUV_STAT11": "*"
+   },
+   "kind": "census_area",
+   "geom": "area",
+   "attrs": {
+    "area_id": "YISHUV_STAT11",
+    "name": "Shem_Yishuv_English",
+    "population": "Pop_Total",
+    "persons_0_4": "age_0_4",
+    "persons_5_9": "age_5_9",
+    "persons_10_14": "age_10_14",
+    "persons_15_19": "age_15_19",
+    "persons_65_69": "age_65_69",
+    "persons_70_74": "age_70_74",
+    "persons_75_79": "age_75_79",
+    "persons_80_84": "age_80_84",
+    "persons_85_plus": "age_85_up"
+   }
+  }
+ ]
+}

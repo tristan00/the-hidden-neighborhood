@@ -66,12 +66,93 @@ fn p(q: Pt) -> P {
     P { x: q[0], y: q[1] }
 }
 
+struct BldBox {
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+    rings: Vec<Vec<Pt>>,
+}
+
+fn car_bld_boxes(map: &Map) -> Vec<BldBox> {
+    map.buildings
+        .iter()
+        .filter(|b| !b.rings.is_empty() && !b.rings[0].is_empty())
+        .map(|b| {
+            let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+            for &[x, y] in &b.rings[0] {
+                x0 = x0.min(x);
+                x1 = x1.max(x);
+                y0 = y0.min(y);
+                y1 = y1.max(y);
+            }
+            BldBox { x0, x1, y0, y1, rings: b.rings.clone() }
+        })
+        .collect()
+}
+
+fn car_tree_circles(map: &Map) -> Vec<(Pt, f64)> {
+    map.trees
+        .iter()
+        .filter(|t| t.height > 1.5)
+        .map(|t| {
+            let dia = if t.trunk > 0.0 { t.trunk } else { 0.14 + 0.012 * t.height };
+            (t.p, (dia * 0.5).clamp(0.12, 0.6) + 0.25)
+        })
+        .collect()
+}
+
+fn car_footprint_clear(q: Pt, dir: Pt, length: f64, width: f64, g: &crate::grid::Grid, blds: &[BldBox], trees: &[(Pt, f64)]) -> bool {
+    let dl = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+    if dl < 0.5 {
+        return false;
+    }
+    let (ux, uy) = (dir[0] / dl, dir[1] / dl);
+    let (px, py) = (-uy, ux);
+    let pad = 0.15;
+    let hl = length * 0.5 + pad;
+    let hw = width * 0.5 + pad;
+    let samples = [
+        (0.0, 0.0),
+        (hl, hw),
+        (hl, -hw),
+        (-hl, hw),
+        (-hl, -hw),
+        (hl, 0.0),
+        (-hl, 0.0),
+        (0.0, hw),
+        (0.0, -hw),
+    ];
+    for (al, ac) in samples {
+        let pt = [q[0] + ux * al + px * ac, q[1] + uy * al + py * ac];
+        if g.f.at(pt).is_some_and(|k| g.bld[k] != 0) {
+            return false;
+        }
+        if blds.iter().any(|b| pt[0] >= b.x0 && pt[0] <= b.x1 && pt[1] >= b.y0 && pt[1] <= b.y1 && crate::route::inside(pt, &b.rings)) {
+            return false;
+        }
+    }
+    for &(tp, tr) in trees {
+        let rx = tp[0] - q[0];
+        let ry = tp[1] - q[1];
+        let along = (rx * ux + ry * uy).abs();
+        let across = (rx * px + ry * py).abs();
+        if along < hl + tr && across < hw + tr {
+            return false;
+        }
+    }
+    true
+}
+
 fn kerb_spaces(map: &Map, t: &TrafficDef, np: &NoParking, junctions: &[Pt], keep_right: bool) -> Vec<(Pt, Pt)> {
     let hydrants: Vec<Pt> = map.props.iter().filter(|q| q.kind == "fire_hydrant").map(|q| q.p).collect();
     let crossings: Vec<Vec<P>> = map.markings.iter().filter(|m| m.kind.contains("cross")).map(|m| m.line.iter().map(|q| p(*q)).collect()).collect();
     let drives: Vec<geo::MultiPolygon> = map.surfaces.iter().filter(|s| s.kind == "driveway").map(|s| gx::poly_of(&s.rings)).collect();
     let mut out = vec![];
     for s in &map.streets {
+        if s.context || s.bridge || s.parking_regime.as_deref() == Some("none") {
+            continue;
+        }
         let lanes = if s.oneway { s.lanes.max(1) } else { s.lanes.max(2) } as f64;
         let spare = s.half[0] + s.half[1] - lanes * t.travel_lane;
         let fit = (spare / t.parking_lane).floor().max(0.0) as usize;
@@ -97,7 +178,7 @@ fn kerb_spaces(map: &Map, t: &TrafficDef, np: &NoParking, junctions: &[Pt], keep
                 if drives.iter().any(|m| geo::Contains::contains(m, &behind)) {
                     continue;
                 }
-                let heading = if side == 0 { gx::mul(dir, -1.0) } else { dir };
+                let heading = if !s.oneway && (side == 0) == keep_right { gx::mul(dir, -1.0) } else { dir };
                 out.push(([q.x, q.y], [heading.x, heading.y]));
             }
         }
@@ -116,35 +197,96 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         *degree.entry(e.b).or_default() += 1;
     }
     let junctions: Vec<Pt> = degree.iter().filter(|(_, d)| **d >= 3).map(|(n, _)| c.layer.roads.nodes[*n]).collect();
-    let mut kerb = match t.no_parking.get(&country) {
-        Some(np) => {
-            let stated = map.streets.iter().filter(|s| s.parking.iter().any(|x| !x.position.is_empty())).count();
-            c.note("traffic", "kerb parking", format!("{stated} streets state their kerb parking (observed or measured at the place by fill/street); elsewhere a street of a kerb-parking class parks on as many sides as its carriageway holds parking lanes beside its travel lanes (defs/game/traffic.toml)"));
-            kerb_spaces(map, &t, np, &junctions, c.layer.roads.side == "right")
-        }
-        None => {
-            c.note("traffic", "kerb parking", format!("no no-parking law for country {country} in defs/game/traffic.toml: no car parks at the kerb"));
-            vec![]
-        }
+    let default_np = NoParking { junction: 5.0, crossing: 5.0, hydrant: 5.0 };
+    let (np, np_note) = match t.no_parking.get(&country) {
+        Some(np) => (np, format!("{} streets state kerb parking", map.streets.iter().filter(|s| s.parking.iter().any(|x| !x.position.is_empty())).count())),
+        None => (&default_np, format!("neutral kerb parking clearance baseline used (country {country} has no specific override)")),
     };
+    c.note("traffic", "kerb parking", format!("{np_note}; elsewhere a street of a kerb-parking class parks on as many sides as its carriageway holds parking lanes beside its travel lanes (defs/game/traffic.toml)"));
+    let mut kerb = kerb_spaces(map, &t, np, &junctions, c.layer.roads.side == "right");
     c.grid()?;
     let g = c.grid.as_ref().expect("checked above");
     let drivable = |q: P| g.f.at([q.x, q.y]).is_some_and(|k| g.drive[k] || g.road[k]);
     kerb.retain(|(q, _)| drivable(p(*q)));
+    let road_lines: Vec<Vec<P>> = c.layer.roads.edges.iter().filter(|e| !e.inferred && !e.blocked && e.line.len() >= 2).map(|e| e.line.iter().map(|q| p(*q)).collect()).collect();
+    let nearest_road_dir = |q: P| -> Option<P> {
+        road_lines
+            .iter()
+            .map(|l| gx::line_closest(q, l))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(rp, _, _)| gx::norm(gx::sub(rp, q)))
+    };
     let mut bays: Vec<(Pt, Pt)> = vec![];
     for s in map.surfaces.iter().filter(|s| s.kind == "parking_bay" || s.kind == "parking") {
-        let Some((ctr, ax, hl, _)) = gx::obb(&gx::poly_of(&s.rings)) else { continue };
-        let n = (2.0 * hl / t.bay_stall).floor() as usize;
-        for i in 0..n {
-            let q = gx::add(ctr, gx::mul(ax, -hl + (i as f64 + 0.5) * t.bay_stall));
-            if !drivable(q) || !crate::route::inside([q.x, q.y], &s.rings) {
+        for pg in gx::poly_of(&s.rings).0 {
+            let mp = geo::MultiPolygon(vec![pg.clone()]);
+            let Some((ctr, ax, hl, hs)) = gx::obb(&mp) else { continue };
+            let to_road = nearest_road_dir(ctr).unwrap_or(ax);
+            if (2.0 * hl <= 6.2 && 2.0 * hs <= 3.6) || (s.kind == "parking_bay" && 2.0 * hl <= 6.5) {
+                if 2.0 * hl >= 3.6 && 2.0 * hs >= 1.8 && drivable(ctr) && crate::route::inside([ctr.x, ctr.y], &s.rings) {
+                    let h = if gx::dot(ax, to_road) >= 0.0 { ax } else { gx::mul(ax, -1.0) };
+                    bays.push(([ctr.x, ctr.y], [h.x, h.y]));
+                }
                 continue;
             }
-            let h = gx::perp(ax);
-            bays.push(([q.x, q.y], [h.x, h.y]));
+            let perp = gx::perp(ax);
+            if 2.0 * hs >= 3.8 {
+                let row_step = t.car[0] + 3.2;
+                let row_offsets: Vec<f64> = if 2.0 * hs <= 6.8 {
+                    vec![0.0]
+                } else {
+                    let mut rs = vec![];
+                    let mut y = -hs + t.car[0] * 0.5 + 0.35;
+                    while y <= hs - t.car[0] * 0.5 - 0.35 {
+                        rs.push(y);
+                        y += row_step;
+                    }
+                    rs
+                };
+                let n = (2.0 * hl / t.bay_stall).floor().max(1.0) as usize;
+                let start = -0.5 * (n as f64 - 1.0) * t.bay_stall;
+                let h = if gx::dot(perp, to_road) >= 0.0 { perp } else { gx::mul(perp, -1.0) };
+                for ry in row_offsets {
+                    for i in 0..n {
+                        let q = gx::add(gx::add(ctr, gx::mul(ax, start + i as f64 * t.bay_stall)), gx::mul(perp, ry));
+                        if drivable(q) && geo::Contains::contains(&pg, &geo::Point::from(q)) {
+                            bays.push(([q.x, q.y], [h.x, h.y]));
+                        }
+                    }
+                }
+            } else if 2.0 * hs >= 1.8 {
+                let n = (2.0 * hl / t.kerb_stall).floor().max(1.0) as usize;
+                let start = -0.5 * (n as f64 - 1.0) * t.kerb_stall;
+                let h = if gx::dot(ax, to_road) >= 0.0 { ax } else { gx::mul(ax, -1.0) };
+                for i in 0..n {
+                    let q = gx::add(ctr, gx::mul(ax, start + i as f64 * t.kerb_stall));
+                    if drivable(q) && geo::Contains::contains(&pg, &geo::Point::from(q)) {
+                        bays.push(([q.x, q.y], [h.x, h.y]));
+                    }
+                }
+            }
         }
     }
+    let blds = car_bld_boxes(map);
+    let trees = car_tree_circles(map);
     let mut cars = vec![];
+    let observed: Vec<_> = map.props.iter().filter(|o| o.kind == t.observed_car).collect();
+    let mut occupied: Vec<_> = observed.iter().map(|o| o.car_footprint()).collect();
+    let mut reserve = |q: Pt, dir: Pt, outdoor: bool| {
+        if gx::len(p(dir)) < 0.5 {
+            return false;
+        }
+        let qp = gx::round_pt(p(q));
+        if outdoor && !car_footprint_clear(qp, dir, t.car[0], t.car[1], g, &blds, &trees) {
+            return false;
+        }
+        let proposed = gx::Footprint::new(qp, dir, t.car[0], t.car[1]);
+        if occupied.iter().any(|f| f.overlaps(proposed, 0.15)) {
+            return false;
+        }
+        occupied.push(proposed);
+        true
+    };
     let mut order: Vec<usize> = (0..c.layer.homes.len()).collect();
     rng.shuffle(&mut order);
     let (mut unplaced, mut placed_kerb) = (0, 0);
@@ -155,21 +297,27 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             cars.push(Car { home: Some(hi), p: gx::round_pt(p(q)), dir, spot: spot.into(), length: t.car[0], width: t.car[1], leave: vec![], out: vec![], out_speed: 0.0 });
         };
         if left > 0 {
-            if let Some(g) = h.garage {
-                let dir = gx::norm(gx::sub(p(h.kerb), p(g)));
-                put(g, [dir.x, dir.y], "garage", &mut cars);
-                left -= 1;
+            if let Some(garage) = h.garage {
+                let dir = gx::norm(gx::sub(p(h.kerb), p(garage)));
+                let on_site = g.f.at(garage).is_some_and(|k| g.bld[k] != 0 || g.drive[k] || g.road[k]);
+                if on_site && reserve(garage, [dir.x, dir.y], false) {
+                    put(garage, [dir.x, dir.y], "garage", &mut cars);
+                    left -= 1;
+                }
             }
         }
-        for o in map.props.iter().filter(|o| o.kind == t.observed_car) {
+        for o in &observed {
             if left == 0 {
                 break;
             }
-            if !h.share.is_empty() && crate::route::inside(o.p, &h.share) && !cars.iter().any(|c: &Car| gx::dist(p(c.p), p(o.p)) < t.car[1]) {
-                let along = gx::norm(gx::sub(p(h.kerb), p(o.p)));
-                let yaw = P { x: o.yaw.sin(), y: o.yaw.cos() };
-                let dir = if gx::dot(yaw, along) >= 0.0 { yaw } else { gx::mul(yaw, -1.0) };
-                put(o.p, [dir.x, dir.y], "seen", &mut cars);
+            let [length, width] = o.car_size();
+            let along = gx::norm(gx::sub(p(h.kerb), p(o.p)));
+            let yaw = P { x: o.yaw.sin(), y: o.yaw.cos() };
+            let dir = if gx::dot(yaw, along) >= 0.0 { yaw } else { gx::mul(yaw, -1.0) };
+            if drivable(p(o.p)) && car_footprint_clear(o.p, [dir.x, dir.y], length, width, g, &blds, &trees) && !h.share.is_empty() && crate::route::inside(o.p, &h.share) && !cars.iter().any(|c: &Car| {
+                c.spot == "seen" && gx::Footprint::new(c.p, c.dir, c.length, c.width).overlaps(o.car_footprint(), 0.0)
+            }) {
+                cars.push(Car { home: Some(hi), p: o.p, dir: [dir.x, dir.y], spot: "seen".into(), length, width, leave: vec![], out: vec![], out_speed: 0.0 });
                 left -= 1;
             }
         }
@@ -179,7 +327,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let mut along = t.car[0] * 0.5 + t.drive_gap;
             while left > 0 && along + t.car[0] * 0.5 <= len {
                 let q = gx::add(p(house_end), gx::mul(ax, along));
-                if drivable(q) {
+                if drivable(q) && reserve([q.x, q.y], [ax.x, ax.y], true) {
                     put([q.x, q.y], [ax.x, ax.y], "drive", &mut cars);
                     left -= 1;
                 }
@@ -191,6 +339,9 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 let best = pool.iter().enumerate().map(|(i, (q, _))| (gx::dist(p(*q), p(h.door)), i)).filter(|(d, _)| *d <= max).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                 let Some((_, i)) = best else { break };
                 let (q, dir) = pool.remove(i);
+                if !reserve(q, dir, true) {
+                    continue;
+                }
                 put(q, dir, spot, &mut cars);
                 if spot == "kerb" {
                     placed_kerb += 1;
@@ -199,6 +350,16 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             }
         }
         unplaced += left;
+    }
+    for (q, dir) in bays {
+        if !rng.chance(0.55) {
+            continue;
+        }
+        let qp = p(q);
+        if !reserve(q, dir, true) {
+            continue;
+        }
+        cars.push(Car { home: None, p: gx::round_pt(qp), dir, spot: "bay".into(), length: t.car[0], width: t.car[1], leave: vec![], out: vec![], out_speed: 0.0 });
     }
     let body = crate::body::Body::car(t.car[1], t.car_height, t.car_step, &t.car_crosses);
     let private = crate::access::private_lots(map)?;
@@ -315,4 +476,71 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     c.layer.cars = cars;
     c.layer.flows = flows;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outdoor_car_footprints_reject_buildings_and_trees() {
+        map::defs::init(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap());
+        let mut map = Map::default();
+        map.meta.half_size = 30.0;
+        map.buildings.push(map::schema::Building {
+            rings: vec![vec![[4.0, -3.0], [10.0, -3.0], [10.0, 3.0], [4.0, 3.0], [4.0, -3.0]]],
+            ..Default::default()
+        });
+        map.trees.push(map::schema::Tree {
+            p: [-5.0, 1.5],
+            height: 10.0,
+            crown: 4.0,
+            crown_base: 2.5,
+            leaf: "broadleaved".into(),
+            species: String::new(),
+            genus: String::new(),
+            leaf_cycle: String::new(),
+            trunk: 0.5,
+            form: String::new(),
+            form_from: String::new(),
+            profile: vec![],
+            source: "test".into(),
+            inferred: false,
+            filled_by: String::new(),
+        });
+        let g = crate::grid::Grid::build(&map).unwrap();
+        let blds = car_bld_boxes(&map);
+        let trees = car_tree_circles(&map);
+        assert!(!car_footprint_clear([2.2, 0.0], [1.0, 0.0], 4.4, 1.8, &g, &blds, &trees));
+        assert!(!car_footprint_clear([-5.0, 0.0], [1.0, 0.0], 4.4, 1.8, &g, &blds, &trees));
+        assert!(car_footprint_clear([0.0, -10.0], [1.0, 0.0], 4.4, 1.8, &g, &blds, &trees));
+    }
+
+    #[test]
+    fn kerb_spaces_follow_the_travel_direction_and_exclude_restricted_streets() {
+        map::defs::init(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap());
+        let mut map = Map::default();
+        let mut street = map::schema::Street {
+            line: vec![[0.0, 0.0], [30.0, 0.0]],
+            half: [5.0, 5.0],
+            lanes: 2,
+            ..Default::default()
+        };
+        for side in &mut street.parking {
+            side.position = "lane".into();
+        }
+        map.streets.push(street);
+        let t = td().unwrap();
+        let np = NoParking { junction: 5.0, crossing: 5.0, hydrant: 5.0 };
+        let spaces = |m: &Map, right| kerb_spaces(m, &t, &np, &[], right);
+        for right in [true, false] {
+            let places = spaces(&map, right);
+            assert!(!places.is_empty());
+            assert!(places.iter().all(|(q, d)| (d[0] > 0.0) == ((q[1] < 0.0) == right)));
+        }
+        map.streets[0].oneway = true;
+        assert!(spaces(&map, true).iter().all(|(_, d)| d[0] > 0.0));
+        map.streets[0].parking_regime = Some("none".into());
+        assert!(spaces(&map, true).is_empty());
+    }
 }

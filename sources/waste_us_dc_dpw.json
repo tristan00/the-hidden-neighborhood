@@ -7,9 +7,9 @@
   "DAY_: the route's collection days as DPW writes them ('Tuesday/Friday'); ROUTE_ID the route; CUST_CNT customers on the route",
   "kind waste_collection feeds the game's schedules"
  ],
- "role": "evidence",
+ "role": "facts",
  "adapter": "features",
- "priority": 0,
+ "priority": 50,
  "coverage": [
   [
    38.79,
@@ -38,10 +38,10 @@
    "match": {
     "ROUTE_ID": "*"
    },
-   "kind": "waste_collection",
+   "kind": "waste_zone",
    "geom": "area",
    "attrs": {
-    "refuse_days": "DAY_",
+    "waste_days": "DAY_",
     "area_id": "ROUTE_ID",
     "customers": "CUST_CNT"
    }

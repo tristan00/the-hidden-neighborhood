@@ -7,7 +7,8 @@ use map::game::GameLayer;
 use map::schema::Map;
 use std::sync::Arc;
 
-const HEADER: &str = "# sim log v1";
+const HEADER: &str = "# sim log v2";
+const LEGACY_HEADER: &str = "# sim log v1";
 
 pub const SAVE_EXT: &str = "simlog";
 
@@ -24,7 +25,9 @@ impl Recorder {
     }
 
     pub fn of(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, files: String, spec: Spec) -> Result<Recorder> {
-        let lines = vec![HEADER.to_string(), format!("spec {}", serde_json::to_string(&spec)?), format!("files {files}")];
+        let spec_json = serde_json::to_string(&spec)?;
+        let spec: Spec = serde_json::from_str(&spec_json)?;
+        let lines = vec![HEADER.to_string(), format!("spec {spec_json}"), format!("files {files}")];
         Ok(Recorder { sim: Sim::new(map, layer, spec)?, lines })
     }
 
@@ -39,7 +42,22 @@ impl Recorder {
     }
 
     pub fn text(&self) -> String {
-        let mut t = self.lines.join("\n");
+        let spec_line = serde_json::to_string(&self.sim.spec)
+            .ok()
+            .map(|s| format!("spec {s}"));
+        let mut t = self
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                if i == 1 && l.starts_with("spec ") {
+                    spec_line.as_deref().unwrap_or(l.as_str())
+                } else {
+                    l.as_str()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         t.push_str(&format!("\nend {}\n", self.sim.clock.tick));
         t
     }
@@ -79,16 +97,30 @@ pub fn replay(map_json: &str, game_json: &str, log: &str) -> Result<Sim> {
 }
 
 pub fn resume(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, files: &str, log: &str) -> Result<Recorder> {
+    run(map, layer, files, log, true)
+}
+
+pub fn reseal(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, files: &str, log: &str) -> Result<Recorder> {
+    run(map, layer, files, log, false)
+}
+
+fn run(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, files: &str, log: &str, verify: bool) -> Result<Recorder> {
     let mut lines = log.lines();
-    if lines.next() != Some(HEADER) {
-        bail!("not a sim log (first line is not {HEADER:?})");
-    }
+    let legacy = match lines.next() {
+        Some(HEADER) => false,
+        Some(LEGACY_HEADER) => true,
+        _ => bail!("not a sim log (unrecognized header)"),
+    };
     let spec: Spec = serde_json::from_str(lines.next().and_then(|l| l.strip_prefix("spec ")).context("no spec line")?)?;
     let made = lines.next().and_then(|l| l.strip_prefix("files ")).context("no files line")?;
     if made != files {
         bail!("the log was made from other map or game files ({made}, these are {files})");
     }
     let mut rec = Recorder::of(map, layer, files.to_string(), spec)?;
+    if legacy {
+        rec.lines[0] = LEGACY_HEADER.to_string();
+        rec.sim.legacy_households = true;
+    }
     let mut pending: Vec<Command> = vec![];
     for l in lines {
         if let Some(rest) = l.strip_prefix("= ") {
@@ -98,7 +130,7 @@ pub fn resume(map: impl Into<Arc<Map>>, layer: impl Into<Arc<GameLayer>>, files:
                 rec.step(&std::mem::take(&mut pending));
             }
             let got = format!("{:016x}", rec.sim.hash());
-            if got != h {
+            if verify && got != h {
                 bail!("replay diverged at tick {t}: state hash {got}, the log has {h}");
             }
         } else if let Some(t) = l.strip_prefix("end ") {

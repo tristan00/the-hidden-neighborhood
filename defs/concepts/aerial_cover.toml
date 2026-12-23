@@ -71,7 +71,7 @@ classes = ["building", "pervious", "impervious", "bare_soil", "water", "conifero
 
 [[layer]]
 name = "owl"
-raster = "detect_owl"
+raster = "owl_ortho"
 expr = "class"
 classes = ["none", "pool", "trampoline", "shed", "deck", "solar_panel"]
 
@@ -82,14 +82,398 @@ expr = "class"
 classes = ["none", "2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025"]
 
 [[class]]
+name = "pool"
+is = { flair = "pool" }
+[[class]]
+name = "water"
+is = { flair = "water" }
+range = { height = ["-inf", 2.0], ndwi = [-0.05, "inf"], exg = ["-inf", 0.06] }
+[[class]]
+name = "water"
+is = { flair = "water" }
+absent = ["height"]
+range = { ndwi = [-0.05, "inf"], exg = ["-inf", 0.06] }
+[[class]]
+name = "water"
+is = { flair = "water" }
+absent = ["ndwi"]
+range = { height = ["-inf", 2.0], exg = ["-inf", 0.06] }
+[[class]]
+name = "water"
+is = { flair = "water" }
+absent = ["height", "ndwi"]
+range = { exg = ["-inf", 0.06] }
+[[class]]
+name = "shadow"
+is = { flair = "!water", seg = "!impervious|building" }
+range = { luma = ["-inf", 42.0], tall_near = [2.0, "inf"], height = ["-inf", 2.0], exg = ["-inf", 0.04], ndvi = ["-inf", 0.22] }
+[[class]]
+name = "shadow"
+is = { flair = "!water", seg = "!impervious|building" }
+absent = ["ndvi"]
+range = { luma = ["-inf", 42.0], tall_near = [2.0, "inf"], height = ["-inf", 2.0], exg = ["-inf", 0.04] }
+[[class]]
+name = "shadow"
+is = { flair = "!water" }
+absent = ["seg"]
+range = { luma = ["-inf", 42.0], tall_near = [2.0, "inf"], height = ["-inf", 2.0], exg = ["-inf", 0.04] }
+[[class]]
+name = "shadow"
+absent = ["flair"]
+range = { luma = ["-inf", 42.0], tall_near = [2.0, "inf"], ndwi = ["-inf", 0.0], exg = ["-inf", 0.04], ndvi = ["-inf", 0.22] }
+[[class]]
+name = "shadow"
+absent = ["flair", "ndwi"]
+range = { luma = ["-inf", 42.0], tall_near = [2.0, "inf"], height = ["-inf", 2.0], exg = ["-inf", 0.04] }
+[[class]]
+name = "tree"
+range = { chm = [2.5, "inf"] }
+[[class]]
+name = "tree"
+is = { seg = "tree" }
+range = { height = [2.5, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "tree"
+is = { seg = "tree", flair = "!water" }
+range = { height = [2.0, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "tree"
+range = { height = [2.5, "inf"], exg = [0.04, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "tree"
+range = { height = [2.5, "inf"], ndvi = [0.22, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "tree"
+absent = ["height"]
+is = { seg = "tree", flair = "coniferous|deciduous|mixed|ligneous" }
+range = { footprint = ["-inf", 0.5] }
+[[class]]
+name = "roof"
+is = { flair = "building" }
+range = { height = [2.0, "inf"], exg = ["-inf", 0.04] }
+[[class]]
+name = "roof"
+is = { seg = "building" }
+range = { height = [2.0, "inf"] }
+[[class]]
+name = "roof"
+is = { flair = "building" }
+absent = ["height"]
+[[class]]
+name = "roof"
+is = { seg = "building" }
+absent = ["height"]
+range = { footprint = [0.5, "inf"] }
+[[class]]
+name = "water"
+absent = ["flair"]
+range = { ndwi = [0.02, "inf"], height = ["-inf", 2.0], exg = ["-inf", 0.06] }
+[[class]]
+name = "water"
+absent = ["flair", "height"]
+range = { ndwi = [0.02, "inf"], exg = ["-inf", 0.06] }
+[[class]]
+name = "vegetation"
+is = { seg = "low_vegetation" }
+range = { height = ["-inf", 2.0], exg = [0.04, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+is = { seg = "low_vegetation", flair = "herbaceous|brushwood|agricultural|coniferous|deciduous" }
+range = { height = ["-inf", 2.0], exg = [0.01, "inf"], ndvi = [0.05, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+is = { seg = "low_vegetation", flair = "herbaceous|brushwood|agricultural|coniferous|deciduous" }
+absent = ["ndvi"]
+range = { height = ["-inf", 2.0], exg = [0.01, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["height"]
+is = { seg = "low_vegetation", flair = "!building" }
+range = { exg = [0.04, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["height", "flair"]
+is = { seg = "low_vegetation" }
+range = { footprint = ["-inf", 0.5], exg = [0.04, "inf"] }
+[[class]]
+name = "vegetation"
+absent = ["height"]
+is = { seg = "low_vegetation", flair = "herbaceous|brushwood|agricultural|coniferous|deciduous" }
+range = { exg = [0.01, "inf"], ndvi = [0.05, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["height", "ndvi"]
+is = { seg = "low_vegetation", flair = "herbaceous|brushwood|agricultural|coniferous|deciduous" }
+range = { exg = [0.01, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+range = { height = ["-inf", 2.0], exg = [0.09, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["height"]
+is = { flair = "!building" }
+range = { footprint = ["-inf", 0.5], exg = [0.09, "inf"] }
+[[class]]
+name = "vegetation"
+is = { seg = "!impervious|building" }
+range = { ndvi = ["otsu", "inf"], height = ["-inf", 2.0], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["seg"]
+range = { ndvi = ["otsu", "inf"], height = ["-inf", 2.0], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["height"]
+is = { flair = "!building", seg = "!impervious|building" }
+range = { ndvi = ["otsu", "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["height", "seg"]
+is = { flair = "!building" }
+range = { ndvi = ["otsu", "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+is = { seg = "!impervious|building", flair = "!impervious|building" }
+range = { straw = [0.085, "inf"], ndvi = [0.02, "inf"], height = ["-inf", 2.0], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+is = { seg = "low_vegetation" }
+range = { height = ["-inf", 2.0], straw = [0.065, "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "concrete"
+is = { seg = "impervious", flair = "impervious|building|bare_soil|plowed|herbaceous|brushwood|agricultural" }
+range = { height = ["-inf", 2.0], exg = ["-inf", 0.04], ndvi = ["-inf", 0.20], luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+is = { seg = "impervious", flair = "impervious|building|bare_soil|plowed|herbaceous|brushwood|agricultural" }
+range = { height = ["-inf", 2.0], exg = ["-inf", 0.04], ndvi = ["-inf", 0.20] }
+[[class]]
+name = "concrete"
+is = { seg = "impervious", flair = "impervious|building|bare_soil|plowed|herbaceous|brushwood|agricultural" }
+absent = ["ndvi"]
+range = { height = ["-inf", 2.0], exg = ["-inf", 0.04], luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+is = { seg = "impervious", flair = "impervious|building|bare_soil|plowed|herbaceous|brushwood|agricultural" }
+absent = ["ndvi"]
+range = { height = ["-inf", 2.0], exg = ["-inf", 0.04] }
+[[class]]
+name = "concrete"
+is = { seg = "impervious", flair = "impervious|building|bare_soil|plowed|herbaceous|brushwood|agricultural" }
+absent = ["height", "ndvi"]
+range = { exg = ["-inf", 0.04], luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+is = { seg = "impervious", flair = "impervious|building|bare_soil|plowed|herbaceous|brushwood|agricultural" }
+absent = ["height", "ndvi"]
+range = { exg = ["-inf", 0.04] }
+[[class]]
+name = "concrete"
+is = { flair = "building" }
+range = { height = ["-inf", 2.0], luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+is = { flair = "building" }
+range = { height = ["-inf", 2.0] }
+[[class]]
+name = "concrete"
+absent = ["seg"]
+is = { flair = "impervious" }
+range = { luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+absent = ["seg"]
+is = { flair = "impervious" }
+[[class]]
+name = "paved"
+is = { seg = "car" }
+[[class]]
+name = "gravel"
+is = { flair = "pervious" }
+[[class]]
+name = "bare"
+is = { flair = "bare_soil|plowed", seg = "!building|impervious" }
+range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0], footprint = ["-inf", 0.5] }
+[[class]]
+name = "bare"
+absent = ["height"]
+is = { flair = "bare_soil|plowed", seg = "!building|impervious" }
+range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "bare"
+absent = ["seg"]
+is = { flair = "bare_soil|plowed" }
+range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "bare"
+absent = ["ndvi"]
+is = { flair = "bare_soil|plowed", seg = "!building|impervious" }
+range = { height = ["-inf", 2.0], footprint = ["-inf", 0.5] }
+[[class]]
+name = "bare"
+absent = ["ndvi", "height"]
+is = { flair = "bare_soil|plowed", seg = "!building|impervious" }
+range = { footprint = ["-inf", 0.5] }
+[[class]]
+name = "bare"
+absent = ["ndvi", "seg"]
+is = { flair = "bare_soil|plowed" }
+range = { footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["ndvi"]
+is = { flair = "coniferous|deciduous|brushwood|vineyard|herbaceous|agricultural" }
+[[class]]
+name = "roof"
+absent = ["flair", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = [2.0, "inf"] }
+[[class]]
+name = "vegetation"
+absent = ["flair", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0], straw = [0.065, "inf"] }
+[[class]]
+name = "bare"
+absent = ["flair", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0], straw = [0.035, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["flair", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0], luma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["flair", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0] }
+[[class]]
+name = "roof"
+absent = ["flair", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = [0.5, "inf"] }
+[[class]]
+name = "vegetation"
+absent = ["flair", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5], straw = [0.065, "inf"] }
+[[class]]
+name = "bare"
+absent = ["flair", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5], straw = [0.035, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["flair", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5], luma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["flair", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["flair", "ndvi"]
+range = { exg = ["otsu", "inf"] }
+[[class]]
+name = "roof"
+absent = ["flair"]
+range = { ndvi = ["-inf", "otsu"], height = [2.0, "inf"] }
+[[class]]
+name = "vegetation"
+absent = ["flair"]
+range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0], straw = [0.065, "inf"] }
+[[class]]
+name = "bare"
+absent = ["flair"]
+range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0], straw = [0.035, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["flair"]
+range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0], nluma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["flair"]
+range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0] }
+[[class]]
+name = "roof"
+absent = ["flair", "height"]
+range = { ndvi = ["-inf", "otsu"], footprint = [0.5, "inf"] }
+[[class]]
+name = "vegetation"
+absent = ["flair", "height"]
+range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5], straw = [0.065, "inf"] }
+[[class]]
+name = "bare"
+absent = ["flair", "height"]
+range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5], straw = [0.035, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["flair", "height"]
+range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5], nluma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["flair", "height"]
+range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+range = { ndvi = ["otsu", "inf"], footprint = ["-inf", 0.5], height = ["-inf", 2.0] }
+[[class]]
+name = "vegetation"
+absent = ["height"]
+range = { ndvi = ["otsu", "inf"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+range = { exg = [0.025, "inf"], footprint = ["-inf", 0.5] }
+is = { flair = "herbaceous|brushwood|agricultural", seg = "!building|impervious" }
+[[class]]
+name = "vegetation"
+absent = ["seg"]
+range = { exg = [0.025, "inf"], footprint = ["-inf", 0.5] }
+is = { flair = "herbaceous|brushwood|agricultural" }
+[[class]]
+name = "vegetation"
+range = { ndvi = [0.05, "inf"], footprint = ["-inf", 0.5] }
+is = { flair = "herbaceous|brushwood|agricultural", seg = "!building|impervious" }
+[[class]]
+name = "vegetation"
+absent = ["seg"]
+range = { ndvi = [0.05, "inf"], footprint = ["-inf", 0.5] }
+is = { flair = "herbaceous|brushwood|agricultural" }
+[[class]]
+name = "vegetation"
+range = { straw = [0.065, "inf"], footprint = ["-inf", 0.5] }
+is = { flair = "herbaceous|brushwood|agricultural", seg = "!building|impervious" }
+[[class]]
+name = "vegetation"
+absent = ["seg"]
+range = { straw = [0.065, "inf"], footprint = ["-inf", 0.5] }
+is = { flair = "herbaceous|brushwood|agricultural" }
+[[class]]
+name = "bare"
+range = { ndvi = ["-inf", 0.05], exg = ["-inf", 0.025], footprint = ["-inf", 0.5] }
+is = { flair = "herbaceous|brushwood|agricultural", seg = "!building|impervious" }
+[[class]]
+name = "bare"
+absent = ["seg"]
+range = { ndvi = ["-inf", 0.05], exg = ["-inf", 0.025], footprint = ["-inf", 0.5] }
+is = { flair = "herbaceous|brushwood|agricultural" }
+[[class]]
+name = "concrete"
+is = { seg = "impervious" }
+range = { height = ["-inf", 2.0], exg = ["-inf", 0.04], luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+is = { seg = "impervious" }
+range = { height = ["-inf", 2.0], exg = ["-inf", 0.04] }
+[[class]]
+name = "concrete"
+absent = ["height"]
+is = { seg = "impervious" }
+range = { exg = ["-inf", 0.04], luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+absent = ["height"]
+is = { seg = "impervious" }
+range = { exg = ["-inf", 0.04] }
+[[class]]
 name = "roof"
 is = { cover = "building" }
 [[class]]
 name = "pool"
 is = { cover = "pool" }
-[[class]]
-name = "pool"
-is = { flair = "pool" }
 [[class]]
 name = "water"
 is = { cover = "water" }
@@ -108,145 +492,3 @@ is = { cover = "conifer|broadleaf|mixed_trees" }
 [[class]]
 name = "vegetation"
 is = { cover = "shrub|grass|developed_open|crop|vineyard|wetland" }
-[[class]]
-name = "water"
-is = { flair = "water" }
-range = { height = ["-inf", 2.0] }
-[[class]]
-name = "water"
-is = { flair = "water" }
-absent = ["height"]
-[[class]]
-name = "shadow"
-is = { flair = "!water" }
-range = { luma = ["-inf", 40.0], tall_near = [2.0, "inf"], height = ["-inf", 2.0] }
-[[class]]
-name = "shadow"
-absent = ["flair"]
-range = { luma = ["-inf", 40.0], tall_near = [2.0, "inf"], ndwi = ["-inf", 0.0] }
-[[class]]
-name = "shadow"
-absent = ["flair", "ndwi"]
-range = { luma = ["-inf", 40.0], tall_near = [2.0, "inf"], height = ["-inf", 2.0] }
-[[class]]
-name = "roof"
-is = { flair = "building" }
-range = { height = [2.0, "inf"] }
-[[class]]
-name = "roof"
-is = { flair = "building" }
-absent = ["height"]
-[[class]]
-name = "water"
-absent = ["flair"]
-range = { ndwi = [0.0, "inf"] }
-[[class]]
-name = "tree"
-range = { chm = [2.5, "inf"] }
-[[class]]
-name = "vegetation"
-range = { ndvi = ["otsu", "inf"], height = ["-inf", 2.0] }
-[[class]]
-name = "vegetation"
-absent = ["height"]
-is = { flair = "!building" }
-range = { ndvi = ["otsu", "inf"] }
-[[class]]
-name = "vegetation"
-range = { straw = [0.085, "inf"], ndvi = [0.02, "inf"], height = ["-inf", 2.0] }
-[[class]]
-name = "concrete"
-is = { flair = "building" }
-range = { height = ["-inf", 2.0], luma = ["otsu_within", "inf"] }
-[[class]]
-name = "paved"
-is = { flair = "building" }
-range = { height = ["-inf", 2.0] }
-[[class]]
-name = "concrete"
-is = { flair = "impervious" }
-range = { luma = ["otsu_within", "inf"] }
-[[class]]
-name = "paved"
-is = { flair = "impervious" }
-[[class]]
-name = "paved"
-is = { seg = "car" }
-[[class]]
-name = "gravel"
-is = { flair = "pervious" }
-[[class]]
-name = "bare"
-is = { flair = "bare_soil|plowed" }
-range = { ndvi = ["-inf", "otsu"] }
-[[class]]
-name = "bare"
-absent = ["ndvi"]
-is = { flair = "bare_soil|plowed" }
-[[class]]
-name = "vegetation"
-absent = ["ndvi"]
-is = { flair = "coniferous|deciduous|brushwood|vineyard|herbaceous|agricultural" }
-[[class]]
-name = "roof"
-absent = ["flair", "ndvi"]
-range = { exg = ["-inf", "otsu"], height = [2.0, "inf"] }
-[[class]]
-name = "concrete"
-absent = ["flair", "ndvi"]
-range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0], luma = ["otsu", "inf"] }
-[[class]]
-name = "paved"
-absent = ["flair", "ndvi"]
-range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0] }
-[[class]]
-name = "roof"
-absent = ["flair", "ndvi", "height"]
-range = { exg = ["-inf", "otsu"], footprint = [0.5, "inf"] }
-[[class]]
-name = "concrete"
-absent = ["flair", "ndvi", "height"]
-range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5], luma = ["otsu", "inf"] }
-[[class]]
-name = "paved"
-absent = ["flair", "ndvi", "height"]
-range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
-[[class]]
-name = "vegetation"
-absent = ["flair", "ndvi"]
-range = { exg = ["otsu", "inf"] }
-[[class]]
-name = "roof"
-absent = ["flair"]
-range = { ndvi = ["-inf", "otsu"], height = [2.0, "inf"] }
-[[class]]
-name = "concrete"
-absent = ["flair"]
-range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0], nluma = ["otsu", "inf"] }
-[[class]]
-name = "paved"
-absent = ["flair"]
-range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0] }
-[[class]]
-name = "roof"
-absent = ["flair", "height"]
-range = { ndvi = ["-inf", "otsu"], footprint = [0.5, "inf"] }
-[[class]]
-name = "concrete"
-absent = ["flair", "height"]
-range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5], nluma = ["otsu", "inf"] }
-[[class]]
-name = "paved"
-absent = ["flair", "height"]
-range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
-[[class]]
-name = "vegetation"
-range = { ndvi = ["otsu", "inf"] }
-[[class]]
-name = "vegetation"
-range = { straw = [0.065, "inf"] }
-is = { flair = "herbaceous|brushwood|agricultural" }
-[[class]]
-name = "bare"
-range = { ndvi = ["-inf", "otsu"] }
-is = { flair = "herbaceous|brushwood|agricultural" }

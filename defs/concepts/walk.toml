@@ -7,3 +7,10 @@ path_classes = "footway|path|steps"
 path_width = { measure = "median", kind = "path", attr = "width", where = { class = "footway" }, valid = [0.6, 4.0], min_samples = 5, default = 1.2 }
 walk_surface = "walk"
 patio_surface = "patio"
+max_lot_area = 2500.0
+max_walk_area = 250.0
+max_patio_area = 150.0
+max_walk_width = 4.0
+residential_land_use = "residential|mixed_residential"
+commercial_land_use = "commercial|retail"
+excluded_land_use = "park|forest|wood|meadow|grass|farmland|agricultural|industrial|commercial|retail|warehouse|cemetery|recreation_ground|pitch|quarry|railway|landfill|allotments|school|university|hospital|military"

@@ -1,0 +1,49 @@
+{
+ "id": "addresses_au_wa",
+ "name": "Western Australia Cadastre Address points (Landgate / SLIP)",
+ "license": "CC BY 4.0 (Western Australian Land Information Authority - Landgate)",
+ "notes": [
+  "SLIP_Public_Services/Places_and_Addresses/MapServer/4 Cadastre Address Large Scale polygons converted to centroids."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -35.2,
+   112.9,
+   -13.7,
+   129.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -32.08998,
+  115.94267
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/Places_and_Addresses/MapServer/4/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=land_id,road_number_1,road_name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat",
+  "centroid": true
+ },
+ "rules": [
+  {
+   "match": {
+    "road_number_1": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "register_id": "land_id",
+    "housenumber": "road_number_1",
+    "street": "road_name"
+   }
+  }
+ ]
+}

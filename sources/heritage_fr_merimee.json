@@ -1,0 +1,46 @@
+{
+ "id": "heritage_fr_merimee",
+ "name": "Base Merimee Monuments Historiques (France, Ministry of Culture)",
+ "license": "Licence Ouverte Etalab 2.0 (Ministere de la Culture)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.84985,
+  2.35115
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "bulk_geojson",
+  "url": "https://static.data.gouv.fr/resources/immeubles-proteges-au-titre-des-monuments-historiques-3/20240213-135213/liste-des-immeubles-proteges-au-titre-des-monuments-historiques.geojson",
+  "answer_s": 300,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "reference": "*"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "titre_editorial_de_la_notice",
+    "register_id": "reference"
+   }
+  }
+ ]
+}

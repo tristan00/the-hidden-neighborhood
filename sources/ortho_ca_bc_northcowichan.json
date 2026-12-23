@@ -1,0 +1,39 @@
+{
+ "id": "ortho_ca_bc_northcowichan",
+ "name": "GeoBC North Cowichan Orthophoto Mosaic (British Columbia, WMS)",
+ "license": "Open Government Licence - British Columbia",
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 2,
+ "provides": "ortho",
+ "coverage": [
+  [
+   48.70,
+   -123.95,
+   49.05,
+   -123.50
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  48.79306,
+  -123.73239
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://openmaps.gov.bc.ca/ecwp/ecw_wms.dll?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=regional_mosaics_nc_northcowichan_c10cm_utm10_2002_2007&STYLES=&SRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.15,
+  "max_px": 2048,
+  "answer_s": 30,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

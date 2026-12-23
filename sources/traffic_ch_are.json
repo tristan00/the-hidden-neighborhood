@@ -32,7 +32,8 @@
   "page": 200,
   "max_pages": 20,
   "axis": "lonlat",
-  "features": "/results"
+  "features": "/results",
+  "centroid": true
  },
  "rules": [
   {
@@ -40,7 +41,7 @@
     "dtv_fzg": "*"
    },
    "kind": "traffic_count",
-   "geom": "line",
+   "geom": "point",
    "set": {
     "method": "modelled (national passenger transport model)"
    },

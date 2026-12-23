@@ -1,0 +1,41 @@
+{
+ "id": "lights_us_in_facilities_streets_wfl1",
+ "name": "Facilities Streets_WFL1 (light, IN)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   37.7959,
+   -89.4777,
+   39.6547,
+   -82.8885
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services6.arcgis.com/fNXNBJbAYVE0ofuO/arcgis/rest/services/Facilities_Streets_WFL1/FeatureServer/2/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {}
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  39.10841,
+  -84.54893
+ ]
+}

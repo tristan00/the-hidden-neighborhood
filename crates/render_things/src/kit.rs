@@ -1,14 +1,68 @@
 use anyhow::{anyhow, Result};
-use map::game::GameLayer;
 use map::schema::{Map, Prop};
 use render_kit::parts::{Kit, Thing};
 use render_kit::Builder;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+fn glb_prop_kinds() -> &'static BTreeSet<String> {
+    static SET: OnceLock<BTreeSet<String>> = OnceLock::new();
+    SET.get_or_init(|| {
+        let mut out = BTreeSet::new();
+        let root = map::defs::root();
+        for sub in ["assets/models/props", "assets/models/flora", "assets/models/arch", "assets/models/vehicles"] {
+            let dir = root.join(sub);
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|e| e.to_str()) == Some("glb") {
+                        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                            out.insert(stem.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    })
+}
+
+fn glb_prop_alias(kind: &str) -> &str {
+    match kind {
+        "fallen_log" => "log",
+        "boulder" => "rock_pile",
+        "flower" => "flower_clump",
+        "chicken_coop" => "coop",
+        "flower_pot" | "planter_pot" => "pot",
+        "waste_basket" => "trash_can",
+        "waste_disposal" => "dumpster",
+        "surveillance" | "camera" => "cctv",
+        "grill" | "barbecue" => "bbq",
+        "play_structure" | "play_equipment" | "play_roundabout" => "play_set",
+        "car" | "sedan" => "saloon",
+        "truck" | "lorry" => "box",
+        "bike" => "bicycle",
+        _ => kind,
+    }
+}
+
+pub fn has_glb_prop(kind: &str) -> bool {
+    let set = glb_prop_kinds();
+    let stripped = kind.strip_prefix("wall/").or_else(|| kind.strip_prefix("vehicles/")).unwrap_or(kind);
+    let k = glb_prop_alias(stripped);
+    if set.contains(k) {
+        return true;
+    }
+    if let Some((base, _)) = k.split_once('/') {
+        return set.contains(glb_prop_alias(base));
+    }
+    false
+}
 
 pub fn load() -> Result<&'static Kit> {
     Kit::shared(|| {
         let table = map::defs::load("render/parts").map_err(|e| format!("{e:#}"))?;
-        let font = map::defs::load("render/font").map_err(|e| format!("{e:#}"))?;
+        let font = render_kit::text::Font::from_root(map::defs::root())?;
         Kit::new(table, font).map_err(|e| format!("defs/render/{e}"))
     })
     .map_err(|e| anyhow!(e))
@@ -21,11 +75,8 @@ fn key<'a>(kit: &Kit, p: &'a Prop) -> std::borrow::Cow<'a, str> {
             return std::borrow::Cow::Owned(typed);
         }
     }
-    if !kit.table.kind.contains_key(&p.kind) {
-        let furn = format!("furniture/{}", p.kind);
-        if kit.table.kind.contains_key(&furn) {
-            return std::borrow::Cow::Owned(furn);
-        }
+    if p.kind == "information" {
+        return std::borrow::Cow::Borrowed("sign");
     }
     std::borrow::Cow::Borrowed(p.kind.as_str())
 }
@@ -48,28 +99,52 @@ fn measures_parts(h: f64, attrs: &BTreeMap<String, String>) -> ([f64; 3], BTreeM
     (size, nums)
 }
 
-pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &std::collections::BTreeSet<usize>) -> Result<()> {
+pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, banks: Option<&map::ground::Ground>) -> Result<()> {
     use rayon::prelude::*;
     let ground = b.ground().cloned();
     let chunk_size = 1024usize;
     let batches: Vec<(Vec<render_kit::Piece>, BTreeMap<String, usize>)> = map
         .props
         .par_chunks(chunk_size)
-        .enumerate()
-        .map(|(ci, slice)| -> Result<(Vec<render_kit::Piece>, BTreeMap<String, usize>)> {
+        .map(|slice| -> Result<(Vec<render_kit::Piece>, BTreeMap<String, usize>)> {
             let mut local = Builder::new(ground.clone());
             let mut unknown = BTreeMap::<String, usize>::new();
-            let base = ci * chunk_size;
-            for (k, p) in slice.iter().enumerate() {
-                let i = base + k;
-                if vehicles.contains(&p.kind) || skip.contains(&i) {
+            for p in slice {
+                if has_glb_prop(&p.kind) {
                     continue;
                 }
-                let foot = local.ground().map(|g| g.at(p.p));
+                let foot = banks.map(|g| g.at(p.p)).or_else(|| local.ground().map(|g| g.at(p.p)));
                 local.stand(foot);
                 let kind = key(kit, p);
                 let out = [p.yaw.sin(), p.yaw.cos()];
-                let (size, mut nums) = measures_parts(p.height, &p.attrs);
+                let (mut size, mut nums) = measures_parts(p.height, &p.attrs);
+                if kind.as_ref() == "bridge_pier" {
+                    let g = local.ground();
+                    let base = |q: [f64; 2]| g.map_or(0.0, |gr| gr.at(q));
+                    let deck_z = map.bridges.iter().filter(|br| br.line.len() >= 2 && br.deck.len() == br.line.len()).find_map(|br| {
+                        let mut best = (f64::MAX, 0.0);
+                        for (bi, s) in br.line.windows(2).enumerate() {
+                            let (a, c) = (s[0], s[1]);
+                            let d = [c[0] - a[0], c[1] - a[1]];
+                            let l2 = d[0] * d[0] + d[1] * d[1];
+                            let t = if l2 > 0.0 { (((p.p[0] - a[0]) * d[0] + (p.p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                            let q = [a[0] + d[0] * t, a[1] + d[1] * t];
+                            let dist = (p.p[0] - q[0]).hypot(p.p[1] - q[1]);
+                            if dist < best.0 {
+                                let (za, zb) = (base(a) + br.deck[bi], base(c) + br.deck[bi + 1]);
+                                best = (dist, za + t * (zb - za));
+                            }
+                        }
+                        (best.0 <= 8.0 || render_kit::plane::inside(&br.rings, p.p)).then_some(best.1)
+                    });
+                    if let Some(dz) = deck_z {
+                        let clear = (dz - 0.8) - foot.unwrap_or(0.0);
+                        if clear <= 0.25 {
+                            continue;
+                        }
+                        size[2] = if size[2] > 0.0 { size[2].min(clear) } else { clear };
+                    }
+                }
                 if let (Some(g), Some(z0)) = (local.ground(), foot) {
                     let drop = kit.footprint_drop(g, &kind, p.p, out, size, true, z0);
                     if drop > 0.0 {
@@ -77,17 +152,12 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &s
                     }
                 }
                 let colour = p.attrs.get("colour").and_then(|c| map::colour::parse(c));
-                let sign_text = if kind.as_ref() == "street_name_sign" { p.text.split('|').next().unwrap_or("") } else { "" };
-                let mut signal_attrs;
-                let attrs = if kind.as_ref() == "traffic_signal" && !p.attrs.contains_key("phase") {
-                    signal_attrs = p.attrs.clone();
-                    let ns = out[1].abs() >= out[0].abs();
-                    signal_attrs.insert("phase".into(), if ns { "green" } else { "red" }.into());
-                    &signal_attrs
+                let sign_text = if matches!(kind.as_ref(), "sign" | "one_way_sign" | "parking_sign") {
+                    p.text.split('|').next().unwrap_or("")
                 } else {
-                    &p.attrs
+                    ""
                 };
-                let t = Thing { p: p.p, out, z: 0.0, size, nums, attrs, colour, text: sign_text };
+                let t = Thing { p: p.p, out, z: 0.0, size, nums, attrs: &p.attrs, colour, text: sign_text };
                 if !kit.draw(&mut local, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
                     *unknown.entry(kind.into_owned()).or_default() += 1;
                 }
@@ -109,65 +179,6 @@ pub fn draw(b: &mut Builder, map: &Map, kit: &Kit, vehicles: &[String], skip: &s
     Ok(())
 }
 
-pub fn one(b: &mut Builder, p: &Prop, kit: &Kit, open: bool, tipped: bool) -> Result<()> {
-    let mut attrs = p.attrs.clone();
-    if open {
-        attrs.insert("form".into(), "open".into());
-        attrs.insert("open".into(), "1".into());
-    }
-    let kind = key(kit, p);
-    let foot = b.ground().map_or(0.0, |g| g.at(p.p));
-    let mut own = Builder::new(None);
-    let out = [p.yaw.sin(), p.yaw.cos()];
-    let (size, nums) = measures_parts(p.height, &attrs);
-    let t = Thing { p: [0.0, 0.0], out, z: 0.0, size, nums, attrs: &attrs, colour: attrs.get("colour").and_then(|c| map::colour::parse(c)), text: "" };
-    kit.draw(&mut own, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))?;
-    let o = [out[0] as f32, out[1] as f32];
-    let turn = |v: [f32; 3]| -> [f32; 3] {
-        if !tipped {
-            return v;
-        }
-        let along = v[0] * o[0] + v[1] * o[1];
-        [v[0] - along * o[0] - v[2] * o[0], v[1] - along * o[1] - v[2] * o[1], along]
-    };
-    let mut pieces = own.finish();
-    let low = pieces.iter().flat_map(|q| q.mesh.positions.iter()).map(|v| turn(*v)[2]).fold(f32::INFINITY, f32::min);
-    let lift = if tipped && low.is_finite() { -low } else { 0.0 };
-    for piece in &mut pieces {
-        for v in &mut piece.mesh.positions {
-            let q = turn(*v);
-            *v = [q[0] + p.p[0] as f32, q[1] + p.p[1] as f32, q[2] + lift + foot as f32];
-        }
-        for n in &mut piece.mesh.normals {
-            *n = turn(*n);
-        }
-    }
-    for piece in pieces {
-        b.add(piece);
-    }
-    Ok(())
-}
-
-pub fn dens(b: &mut Builder, game: &GameLayer, kit: &Kit) -> Result<()> {
-    let none = BTreeMap::new();
-    let mut unknown = BTreeMap::<String, usize>::new();
-    for d in &game.dens {
-        let g = b.ground().map(|gr| gr.at(d.p));
-        b.stand(g);
-        let kind = format!("den/{}", d.kind);
-        let local_z = (d.z - g.unwrap_or(0.0)).max(0.0);
-        let fl = d.facing[0].hypot(d.facing[1]);
-        let out = if fl > 1e-4 { [d.facing[0] / fl, d.facing[1] / fl] } else { [0.0, 1.0] };
-        let t = Thing { p: d.p, out, z: local_z, size: [0.0; 3], nums: BTreeMap::new(), attrs: &none, colour: None, text: "" };
-        if !kit.draw(b, &kind, &t).map_err(|e| anyhow!("defs/render/parts.toml {e}"))? {
-            *unknown.entry(kind).or_default() += 1;
-        }
-    }
-    b.stand(None);
-    report(&unknown, "dens");
-    Ok(())
-}
-
 pub fn report(unknown: &BTreeMap<String, usize>, what: &str) {
     if !unknown.is_empty() {
         eprintln!("{what} with no row in defs/render/parts.toml, drawn as its unknown marker: {unknown:?}");
@@ -179,23 +190,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bare_furniture_kinds_and_bridge_pier_resolve() {
+    fn parametric_props_and_signs_resolve() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         map::defs::init(&root);
         let kit = load().expect("parts.toml loads");
-        for kind in ["drinking_water", "vending_machine", "picnic_table", "bridge_pier", "recycling", "street_lamp"] {
+        for kind in ["bridge_pier", "sign", "one_way_sign", "speed_hump", "gutter", "downpipe", "wall/sign", "clock"] {
             let prop = Prop { kind: kind.into(), p: [0.0, 0.0], height: 0.0, yaw: 0.0, text: String::new(), attrs: BTreeMap::new(), source: String::new(), inferred: false, filled_by: String::new() };
-            let resolved = key(&kit, &prop);
+            let resolved = key(kit, &prop);
             assert!(kit.table.kind.contains_key(resolved.as_ref()), "{kind} resolved to missing row {resolved}");
         }
-        let mut attrs = BTreeMap::new();
-        attrs.insert("shelter".into(), "yes".into());
-        attrs.insert("bench".into(), "yes".into());
+        assert!(has_glb_prop("bench"));
+        assert!(has_glb_prop("wheelie_bin"));
+        assert!(has_glb_prop("fern"));
+        assert!(has_glb_prop("condenser"));
+        assert!(has_glb_prop("log"));
+        assert!(has_glb_prop("fallen_log"));
+        assert!(has_glb_prop("flower_clump"));
+        assert!(has_glb_prop("bramble"));
+        assert!(has_glb_prop("rock_pile"));
+        assert!(has_glb_prop("play_equipment"));
+        assert!(has_glb_prop("play_roundabout"));
+        let info = Prop { kind: "information".into(), p: [0.0, 0.0], height: 2.0, yaw: 0.0, text: "MAP".into(), attrs: BTreeMap::new(), source: String::new(), inferred: false, filled_by: String::new() };
+        assert_eq!(key(kit, &info).as_ref(), "sign");
+        assert!(!has_glb_prop("bridge_pier"));
+        assert!(!has_glb_prop("speed_hump"));
+        assert!(!has_glb_prop("wall/sign"));
+        for kind in [
+            "car",
+            "car/parked",
+            "car/traffic",
+            "saloon",
+            "sedan",
+            "hatchback",
+            "suv",
+            "pickup",
+            "van",
+            "box",
+            "truck",
+            "lorry",
+            "bus",
+            "tram",
+            "bicycle",
+            "bike",
+            "vehicles/saloon",
+        ] {
+            assert!(has_glb_prop(kind), "{kind} should resolve as GLB vehicle prop");
+        }
+        let mut map = Map::default();
+        for kind in ["car", "van", "suv", "bicycle"] {
+            map.props.push(Prop {
+                kind: kind.into(),
+                p: [1.0, 2.0],
+                height: 1.5,
+                yaw: 0.4,
+                text: String::new(),
+                attrs: BTreeMap::from([("length".into(), "4.55".into()), ("width".into(), "1.84".into())]),
+                source: "fill".into(),
+                inferred: false,
+                filled_by: "place".into(),
+            });
+        }
         let mut b = Builder::new(None);
-        let t = Thing { p: [0.0, 0.0], out: [0.0, 1.0], z: 0.0, size: [0.0; 3], nums: BTreeMap::new(), attrs: &attrs, colour: None, text: "" };
-        assert!(kit.draw(&mut b, "bus_stop", &t).expect("bus_stop draws"));
-        let pieces = b.finish();
-        assert!(pieces.iter().any(|p| p.material == "glass/clear"), "shelter=yes should emit glass windscreens");
-        assert!(pieces.iter().any(|p| p.material == "wall/wood"), "bench=yes should emit timber bench");
+        draw(&mut b, &map, kit, None).expect("draw succeeds");
+        assert!(b.finish().is_empty(), "GLB vehicle props should not emit fallback kit pieces");
     }
 }

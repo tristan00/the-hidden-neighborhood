@@ -1,0 +1,49 @@
+{
+ "id": "rail_sg_mrt",
+ "name": "Singapore Master Plan 2019 MRT/LRT Rail Lines (URA)",
+ "license": "Singapore Open Data Licence (Urban Redevelopment Authority)",
+ "notes": [
+  "MasterPlan2019RailLinelayer/FeatureServer/0 rapid transit lines across Singapore."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.1
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.29812,
+  103.84017
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/MasterPlan2019RailLinelayer/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=Name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Name": "*"
+   },
+   "kind": "rail",
+   "geom": "line",
+   "attrs": {
+    "name": "Name"
+   },
+   "set": {
+    "type": "subway"
+   }
+  }
+ ]
+}

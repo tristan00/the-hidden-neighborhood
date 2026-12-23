@@ -1,0 +1,44 @@
+{
+ "id": "traffic_ca_toronto",
+ "name": "City of Toronto Midblock Traffic Volume Counts",
+ "license": "Open Government Licence - Toronto",
+ "role": "evidence",
+ "adapter": "csv_points",
+ "priority": 0,
+ "coverage": [
+  [
+   43.58,
+   -79.64,
+   43.86,
+   -79.11
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  43.68058,
+  -79.41323
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://ckan0.cf.opendata.inter.prod-toronto.ca/datastore/dump/e90038e7-ccb9-4bd2-af3e-696adc904c18",
+  "lat_field": "latitude",
+  "lon_field": "longitude",
+  "id_field": "latest_count_id"
+ },
+ "rules": [
+  {
+   "match": {
+    "avg_daily_vol": "*"
+   },
+   "kind": "traffic_count",
+   "geom": "point",
+   "attrs": {
+    "aadt": "avg_daily_vol",
+    "road": "location_name",
+    "year": "latest_count_date_end"
+   }
+  }
+ ]
+}

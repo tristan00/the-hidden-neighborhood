@@ -1,0 +1,46 @@
+{
+ "id": "water_au_hydro_areas",
+ "name": "Australian Hydrological Geospatial Fabric (AHGF) Hydro Areas (Australia)",
+ "license": "CC BY 4.0 (Bureau of Meteorology / Geoscience Australia Digital Atlas)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -43.7,
+   112.9,
+   -10.0,
+   154.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.868,
+  151.209
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-ap1.arcgis.com/ypkPEy1AmwPKGNNv/arcgis/rest/services/Geofabric_Surface_Hydrology_Cartography/FeatureServer/10/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,Name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "set": {
+    "type": "water"
+   },
+   "attrs": {
+    "name": "Name",
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

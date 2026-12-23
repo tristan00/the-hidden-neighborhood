@@ -35,15 +35,15 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
                 let n = next_video(&out);
                 let d = out.join(format!("video-{n}"));
                 if let Err(e) = std::fs::create_dir_all(&d) {
-                    *notice = Notice { text: format!("cannot make {}: {e}", d.display()), until };
+                    *notice = Notice::warn(format!("cannot make {}: {e}", d.display()), until);
                     return;
                 }
-                *notice = Notice { text: format!("Recording to {}", d.file_name().map_or_else(|| d.display().to_string(), |n| n.to_string_lossy().into_owned())), until };
+                *notice = Notice::ok(format!("Recording to {}", d.file_name().map_or_else(|| d.display().to_string(), |n| n.to_string_lossy().into_owned())), until);
                 *rec = Recording { dir: Some(d), last_due: 0, saved: 0, start: now };
                 sound.write(crate::audio::Play::ui("ui_open"));
             }
             Some(d) => {
-                *notice = Notice { text: encode(&d, &defs.window.video), until };
+                *notice = Notice::info(encode(&d, &defs.window.video), until);
                 sound.write(crate::audio::Play::ui("ui_close"));
                 return;
             }

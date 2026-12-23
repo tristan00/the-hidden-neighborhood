@@ -120,14 +120,16 @@ impl Grid {
         for (i, l) in map.lots.iter().enumerate() {
             cells_in(&f, &l.rings, |k| g.lot[k] = i as u32 + 1);
         }
+        let mut lifts = vec![0.0f32; len];
         for s in &map.surfaces {
             let Some(cl) = d.surface.get(&s.kind) else { continue };
             let c = ci(cl)?;
             let drive = d.drive_surfaces.contains(&s.kind);
             let is_water = *cl == d.water;
+            let lift = if is_water { 0.0 } else { map::ground::physical_lift(&s.kind, s.lift) as f32 };
             cells_in(&f, &s.rings, |k| {
                 g.class[k] = c;
-                g.floor[k] += s.lift as f32;
+                lifts[k] = lifts[k].max(lift);
                 if drive {
                     g.drive[k] = true;
                 }
@@ -135,6 +137,9 @@ impl Grid {
                     g.water[k] = f32::INFINITY;
                 }
             });
+        }
+        for (z, lift) in g.floor.iter_mut().zip(lifts) {
+            *z += lift;
         }
         let cw = ci(&d.carriageway)?;
         let street_strips: Vec<(Option<Vec<Vec<Pt>>>, Option<Vec<Vec<Pt>>>, bool)> = {
@@ -150,9 +155,7 @@ impl Grid {
                     let line: Vec<gx::P> = s.line.iter().map(|p| gx::P { x: p[0], y: p[1] }).collect();
                     let cw_rings = has_cw.then(|| gx::rings_of(&gx::strip(&line, s.half[0], s.half[1])));
                     let (pl, pr) = (s.half[0].max(d.passage_half), s.half[1].max(d.passage_half));
-                    let pass_rings = if !has_line {
-                        None
-                    } else if has_cw && pl == s.half[0] && pr == s.half[1] {
+                    let pass_rings = if !has_line || (has_cw && pl == s.half[0] && pr == s.half[1]) {
                         None
                     } else {
                         Some(gx::rings_of(&gx::strip(&line, pl, pr)))
@@ -258,7 +261,10 @@ impl Grid {
         for p in &map.props {
             let Some(ps) = d.props.get(&p.kind) else { continue };
             let h = if p.height > 0.0 { p.height } else { ps.height };
-            cells_near(&f, p.p, ps.radius, |k| g.top[k] = g.top[k].max(h as f32));
+            let attr_w = p.attrs.get("w").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            let attr_d = p.attrs.get("d").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            let r = if attr_w > 0.0 || attr_d > 0.0 { ps.radius.max(0.5 * attr_w.hypot(attr_d)) } else { ps.radius };
+            cells_near(&f, p.p, r, |k| g.top[k] = g.top[k].max(h as f32));
         }
         Ok(g)
     }
@@ -313,4 +319,25 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     }
     c.grid = Some(g);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_pavements_use_highest_surface_only() {
+        map::defs::init(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap());
+        let mut map = Map::default();
+        map.meta.half_size = 4.0;
+        for (kind,lift) in [("walk",0.15), ("paving_stones",0.13), ("driveway",0.23)] {
+            map.surfaces.push(map::schema::Surface {
+                kind: kind.into(), lift,
+                rings: vec![vec![[0.0,0.0],[3.0,0.0],[3.0,3.0],[0.0,3.0],[0.0,0.0]]],
+                ..Default::default()
+            });
+        }
+        let grid = Grid::build(&map).unwrap();
+        assert!((grid.floor_at([1.0,1.0])-0.15).abs() < 1e-6);
+    }
 }

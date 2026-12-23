@@ -65,6 +65,10 @@ pub fn colour(b: &[u8]) -> Result<(usize, usize, Vec<Vec<f32>>)> {
 }
 
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64, a: &Ask) -> Result<Got> {
+    fetch_with(m, proj, half, a, None)
+}
+
+pub fn fetch_with(m: &Manifest, proj: &Proj, half: f64, a: &Ask, answer_s: Option<u64>) -> Result<Got> {
     let (s, w, n, e) = proj.bbox(half);
     let (mw, ms) = merc(s, w);
     let (me, mn) = merc(n, e);
@@ -92,9 +96,10 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64, a: &Ask) -> Result<Got> {
             }
         }
     }
+    let rq = net::Req { answer_s, named: true, ..Default::default() };
     let pieces: Vec<Result<(usize, usize, usize, usize, usize, Vec<Vec<f32>>, bool)>> = jobs.net_map(|(b0, bn, x0, y0, cw, chh, url)| {
         let (b, h) = net::cached_bytes(&cache.join(net::hash8(url)), || {
-            let b = net::get_opt_named(url)?.with_context(|| format!("404 from {url}"))?;
+            let b = net::get_req(url, &rq)?.with_context(|| format!("404 from {url}"))?;
             if b.starts_with(b"<") || b.starts_with(b"{") {
                 bail!("{}: service answered {}", m.id, net::excerpt(&b));
             }

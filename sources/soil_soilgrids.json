@@ -1,0 +1,43 @@
+{
+ "id": "soil_soilgrids",
+ "name": "ISRIC SoilGrids v2.0 global 250 m soil properties (0-5 cm, WCS)",
+ "license": "CC BY 4.0 (ISRIC - World Soil Information)",
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "soil",
+ "coverage": "global",
+ "sample": [
+  48.418,
+  2.665
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://maps.isric.org/mapserv?map=/map/clay.map&SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=clay_0-5cm_mean&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GEOTIFF_INT16",
+   "https://maps.isric.org/mapserv?map=/map/sand.map&SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=sand_0-5cm_mean&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GEOTIFF_INT16",
+   "https://maps.isric.org/mapserv?map=/map/silt.map&SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=silt_0-5cm_mean&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GEOTIFF_INT16",
+   "https://maps.isric.org/mapserv?map=/map/phh2o.map&SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=phh2o_0-5cm_mean&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GEOTIFF_INT16",
+   "https://maps.isric.org/mapserv?map=/map/soc.map&SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=soc_0-5cm_mean&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GEOTIFF_INT16",
+   "https://maps.isric.org/mapserv?map=/map/bdod.map&SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=bdod_0-5cm_mean&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GEOTIFF_INT16",
+   "https://maps.isric.org/mapserv?map=/map/nitrogen.map&SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=nitrogen_0-5cm_mean&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GEOTIFF_INT16",
+   "https://maps.isric.org/mapserv?map=/map/cfvo.map&SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=cfvo_0-5cm_mean&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GEOTIFF_INT16"
+  ],
+  "format": "tiff",
+  "bands": [
+   "clay",
+   "sand",
+   "silt",
+   "phh2o",
+   "soc",
+   "bdod",
+   "nitrogen",
+   "cfvo"
+  ],
+  "pixel_m": 100.0,
+  "max_px": 256,
+  "nodata": -32768.0,
+  "max_nodata_share": 0.9
+ },
+ "radius_m": 260.0
+}

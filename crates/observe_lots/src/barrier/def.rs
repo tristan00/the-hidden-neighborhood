@@ -2,10 +2,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Kind {
-    pub height: f64,
-}
+pub struct Kind {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +53,10 @@ pub struct Measure {
     pub plinth_max: f64,
     pub upper: [f64; 2],
     pub max_thickness: f64,
+    pub hedge_min_thickness: f64,
+    pub hedge_min_bins: usize,
+    pub hedge_prof_veg_min: f64,
+    pub fence_max_thickness: f64,
 }
 
 #[derive(Deserialize)]
@@ -251,10 +252,29 @@ pub struct Fusion {
 #[serde(deny_unknown_fields)]
 pub struct GuardRail {
     pub height: [f64; 2],
+    pub max_width: f64,
     pub reach: f64,
     pub cos: f64,
     pub share: f64,
+    pub slope_deg: f64,
+    pub drop: f64,
+    pub min_len: f64,
+    pub sample: f64,
+    pub strip_share: f64,
     pub kind: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarrierPhotos {
+    pub kind: String,
+    pub open: String,
+    pub share: f64,
+    pub wall_forms: Vec<String>,
+    pub wall_colour: String,
+    pub fence_colour: String,
+    pub source: String,
+    pub classes: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -288,7 +308,8 @@ pub struct Def {
     pub form_kind: BTreeMap<String, String>,
     pub wall_kinds: String,
     pub open_forms: String,
-    pub plinth_height: f64,
+    #[serde(rename = "plinth_height")]
+    pub _plinth_height: serde::de::IgnoredAny,
     pub keep_attrs: Vec<String>,
     pub retaining_kind: String,
     pub mask_cell: f64,

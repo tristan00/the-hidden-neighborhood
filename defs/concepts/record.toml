@@ -1,4 +1,4 @@
-record_attrs = ["style", "architecture", "frame", "garage", "garage_cars", "garage_attached", "historic", "disused", "ruins", "basement", "solar", "floor_area", "bedrooms", "epoch"]
+record_attrs = ["style", "architecture", "frame", "garage", "garage_cars", "garage_attached", "historic", "disused", "ruins", "basement", "solar", "floor_area", "bedrooms", "epoch", "use_secondary", "structure_material", "building_id", "register_id"]
 
 parcel_kind = "parcel"
 on_parcel = 0.5

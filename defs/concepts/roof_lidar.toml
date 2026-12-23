@@ -43,7 +43,7 @@ eave_q = 0.05
 ridge_q = 0.95
 
 [faces]
-simplify = 0.5
+simplify = 0.22
 min_area = 1.0
 max_slope = 67.0
 

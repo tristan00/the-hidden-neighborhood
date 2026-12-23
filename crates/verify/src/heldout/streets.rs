@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 fn along_streets(w: &World, l: &[P], step: f64, reach: f64, parallel: f64) -> Vec<Option<(usize, bool)>> {
     let half = w.half;
-    let lines: Vec<Vec<P>> = w.map.streets.iter().map(|s| s.line.iter().map(|q| P { x: q[0], y: q[1] }).collect()).collect();
+    let lines: Vec<Vec<P>> = w.area.streets.iter().map(|s| s.line.iter().map(|q| P { x: q[0], y: q[1] }).collect()).collect();
     let mut idx = gx::SegIndex::new();
     for (i, l) in lines.iter().enumerate() {
         idx.add_line(l, i);
@@ -35,25 +35,9 @@ fn along_streets(w: &World, l: &[P], step: f64, reach: f64, parallel: f64) -> Ve
 pub(crate) fn widths(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
     let (parallel, min_len) = (need(h.parallel, h, "parallel")?, need(h.min_length, h, "min_length")?);
     let [v0, v1] = def_range("street", "width_valid")?;
-    let streets = &w.map.streets;
-    let how = |i: usize| -> String {
-        let s = &streets[i];
-        let has = |n: &str| s.inferred.iter().any(|x| x == n);
-        if has("width") {
-            match w.ledger.params.get(&format!("street.class.{}.width", s.class)).map(|p| p.how) {
-                Some("measured") => "inferred: its class's width measured around the place".into(),
-                _ => "inferred: its class's width in defs".into(),
-            }
-        } else if has("width_from_continuing_street") {
-            "inferred: copied from a continuing street".into()
-        } else if !has("lanes") {
-            "stated lanes times the lane width".into()
-        } else {
-            "measured in the imagery".into()
-        }
-    };
+    let streets = &w.area.streets;
     let (mut num, mut by_class) = (Num::default(), BTreeMap::<String, Vec<(f64, f64)>>::new());
-    let (mut short, mut unmatched) = (0, 0);
+    let (mut short, mut unmatched, mut unobs) = (0, 0, 0);
     for c in withheld {
         let (Some(l), Some(stated)) = (c.line(), c.f("width").filter(|x| *x >= v0 && *x <= v1)) else { continue };
         let ss = along_streets(w, l, d.sample, h.reach, parallel);
@@ -61,15 +45,28 @@ pub(crate) fn widths(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Res
             short += 1;
             continue;
         }
-        let got: Vec<(f64, usize)> = ss.iter().flatten().map(|(i, _)| (streets[*i].half[0] + streets[*i].half[1], *i)).collect();
+        let got: Vec<(f64, String)> = ss
+            .iter()
+            .flatten()
+            .filter_map(|(i, _)| {
+                let s = &streets[*i];
+                let w_tot = s.half[0]? + s.half[1]?;
+                let src = s.attr_sources.get("width").cloned().unwrap_or_else(|| s.source.clone());
+                Some((w_tot, src))
+            })
+            .collect();
         if got.len() * 2 < ss.len() {
-            unmatched += 1;
+            if ss.iter().flatten().count() * 2 >= ss.len() {
+                unobs += 1;
+            } else {
+                unmatched += 1;
+            }
             continue;
         }
         let width = median(&got.iter().map(|g| g.0).collect::<Vec<_>>()).unwrap_or(f64::NAN);
         let mut hows: BTreeMap<String, usize> = BTreeMap::new();
         for g in &got {
-            *hows.entry(how(g.1)).or_default() += 1;
+            *hows.entry(g.1.clone()).or_default() += 1;
         }
         let hw = commonest(&hows).map(|x| x.0.clone()).unwrap_or_default();
         num.add(stated, width, &hw);
@@ -83,10 +80,13 @@ pub(crate) fn widths(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Res
         }
     }
     r["baseline_by_class"] = json!({"what": "each road the median stated width of its class here", "median_abs_error": quantile(&cls_err, 0.5), "p90_abs_error": quantile(&cls_err, crate::P90)});
+    let obs = num.out()["n"].as_u64().unwrap_or(0) as usize;
     Ok(json!({
-        "compare": format!("stated road width against the carriageway width of the parallel map street within {} m, sampled every {} m (median along the road)", h.reach, d.sample),
+        "compare": format!("stated road width against Stage 1 observed carriageway width within {} m, sampled every {} m", h.reach, d.sample),
         "too_short_here": short,
         "not_along_a_map_street": unmatched,
+        "unobserved": unobs,
+        "coverage": share(obs, obs + unobs),
         "width": r,
     }))
 }
@@ -120,10 +120,9 @@ pub(crate) fn stated_sides(c: &Claim, present: &str, absent: &str) -> [Option<bo
 
 pub(crate) fn cross_section(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
     let (parallel, min_len) = (need(h.parallel, h, "parallel")?, need(h.min_length, h, "min_length")?);
-    let streets = &w.map.streets;
+    let streets = &w.area.streets;
     let (mut presence, mut width) = (Cat::default(), Num::default());
-    let (mut both_right, mut both_n, mut short, mut unmatched) = (0, 0, 0, 0);
-    let names = ["left", "right"];
+    let (mut both_right, mut both_n, mut short, mut unmatched, mut unobs_sides) = (0, 0, 0, 0, 0);
     for c in withheld {
         let Some(l) = c.line() else { continue };
         let sides = stated_sides(c, &h.present, &h.absent);
@@ -144,21 +143,36 @@ pub(crate) fn cross_section(d: &Def, h: &Holdout, withheld: &[Claim], w: &World)
         let mut agree = 0;
         let mut told = 0;
         for k in 0..2 {
-            let on: Vec<(f64, bool)> = got.iter().map(|(i, same)| {
-                let side = if *same { k } else { 1 - k };
-                (streets[*i].sidewalk[side], streets[*i].inferred.iter().any(|x| *x == format!("sidewalk_{}", names[side])))
-            }).collect();
-            let mw = median(&on.iter().map(|x| x.0).collect::<Vec<_>>()).unwrap_or(0.0);
-            let guessed = on.iter().filter(|x| x.1).count() * 2 > on.len();
-            let how = if guessed { "inferred: its class's share of streets with sidewalks" } else { "stated by another source or measured" };
+            let on_pres: Vec<bool> = got
+                .iter()
+                .filter_map(|(i, same)| {
+                    let side = if *same { k } else { 1 - k };
+                    let s = &streets[*i];
+                    s.sidewalk_present[side].or_else(|| s.sidewalk[side].map(|v| v > 0.0))
+                })
+                .collect();
+            let on_w: Vec<f64> = got
+                .iter()
+                .filter_map(|(i, same)| {
+                    let side = if *same { k } else { 1 - k };
+                    streets[*i].sidewalk[side].filter(|v| *v > 0.0)
+                })
+                .collect();
             let yes_no = |b: bool| if b { "present" } else { "absent" };
             if let Some(s) = sides[k] {
-                presence.add(yes_no(s), yes_no(mw > 0.0), how);
-                told += 1;
-                agree += (s == (mw > 0.0)) as usize;
+                if on_pres.is_empty() {
+                    unobs_sides += 1;
+                } else {
+                    let pres = on_pres.iter().filter(|&&b| b).count() * 2 >= on_pres.len();
+                    presence.add(yes_no(s), yes_no(pres), "observed");
+                    told += 1;
+                    agree += (s == pres) as usize;
+                }
             }
-            if let Some(sw) = widths[k].filter(|_| mw > 0.0) {
-                width.add(sw, mw, how);
+            if let Some(sw) = widths[k] {
+                if let Some(mw) = median(&on_w) {
+                    width.add(sw, mw, "observed");
+                }
             }
         }
         if told == 2 {
@@ -166,6 +180,7 @@ pub(crate) fn cross_section(d: &Def, h: &Holdout, withheld: &[Claim], w: &World)
             both_right += (agree == 2) as usize;
         }
     }
+    let _ = unobs_sides;
     Ok(json!({
         "compare": format!("stated sidewalks per side of each road against the parallel map street within {} m (the side read along the road's own direction)", h.reach),
         "too_short_here": short,

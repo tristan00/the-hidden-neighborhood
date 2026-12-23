@@ -70,7 +70,7 @@ impl Args<'_> {
     #[inline]
     pub fn allows(&self, k: &str, v: &str) -> bool {
         match self.when.and_then(|w| w.get(k)) {
-            Some(vals) => vals.iter().any(|x| x == v || x.strip_prefix('!').is_some_and(|n| n != v) || x == "*" && !v.is_empty()),
+            Some(vals) => matches_vals(vals, v),
             None => true,
         }
     }
@@ -82,9 +82,9 @@ pub const FAMILIES: &[Family] = &[street::sites, lot::sites, building::sites, ar
 
 pub fn shape_of(name: &str) -> Option<Shape> {
     match name {
-        "curb" | "sidewalk" | "carriageway" | "verge" | "lot_line" | "wall" | "water_edge" | "bridge" | "barrier" | "room_wall" | "room_opposite" => Some(Shape::Line),
+        "curb" | "sidewalk" | "carriageway" | "verge" | "lot_line" | "wall" | "water_edge" | "barrier" | "room_wall" | "room_opposite" => Some(Shape::Line),
         "lot_area" | "area" | "room_grid" => Some(Shape::Area),
-        "corner" | "dead_end" | "lane_start" | "lot_point" | "building_corner" | "door" | "roof" | "tree" | "room_centre" | "room_corner" => Some(Shape::Point),
+        "corner" | "dead_end" | "lane_start" | "kerb_parking" | "island" | "lot_point" | "driveway" | "parking_bay" | "building_corner" | "door" | "tree" | "room_centre" | "room_corner" => Some(Shape::Point),
         _ => None,
     }
 }
@@ -103,9 +103,27 @@ pub fn sites(m: &Map, a: &Args) -> Result<Sites> {
     bail!("no anchor {} (crates/fill/src/anchor)", a.name)
 }
 
+fn matches_vals(vals: &[String], v: &str) -> bool {
+    let mut has_pos = false;
+    let mut pos_ok = false;
+    for x in vals {
+        if let Some(neg) = x.strip_prefix('!') {
+            if neg == v {
+                return false;
+            }
+        } else {
+            has_pos = true;
+            if x == v || (x == "*" && !v.is_empty()) {
+                pos_ok = true;
+            }
+        }
+    }
+    !has_pos || pos_ok
+}
+
 pub fn selects(s: &Site, when: &BTreeMap<String, Vec<String>>) -> bool {
     when.iter().all(|(k, vals)| {
         let v = s.tags.get(k).map(String::as_str).unwrap_or("");
-        vals.iter().any(|x| x == v || x.strip_prefix('!').is_some_and(|n| n != v) || x == "*" && !v.is_empty())
+        matches_vals(vals, v)
     })
 }

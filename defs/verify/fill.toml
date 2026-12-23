@@ -7,3 +7,4 @@ size_factor = 2.0
 min_rooms = 10
 lived_in = ["house", "apartments"]
 fence_factor = 1.5
+min_room_width_m = 0.58

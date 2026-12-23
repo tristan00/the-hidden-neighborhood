@@ -1,0 +1,61 @@
+{
+ "id": "roads_fr_tmja_evidence",
+ "name": "France National Road Network Annual Average Daily Traffic (TMJA 2024)",
+ "license": "Licence Ouverte Etalab 2.0 (Ministere de la Transition Ecologique / Cerema)",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.96349,
+  1.84859
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "ogr",
+  "url": "https://static.data.gouv.fr/resources/trafic-moyen-journalier-annuel-sur-le-reseau-routier-national/20250818-100425/tmja-rrnc-2024-shp.zip",
+  "local_cache": true,
+  "axis": "lonlat",
+  "ogr": {
+   "script": "tools/ogr_features.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyogrio",
+     "pyogrio==0.13.0"
+    ],
+    [
+     "shapely",
+     "shapely>=2.0"
+    ],
+    [
+     "pyproj",
+     "pyproj>=3.6"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "tmja": "*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "aadt": "tmja",
+    "ref": "route"
+   }
+  }
+ ]
+}

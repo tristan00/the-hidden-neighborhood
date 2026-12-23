@@ -5,19 +5,6 @@ steps_class = "steps"
 width_valid = [0.5, 10.0]
 width = { footway = { measure = "median", kind = "path", attr = "width", where = { class = "footway" }, valid = [0.5, 10.0], min_samples = 5, default = 1.5 }, path = { measure = "median", kind = "path", attr = "width", where = { class = "path" }, valid = [0.5, 10.0], min_samples = 5, default = 1.5 }, cycleway = { measure = "median", kind = "path", attr = "width", where = { class = "cycleway" }, valid = [0.5, 10.0], min_samples = 5, default = 2.5 }, bridleway = { measure = "median", kind = "path", attr = "width", where = { class = "bridleway" }, valid = [0.5, 10.0], min_samples = 5, default = 3.0 }, steps = { measure = "median", kind = "path", attr = "width", where = { class = "steps" }, valid = [0.5, 10.0], min_samples = 5, default = 1.5 }, sidewalk = { measure = "median", kind = "road", attr = "sidewalk:width|sidewalk_width", valid = [0.8, 6.0], min_samples = 5, default = 1.5 } }
 usual = { footway = { measure = "mode", kind = "path", attr = "surface", where = { class = "footway" }, min_samples = 10, default = "unknown" }, path = { measure = "mode", kind = "path", attr = "surface", where = { class = "path" }, min_samples = 10, default = "unknown" }, cycleway = { measure = "mode", kind = "path", attr = "surface", where = { class = "cycleway" }, min_samples = 10, default = "unknown" }, bridleway = { measure = "mode", kind = "path", attr = "surface", where = { class = "bridleway" }, min_samples = 10, default = "unknown" }, steps = { measure = "mode", kind = "path", attr = "surface", where = { class = "steps" }, min_samples = 10, default = "unknown" }, sidewalk = { measure = "mode", kind = "sidewalk", attr = "surface", min_samples = 10, default = "unknown" } }
-surface = [
-  ["asphalt|chipseal", "asphalt"],
-  ["concrete|concrete:*", "concrete"],
-  ["paving_stones|paving_stones:*|paved|bricks|brick|tiles|stone", "paving"],
-  ["sett|cobblestone|unhewn_cobblestone|cobblestone:flattened", "sett"],
-  ["gravel|fine_gravel|compacted|pebblestone|rock", "gravel"],
-  ["ground|dirt|earth|mud|sand|clay|unpaved", "bare"],
-  ["grass|grass_paver", "grass"],
-  ["wood|metal|metal_grid", "deck"],
-  ["artificial_turf", "turf"],
-  ["tartan|rubber|acrylic", "track"],
-  ["woodchips|bark_mulch|mulch", "mulch"],
-]
 default_surface = "walk"
 area_kind = "paved_area"
 area_class = "footway|pedestrian"

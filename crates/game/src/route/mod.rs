@@ -1,8 +1,9 @@
 pub mod reach;
+mod roof;
 
 use crate::{def, Ctx};
 use anyhow::Result;
-use geo::Centroid;
+use geo::{Centroid, InteriorPoint};
 use map::game::{Link, Node, Route};
 use map::gx::{self, P};
 use map::schema::{Building, Map, Pt};
@@ -51,25 +52,12 @@ pub fn centroid(rings: &[Vec<Pt>]) -> Pt {
 }
 
 pub fn pitch(b: &Building) -> f64 {
-    let rise = (b.ridge - b.eave).max(0.0);
-    if rise <= 0.0 {
-        return 0.0;
-    }
-    match gx::obb(&gx::poly_of(&b.rings)) {
-        Some((_, _, _, hw)) if hw > 0.0 => (rise / hw).atan().to_degrees(),
-        _ => 0.0,
-    }
+    let c = centroid(&b.rings);
+    roof::pitch_at(b, c)
 }
 
 pub fn roof_height(map: &Map, b: &Building, q: Pt) -> f64 {
-    let ground = map.terrain.as_ref().map(|t| t.at(q)).unwrap_or(0.0);
-    let rise = (b.ridge - b.eave).max(0.0);
-    let Some((c, axis, _, hw)) = gx::obb(&gx::poly_of(&b.rings)) else { return ground + b.eave };
-    if rise <= 0.0 || hw <= 0.0 {
-        return ground + b.eave;
-    }
-    let off = gx::dot(gx::sub(p(q), c), gx::perp(axis)).abs();
-    ground + b.ridge - rise * (off / hw).min(1.0)
+    roof::height_at(map, b, q)
 }
 
 struct G<'a> {
@@ -101,7 +89,12 @@ pub fn build(map: &Map, d: &RouteDef) -> Route {
         if b.rings.is_empty() || open.contains(&b.kind) {
             continue;
         }
-        let c = centroid(&b.rings);
+        let raw_c = centroid(&b.rings);
+        let c = if inside(raw_c, &b.rings) {
+            raw_c
+        } else {
+            gx::poly_of(&b.rings).interior_point().map(|q| [q.x(), q.y()]).unwrap_or(raw_c)
+        };
         let indoor = g.node("indoor", c, g.ground(c) + b.floor.unwrap_or(0.0), format!("building:{bi}"));
         for (di, dr) in b.doors.iter().enumerate() {
             let out = [dr.p[0] + dr.dir[0] * d.entry_reach, dr.p[1] + dr.dir[1] * d.entry_reach];
@@ -110,7 +103,7 @@ pub fn build(map: &Map, d: &RouteDef) -> Route {
         }
         let rh = roof_height(map, b, c);
         let roof = g.node("roof", c, rh, format!("building:{bi}"));
-        g.r.nodes[roof].slope = pitch(b);
+        g.r.nodes[roof].slope = roof::pitch_at(b, c);
         roof_of[bi] = Some(roof);
         if let Some((q, out)) = longest_wall(b) {
             let foot = [q[0] + out[0] * d.foot, q[1] + out[1] * d.foot];
@@ -382,4 +375,135 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         c.note("route", "rooms", "the map holds no interiors: a building's inside is one node behind its doors");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::schema::{Part, RoofFace, Terrain};
+
+    fn rect_ring(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Vec<Pt>> {
+        vec![vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]
+    }
+
+    #[test]
+    fn roof_height_uses_building_ground_parts_faces_and_roof_forms() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let mut map = Map::default();
+        let mut z = Vec::with_capacity(21 * 21);
+        for _ in 0..21 {
+            for ix in 0..21 {
+                z.push(100.0 + ix as f32);
+            }
+        }
+        map.terrain = Some(Terrain { cell: 1.0, x0: -10.0, y0: -10.0, nx: 21, ny: 21, z, datum: 0.0, filled: vec![] });
+        let sloped_b = Building {
+            id: 1,
+            rings: rect_ring(-4.0, -4.0, 4.0, 4.0),
+            base: 0.0,
+            eave: 6.0,
+            ridge: 9.0,
+            roof: "gabled".into(),
+            roof_dir: [1.0, 0.0],
+            ground: Some(102.0),
+            ..Default::default()
+        };
+        assert!((roof_height(&map, &sloped_b, [0.0, 0.0]) - 111.0).abs() < 1e-6);
+        assert!((roof_height(&map, &sloped_b, [0.0, 2.0]) - 109.5).abs() < 1e-6);
+        assert!((roof_height(&map, &sloped_b, [0.0, 4.0]) - 108.0).abs() < 1e-6);
+
+        let multipart_b = Building {
+            id: 2,
+            rings: rect_ring(-10.0, -10.0, 10.0, 10.0),
+            base: 0.0,
+            eave: 18.0,
+            ridge: 20.0,
+            roof: "gabled".into(),
+            roof_dir: [1.0, 0.0],
+            ground: Some(100.0),
+            parts: vec![
+                Part {
+                    rings: rect_ring(-10.0, -10.0, 10.0, 10.0),
+                    base: 0.0,
+                    eave: 6.0,
+                    ridge: 8.0,
+                    roof: "flat".into(),
+                    roof_dir: [1.0, 0.0],
+                    ..Default::default()
+                },
+                Part {
+                    rings: rect_ring(6.0, 6.0, 10.0, 10.0),
+                    base: 6.0,
+                    eave: 18.0,
+                    ridge: 20.0,
+                    roof: "gabled".into(),
+                    roof_dir: [1.0, 0.0],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert!((roof_height(&map, &multipart_b, [0.0, 0.0]) - 106.0).abs() < 1e-6);
+        assert!((roof_height(&map, &multipart_b, [8.0, 8.0]) - 120.0).abs() < 1e-6);
+
+        let faced_b = Building {
+            id: 3,
+            rings: rect_ring(0.0, 0.0, 10.0, 10.0),
+            base: 0.0,
+            eave: 5.0,
+            ridge: 10.0,
+            roof: "skillion".into(),
+            roof_dir: [1.0, 0.0],
+            ground: Some(100.0),
+            roof_faces: vec![RoofFace {
+                ring: vec![[0.0, 0.0, 5.0], [10.0, 0.0, 10.0], [10.0, 10.0, 10.0], [0.0, 10.0, 5.0], [0.0, 0.0, 5.0]],
+                source: "lidar".into(),
+                inferred: false,
+            }],
+            ..Default::default()
+        };
+        assert!((roof_height(&map, &faced_b, [2.0, 5.0]) - 106.0).abs() < 1e-6);
+        assert!((roof_height(&map, &faced_b, [8.0, 5.0]) - 109.0).abs() < 1e-6);
+
+        let flat_mismatch = Building {
+            id: 4,
+            rings: rect_ring(0.0, 0.0, 8.0, 8.0),
+            base: 0.0,
+            eave: 4.0,
+            ridge: 12.0,
+            roof: "flat".into(),
+            ground: Some(100.0),
+            ..Default::default()
+        };
+        assert!((roof_height(&map, &flat_mismatch, [4.0, 4.0]) - 104.0).abs() < 1e-6);
+        assert_eq!(pitch(&flat_mismatch), 0.0);
+
+        let l_shape = Building {
+            id: 5,
+            rings: vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 2.0], [2.0, 2.0], [2.0, 10.0], [0.0, 10.0], [0.0, 0.0]]],
+            base: 0.0,
+            eave: 5.0,
+            ridge: 7.0,
+            roof: "flat".into(),
+            ground: Some(100.0),
+            ..Default::default()
+        };
+        map.buildings = vec![l_shape];
+        let d = RouteDef {
+            entry_reach: 1.0,
+            branch_reach: 2.0,
+            jump_gap: 2.0,
+            jump_drop: 4.0,
+            pipe_elements: vec![],
+            drain_networks: vec![],
+            portals: vec![],
+            top_forms: vec![],
+            foot: 0.5,
+            pole_props: vec![],
+        };
+        let route = build(&map, &d);
+        let roof_node = route.nodes.iter().find(|n| n.kind == "roof").expect("roof node");
+        assert!(inside(roof_node.p, &map.buildings[0].rings), "roof node {:?} must lie inside concave building", roof_node.p);
+        assert!((roof_node.z - 105.0).abs() < 1e-6);
+    }
 }

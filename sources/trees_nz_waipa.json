@@ -1,0 +1,48 @@
+{
+ "id": "trees_nz_waipa",
+ "name": "Waipa District Protected Trees (Waikato, New Zealand)",
+ "license": "CC BY 4.0 (Waipa District Council)",
+ "notes": [
+  "Waipa District Plan WaipaDistrictPlan_Protected_Trees_Bushstands/FeatureServer/0 points with botanical and common species names in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -38.2,
+   175.05,
+   -37.72,
+   175.68
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -37.91021,
+  175.4688
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services9.arcgis.com/OsxSXqmTWVTZQ9ie/arcgis/rest/services/WaipaDistrictPlan_Protected_Trees_Bushstands/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=FID,Reference,species,english_na&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "FID": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "species",
+    "common_name": "english_na",
+    "register_id": "Reference"
+   }
+  }
+ ]
+}

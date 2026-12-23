@@ -22,7 +22,13 @@
   "not_words": [
    "permit",
    "venue",
-   "fencing"
+   "fencing",
+   "proposed",
+   "planned",
+   "solar",
+   "wetland",
+   "marsh",
+   "boundary"
   ],
   "socrata": {
    "url": "https://api.us.socrata.com/api/catalog/v1",
@@ -48,6 +54,11 @@
   },
   "services": [],
   "max_candidates": 5,
+  "min_features": 3,
+  "size": [
+   1.0,
+   300.0
+  ],
   "page": 1000,
   "max_pages": 10
  },

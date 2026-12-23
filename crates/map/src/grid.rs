@@ -201,6 +201,45 @@ impl Mask {
         }
         out
     }
+    pub fn fill_holes(&self, max_cells: usize) -> Mask {
+        let (nx, ny) = (self.nx, self.ny);
+        let mut out = self.clone();
+        if max_cells == 0 || nx == 0 || ny == 0 {
+            return out;
+        }
+        let mut seen = vec![false; self.v.len()];
+        let mut part = vec![];
+        let mut stack = vec![];
+        for s in 0..self.v.len() {
+            if self.v[s] || seen[s] {
+                continue;
+            }
+            part.clear();
+            stack.push(s);
+            seen[s] = true;
+            let mut border = false;
+            while let Some(k) = stack.pop() {
+                part.push(k);
+                let (i, j) = (k % nx, k / nx);
+                if i == 0 || j == 0 || i + 1 == nx || j + 1 == ny {
+                    border = true;
+                }
+                let nb = [(i > 0).then(|| k - 1), (i + 1 < nx).then(|| k + 1), (j > 0).then(|| k - nx), (j + 1 < ny).then(|| k + nx)];
+                for n in nb.into_iter().flatten() {
+                    if !self.v[n] && !seen[n] {
+                        seen[n] = true;
+                        stack.push(n);
+                    }
+                }
+            }
+            if !border && part.len() <= max_cells {
+                for &k in &part {
+                    out.v[k] = true;
+                }
+            }
+        }
+        out
+    }
     pub fn from_cells(o: &Mask, cells: &[usize]) -> Mask {
         let mut m = Mask::like(o);
         for &k in cells {
@@ -264,6 +303,30 @@ impl Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_holes_closes_small_enclosed_holes_only() {
+        let mut m = Mask::empty(20, 10, 0.0, 0.0, 1.0);
+        for j in 0..10 {
+            for i in 0..20 {
+                m.v[j * 20 + i] = true;
+            }
+        }
+        let holes = [vec![(3, 3)], vec![(8, 4), (9, 4), (9, 5)], vec![(14, 2), (15, 2), (14, 3), (15, 3)], vec![(0, 6), (1, 6)]];
+        for h in &holes {
+            for &(i, j) in h {
+                m.v[j * 20 + i] = false;
+            }
+        }
+        let f = m.fill_holes(3);
+        let at = |i: usize, j: usize| f.v[j * 20 + i];
+        assert!(at(3, 3));
+        assert!(at(8, 4) && at(9, 4) && at(9, 5));
+        assert!(!at(14, 2) && !at(15, 2) && !at(14, 3) && !at(15, 3));
+        assert!(!at(0, 6) && !at(1, 6));
+        assert_eq!(f.count(), m.count() + 4);
+        assert_eq!(m.fill_holes(0).v, m.v);
+    }
 
     #[test]
     fn crop_shrink_matches_full_mask_including_window_edge() {

@@ -4,14 +4,12 @@ use observe::world::World;
 use geo::{BoundingRect, MultiPolygon};
 use serde::Deserialize;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Tone {
     pub by_cover: Vec<(String, String)>,
     pub min_paved: f64,
     pub min_seen: f64,
-    pub usual_carriage: String,
-    pub usual_sidewalk: String,
     pub image: String,
     pub step: f64,
     pub hidden: String,
@@ -27,6 +25,15 @@ pub fn seen_material(w: &World, t: &Tone, m: &MultiPolygon) -> Option<String> {
     let paved: f64 = of.iter().map(|x| x.1).sum();
     let best = of.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
     (paved >= t.min_paved && best.1 >= t.min_seen * paved).then(|| best.0.clone())
+}
+
+pub fn has_distinct_concrete(w: &World) -> bool {
+    w.cover.as_ref().is_some_and(|c| {
+        c.names
+            .iter()
+            .position(|k| k == "concrete")
+            .is_some_and(|id| c.class.contains(&(id as u8)))
+    })
 }
 
 pub fn colour(w: &World, t: &Tone, m: &MultiPolygon) -> Vec<u8> {

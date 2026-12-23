@@ -1,0 +1,47 @@
+{
+ "id": "waterways_ie",
+ "name": "Tailte Éireann Prime2 Water Single Stream (Ireland), High Value Dataset",
+ "license": "CC BY 4.0 (© Tailte Éireann; attribution required)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   51.35,
+   -10.7,
+   55.45,
+   -5.95
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "sample": [
+  53.289,
+  -6.373
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Water_Single_Stream/FeatureServer/8/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,GUID&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "GUID": "*"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "group": "ww",
+   "set": {
+    "type": "stream"
+   },
+   "attrs": {
+    "register_id": "GUID"
+   }
+  }
+ ]
+}

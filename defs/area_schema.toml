@@ -1,0 +1,220 @@
+[fabric]
+wall_regime = ["brick", "plaster", "siding", "wood", "stone", "concrete", "metal", "glass", "masonry", "adobe", "mixed"]
+roof_regime = ["tile", "asphalt", "slate", "metal", "concrete", "gravel", "thatch", "mixed"]
+demographic_regime = ["dense_urban_singles", "aging_town", "multi_gen_dense", "family_suburban", "mixed_residential"]
+frontage_enclosure = ["open", "walled", "hedged", "mixed"]
+era_regime = ["pre_1940", "1940_1979", "1980_plus"]
+climate_biome = ["tropical", "arid", "mediterranean", "temperate", "continental", "polar"]
+utility_overhead = ["present", "none"]
+marking_convention = ["yellow_centre", "white_centre"]
+
+[entities]
+building = ["wall_material", "wall_colour", "roof_material", "typology"]
+tree = ["foliage_habit"]
+street = ["parking_regime"]
+
+[rasters.ortho]
+bands = ["red", "green", "blue"]
+[rasters.nir_ortho]
+bands = ["nir", "red", "green"]
+[rasters.dem]
+bands = ["elevation"]
+[rasters.horizon]
+bands = ["elevation"]
+[rasters.meta_canopy]
+bands = ["height"]
+[rasters.vegetation_height]
+bands = ["height"]
+[rasters.lidar]
+bands = ["dtm", "dsm", "height", "multi", "first", "count", "density", "low", "mid", "ground", "mid_veg", "prof0", "prof1", "prof2", "prof3", "prof4", "prof5", "prof6", "veg"]
+[rasters.land_cover]
+bands = ["class"]
+[rasters.nightlights]
+bands = ["red", "green", "blue"]
+[rasters.phenology]
+bands = ["red", "green", "blue"]
+[rasters.soil]
+bands = ["clay", "sand", "silt", "phh2o", "soc", "bdod", "nitrogen", "cfvo"]
+[rasters.seg_ortho]
+bands = ["class"]
+[rasters.land_cover_flair]
+bands = ["class"]
+[rasters.owl_ortho]
+bands = ["class", "roof"]
+[rasters.pools_sentinel2]
+bands = ["class"]
+[rasters.tcd_trees]
+bands = ["class"]
+[rasters.canopy]
+bands = ["height"]
+
+[kinds.address]
+attrs = ["city", "district", "housenumber", "postcode", "register_id", "street", "unit"]
+
+[kinds.barrier]
+attrs = ["colour", "fence_type", "genus", "height", "kerb", "kerb_height", "leaf_type", "material", "register_id", "species", "start_date", "type", "wall"]
+
+[kinds.bridge_area]
+attrs = ["layer", "register_id", "type"]
+
+[kinds.building]
+attrs = ["address", "architecture", "bridge", "built_form", "colour", "disused", "eave_altitude", "eave_height", "epoch", "estimated", "floor_area", "frame", "ground_altitude", "ground_elevation", "gsi_class", "height", "height_source", "historic", "housenumber", "levels", "levels_underground", "location", "min_height", "min_level", "name", "outbuilding", "register_id", "roof_angle", "roof_colour", "roof_direction", "roof_height", "roof_levels", "roof_material", "roof_orientation", "roof_shape", "roof_top_elevation", "ruins", "start_date", "storeys_total", "street", "structure_material", "type", "unit", "units", "use", "use_secondary", "wall_material", "wikidata"]
+
+[kinds.building_part]
+attrs = ["building", "building_id", "colour", "eave_height", "height", "height_source", "levels", "levels_underground", "min_height", "min_level", "name", "register_id", "roof_angle", "roof_colour", "roof_direction", "roof_height", "roof_levels", "roof_material", "roof_orientation", "roof_shape", "type", "wall_material"]
+
+[kinds.catenary_mast]
+attrs = ["height", "material"]
+
+[kinds.census_area]
+attrs = ["cars_per_household", "dwelling_m2", "dwellings", "dwellings_100_119", "dwellings_120_139", "dwellings_140_159", "dwellings_160_179", "dwellings_180_199", "dwellings_200_249", "dwellings_250_299", "dwellings_300_plus", "dwellings_30_39", "dwellings_40_49", "dwellings_50_59", "dwellings_60_79", "dwellings_80_99", "dwellings_lt_30", "dwellings_unoccupied", "household_size", "households", "households_0_vehicles", "households_11_plus_persons", "households_1_person", "households_1_vehicle", "households_2_persons", "households_2_plus_vehicles", "households_2_vehicles", "households_3_persons", "households_3_plus_vehicles", "households_3_vehicles", "households_4_persons", "households_4_plus_vehicles", "households_5_persons", "households_5_plus_persons", "households_6_10_persons", "households_6_persons", "households_6_plus_persons", "households_7_persons", "households_7_plus_persons", "households_8_plus_persons", "households_owned_mortgage", "households_owned_outright", "households_owner", "households_private_rented", "households_rented", "households_social_rented", "households_vehicles_not_stated", "housing_units", "median_age", "median_year_built", "name", "owner_share", "persons_0_4", "persons_0_9", "persons_100_plus", "persons_10_14", "persons_10_19", "persons_15_19", "persons_5_9", "persons_60_69", "persons_65_69", "persons_65_plus", "persons_70_74", "persons_70_79", "persons_75_79", "persons_80_84", "persons_80_89", "persons_85_plus", "persons_90_99", "population", "share_age_0_14", "share_age_0_17", "share_age_65_plus", "units_attached_house", "units_built_1940_1949", "units_built_1950_1959", "units_built_1960_1969", "units_built_1970_1979", "units_built_1980_1989", "units_built_1990_1999", "units_built_2000_2009", "units_built_2010_2019", "units_built_2020_on", "units_built_before_1940", "units_detached_house", "units_in_10_19_unit", "units_in_20_49_unit", "units_in_2_unit", "units_in_3_4_unit", "units_in_50_plus_unit", "units_in_5_9_unit", "units_mobile_home"]
+
+[kinds.census_cell]
+attrs = ["buildings", "dwelling_m2", "dwellings_social", "household_size", "households", "households_1_person", "households_2_persons", "households_3_persons", "households_4_persons", "households_5_persons", "households_5_plus_persons", "households_6_persons", "households_7_plus_persons", "households_owner", "households_private_rented", "households_social_rented", "mean_age", "owner_pct", "owner_share", "persons_0_14", "persons_0_4", "persons_10_14", "persons_15_19", "persons_5_9", "persons_65_69", "persons_65_plus", "persons_70_74", "persons_75_79", "persons_80_84", "persons_85_plus", "population", "rent_m2", "share_age_0_17", "share_age_65_plus", "vacancy_pct"]
+
+[kinds.civic_place]
+attrs = ["brand", "brand_wikidata", "name", "register_id", "type"]
+
+[kinds.climate]
+attrs = ["frost_days", "frost_days_monthly", "frost_months", "humidity_monthly_pct", "humidity_pct", "koppen", "t_max_c", "t_min_c"]
+
+[kinds.coastline]
+attrs = []
+
+[kinds.crossing]
+attrs = ["crossing", "island", "kerb", "kerb_height", "markings", "signals", "tactile_paving", "tactile_paving_colour", "traffic_calming"]
+
+[kinds.crossing_line]
+attrs = ["crossing", "island", "kerb", "markings", "tactile_paving", "tactile_paving_colour"]
+
+[kinds.entrance]
+attrs = ["access", "door", "housenumber", "type", "unit", "width"]
+
+[kinds.facade]
+attrs = ["colour", "heading", "wall_material"]
+
+[kinds.furniture]
+attrs = ["backrest", "bench", "capacity", "colour", "covered", "diameter", "direction", "height", "hydrant_type", "kerb", "kerb_height", "material", "name", "operator", "ref", "register_id", "shelter", "start_date", "tactile_paving", "tactile_paving_colour", "type", "utility"]
+
+[kinds.gate]
+attrs = ["access", "register_id", "type", "width"]
+
+[kinds.hydrant]
+attrs = ["hydrant_type", "register_id"]
+
+[kinds.landuse]
+attrs = ["bcr_pct", "far_pct", "name", "parking", "register_id", "surface", "use", "wetland", "zoning_code"]
+
+[kinds.leisure_area]
+attrs = ["access", "name", "sport", "surface", "type"]
+
+[kinds.parcel]
+attrs = ["address", "block", "building_basement", "building_bedrooms", "building_garage", "building_garage_spaces", "building_levels", "building_living_area", "building_roof_material", "building_roof_shape", "building_start_date", "building_structure", "building_style", "building_type", "building_units", "building_wall_material", "carports", "decks", "garages_detached", "lot", "pools", "porches", "register_id", "sheds", "units", "use", "year_built"]
+
+[kinds.parking]
+attrs = ["access", "parking", "register_id", "surface"]
+
+[kinds.parking_space]
+attrs = ["capacity", "type"]
+
+[kinds.path]
+attrs = ["access", "bridge", "class", "footway", "handrail", "maxheight", "step_count", "surface", "tracktype", "tunnel", "width"]
+
+[kinds.paved_area]
+attrs = ["class", "layer", "register_id", "surface"]
+
+[kinds.playground_equipment]
+attrs = ["height", "material", "register_id", "type"]
+
+[kinds.pool]
+attrs = ["access"]
+
+[kinds.pothole]
+attrs = ["type"]
+
+[kinds.power_line]
+attrs = ["cables", "location", "type"]
+
+[kinds.power_pole]
+attrs = ["height", "material", "register_id", "transformer", "type"]
+
+[kinds.rail]
+attrs = ["bridge", "electrified", "embedded", "gauge", "layer", "maxheight", "name", "operator", "register_id", "service", "tunnel", "type", "voltage"]
+
+[kinds.road]
+attrs = ["aadt", "access", "bridge", "class", "cycleway", "cycleway_both", "cycleway_both_width", "cycleway_left", "cycleway_left_width", "cycleway_right", "cycleway_right_width", "foot", "handrail", "junction", "kerb", "kerb_height", "lane_markings", "lanes", "layer", "lit", "maxheight", "maxspeed", "maxspeed_unit", "name", "oneway", "parking_both", "parking_both_orientation", "parking_left", "parking_left_orientation", "parking_right", "parking_right_orientation", "ref", "service", "sidewalk", "sidewalk_both", "sidewalk_left", "sidewalk_left_width", "sidewalk_right", "sidewalk_right_width", "sidewalk_surface", "sidewalk_width", "smoothness", "surface", "tracktype", "tunnel", "turn_lanes", "width"]
+
+[kinds.road_area]
+attrs = ["bridge", "layer", "register_id", "surface", "traffic_calming", "tunnel", "type"]
+
+[kinds.roof_face]
+attrs = ["aspect_deg", "building", "part", "register_id", "slope_deg", "z_max", "z_min"]
+
+[kinds.scrub]
+attrs = []
+
+[kinds.shop]
+attrs = ["brand", "brand_wikidata", "colour", "cuisine", "drive_through", "entrance", "name", "opening_hours", "outdoor_seating", "takeaway", "type"]
+
+[kinds.shrub]
+attrs = ["crown", "form", "genus", "height", "leaf_cycle", "leaf_type", "register_id", "species"]
+
+[kinds.sidewalk]
+attrs = ["surface", "width"]
+
+[kinds.sign]
+attrs = ["direction", "inscription", "maxspeed", "register_id", "signs", "type"]
+
+[kinds.solar]
+attrs = []
+
+[kinds.storm_inlet]
+attrs = ["register_id", "type"]
+
+[kinds.street_lamp]
+attrs = ["colour", "height", "lamp_flames", "lamp_mount", "lamp_type", "light_colour", "material", "ref", "register_id", "support"]
+
+[kinds.street_photo]
+attrs = ["day", "drive", "era_regime", "fence", "fence_colour", "hedge", "open", "vegetation", "wall", "wall_colour"]
+
+[kinds.street_photo_raw]
+attrs = ["day", "drive", "heading", "image_path", "photo_id"]
+
+[kinds.telecom_line]
+attrs = ["height", "location", "type"]
+
+[kinds.traffic_calming]
+attrs = ["direction", "height", "length", "surface", "type", "width"]
+
+[kinds.traffic_count]
+attrs = ["aadt", "am_peak_hour", "buses", "hgv", "link", "pedal_cycles", "pm_peak_hour", "road", "year"]
+
+[kinds.traffic_signals]
+attrs = ["direction", "register_id"]
+
+[kinds.transit_stop]
+attrs = ["departures_per_day", "headway_s", "mode", "name", "operator", "register_id", "routes"]
+
+[kinds.tree]
+attrs = ["circumference", "circumference_cm", "common", "crown", "cultivar", "dbh", "dbh_in", "dbh_m", "genus", "height", "leaf_cycle", "leaf_type", "name", "register_id", "size", "species", "start_date"]
+
+[kinds.tree_row]
+attrs = ["height", "leaf_type", "species"]
+
+[kinds.turning_circle]
+attrs = ["diameter"]
+
+[kinds.waste_zone]
+attrs = ["recycling_days", "register_id", "waste_days"]
+
+[kinds.water]
+attrs = ["name", "register_id", "type"]
+
+[kinds.waterway]
+attrs = ["name", "register_id", "tunnel", "type", "width"]
+
+[kinds.wildlife]
+attrs = ["class", "common", "count", "family", "group", "order", "species", "taxon_key"]
+
+[kinds.wood]
+attrs = ["height", "leaf_type", "register_id", "type"]

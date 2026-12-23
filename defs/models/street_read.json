@@ -1,0 +1,71 @@
+{
+ "id": "street_read",
+ "name": "Sequential Mask2Former + CLIP reader pooled across street-level photo feeds (barriers, vegetation, era, facade wall material and colour)",
+ "license": "Model weights: Mask2Former Mapillary Vistas (Meta, CC BY-NC 4.0 dataset terms), CLIP (OpenAI, MIT)",
+ "notes": [
+  "Runs Mask2Former Mapillary Vistas in FP16 across all pooled photos first, unloads it from CUDA VRAM, then loads CLIP ViT-L/14 in FP16 to score outdoor scene filter, vegetation habit, era regime, and building facade material."
+ ],
+ "role": "evidence",
+ "adapter": "street_read",
+ "priority": 0,
+ "coverage": "global",
+ "sample": [48.8566, 2.3522],
+ "reads": [
+  "street_photos",
+  "street_photos_kartaview",
+  "street_photos_wikimedia"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "script": "tools/street_read.py",
+  "python": "python",
+  "packages": [
+   ["torch", "torch"],
+   ["transformers", "transformers"],
+   ["PIL", "pillow"],
+   ["numpy", "numpy"]
+  ],
+  "reader": {
+   "seg": "facebook/mask2former-swin-large-mapillary-vistas-semantic",
+   "clip": "openai/clip-vit-large-patch14",
+   "classes": {
+    "wall": ["Wall"],
+    "fence": ["Fence"],
+    "hedge": ["Vegetation"]
+   },
+   "band": [0.5, 0.85],
+   "min_col": 0.3,
+   "min_vegetation": 0.1,
+   "min_building": 0.06,
+   "max_facades": 4,
+   "min_facade_share": 0.015,
+   "vegetation": {
+    "palm": "a street photo of palm trees",
+    "conifer": "a street photo of conifer trees with needles",
+    "broadleaf": "a street photo of broadleaf trees",
+    "arid": "a street photo of desert shrubs and dry scrub"
+   },
+   "facade_materials": {
+    "brick": "a close-up exterior building facade of brick masonry",
+    "wood": "a close-up exterior building facade of timber or wood siding",
+    "render": "a close-up exterior building facade of painted stucco or plaster render",
+    "stone": "a close-up exterior building facade of stone masonry",
+    "concrete": "a close-up exterior building facade of concrete",
+    "metal": "a close-up exterior building facade of corrugated metal or metal cladding"
+   },
+   "roof_cues": {
+    "tile": "a building exterior with a visible clay tile roof",
+    "slate": "a building exterior with a visible dark slate roof",
+    "shingle": "a building exterior with a visible asphalt shingle roof",
+    "metal": "a building exterior with a visible metal seam roof",
+    "concrete": "a building exterior with a visible flat concrete roof",
+    "none": "a vertical building wall facade with no roof visible"
+   },
+   "era": {
+    "pre_1940": "a street view of historic pre-1940 traditional architecture",
+    "1940_1979": "a street view of mid-century 1950s to 1970s residential or urban buildings",
+    "1980_plus": "a street view of contemporary post-1980 or modern residential or commercial buildings"
+   }
+  }
+ }
+}

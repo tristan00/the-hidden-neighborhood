@@ -24,7 +24,6 @@ struct Def {
     max_hidden: f64,
     bend_deg: f64,
     surface: String,
-    tag_material: BTreeMap<String, String>,
     cover_material: BTreeMap<String, String>,
     material_share: f64,
     rect_fill: f64,
@@ -59,20 +58,24 @@ fn fitted(d: &Def, poly: &MultiPolygon, within: &MultiPolygon) -> (MultiPolygon,
 
 fn set_material(w: &mut World, before: usize, m: &Option<String>) {
     if let Some(m) = m {
-        for s in w.map.surfaces[before..].iter_mut() {
-            s.material = m.clone();
+        for s in w.area.surfaces[before..].iter_mut() {
+            s.material = Some(m.clone());
         }
     }
 }
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("drive")?;
+    let paved_classes: Vec<&str> = d.paved.iter().map(String::as_str).collect();
+    let lines: Vec<(Vec<P>, Option<String>)> = w.facts.get("road").iter().filter(|c| d.line_when.iter().all(|(k, p)| matches(c.s(k), p))).filter_map(|c| Some((c.line()?.clone(), c.s("surface").and_then(map::surface::normalize_surface).map(str::to_string)))).collect();
     if w.cover.is_none() {
         w.ledger.gap("driveways from imagery", "no aerial cover here");
+    } else if w.cover.as_ref().is_some_and(|c| !c.has_any(&paved_classes)) {
+        w.ledger.gap("driveways from imagery", "no paved cover classified in aerial cover here");
+    }
+    if w.cover.is_none() && lines.is_empty() {
         return Ok(());
     }
-    let paved_classes: Vec<&str> = d.paved.iter().map(String::as_str).collect();
-    let lines: Vec<(Vec<P>, Option<String>)> = w.facts.get("road").iter().filter(|c| d.line_when.iter().all(|(k, p)| matches(c.s(k), p))).filter_map(|c| Some((c.line()?.clone(), c.s("surface").and_then(|t| d.tag_material.get(&t.to_lowercase()).cloned())))).collect();
     let (blds, walk_zone) = rayon::join(
         || gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>()),
         || {
@@ -83,10 +86,11 @@ pub fn run(w: &mut World) -> Result<()> {
                         .iter()
                         .filter(|e| !e.bridge)
                         .flat_map(|e| {
-                            (0..2).filter(|&s| e.walk[s] > 0.0).map(move |s| {
-                                let from = e.hw[s] + e.verge[s];
-                                let to = from + e.walk[s];
-                                if s == 0 { gx::strip(&e.pts, to, -from) } else { gx::strip(&e.pts, -from, to) }
+                            (0..2).filter_map(move |s| {
+                                let wk = e.walk[s].filter(|&v| v > 0.0)?;
+                                let from = e.hw[s].unwrap_or(0.0) + e.verge[s].unwrap_or(0.0);
+                                let to = from + wk;
+                                Some(if s == 0 { gx::strip(&e.pts, to, -from) } else { gx::strip(&e.pts, -from, to) })
                             })
                         })
                         .collect::<Vec<_>>(),
@@ -97,17 +101,16 @@ pub fn run(w: &mut World) -> Result<()> {
     );
     let blds_idx = gx::PolyBoxes::of(&blds);
     let walk_idx = gx::PolyBoxes::of(&walk_zone);
-    let lots_idx = gx::PolyBoxes::from_iter(w.lots.iter().flat_map(|l| l.poly.0.iter()));
+    let lots_idx = gx::PolyBoxes::from_iter(w.lots.iter().filter(|l| !l.rec.buildings.is_empty()).flat_map(|l| l.poly.0.iter()));
     let mapped_idx = gx::PolyBoxes::of(&w.mapped);
     let carriage_idx = gx::PolyBoxes::of(&w.net.carriage);
     let mut carriage_edge = gx::SegIndex::new();
     carriage_edge.add_mp(&w.net.carriage, 0);
     let hidden_classes: Vec<&str> = d.hidden.iter().map(String::as_str).collect();
-    let (mut from_line, mut from_air, mut aprons, mut bridged, mut under, mut pads, mut rects) = (0, 0, 0, 0, 0, 0, 0);
+    let (mut from_line, mut from_air, mut aprons, mut bridged, mut pads, mut rects) = (0, 0, 0, 0, 0, 0);
     let mut cuts: Vec<MultiPolygon> = vec![];
     let mut no_way: Vec<(usize, MultiPolygon, Option<String>)> = vec![];
-    let mut unknown_material: Vec<(usize, usize)> = vec![];
-    let mut materials: BTreeMap<String, usize> = BTreeMap::new();
+    let mut unknown_material = 0usize;
     let (mut by_tag, mut by_cover) = (0, 0);
     struct LotDrive {
         li: usize,
@@ -122,7 +125,7 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     let lot_results: Vec<Option<LotDrive>> = {
         use rayon::prelude::*;
-        let cov = w.cover.as_ref().unwrap();
+        let cov = w.cover.as_ref();
         (0..w.lots.len())
             .into_par_iter()
             .map(|li| {
@@ -133,39 +136,42 @@ pub fn run(w: &mut World) -> Result<()> {
                 let near_blds = blds_idx.near(lot_poly);
                 let near_walk = walk_idx.near(lot_poly);
                 let within = gx::minus(&gx::minus(lot_poly, &near_blds), &near_walk);
-                let win = cov.mask(&paved_classes, lot_poly, d.touch + d.min_width);
-                let inside = Mask::of(&win, &gx::minus(&within, &mapped_idx.near(lot_poly)));
-                let paved = win.and(&inside);
-                let mut drive = Mask::like(&win);
+                let mut poly = gx::empty();
                 let mut src = "";
                 let mut bridged = 0usize;
-                if paved.v.iter().any(|&x| x) {
-                    let mut front = Mask::like(&win);
-                    for (a, b) in &w.lots[li].front {
-                        front.fill(&gx::strip(&[*a, *b], d.touch, d.touch), true);
-                    }
-                    let hidden = cov.mask(&hidden_classes, lot_poly, d.touch + d.min_width).and(&inside).or(&paved);
-                    for part in paved.open(d.min_width / 2.0).parts() {
-                        if (part.len() as f64 * win.cell * win.cell) < d.min_area {
-                            continue;
-                        }
-                        let mut mine = Mask::from_cells(&win, &part);
-                        let added = under_crowns(&mut mine, &hidden, &w.lots[li].front, d.touch, d.max_hidden);
-                        if mine.v.iter().zip(&front.v).any(|(a, b)| *a && *b) {
-                            for (k, on) in mine.v.iter().enumerate() {
-                                drive.v[k] |= *on;
-                            }
-                            src = "imagery";
-                            bridged += added as usize;
-                        }
-                    }
-                }
-                let mut poly = drive.polys(d.smooth);
                 let mut rects = 0usize;
-                if !poly.0.is_empty() {
-                    let (p, rect) = fitted(&d, &poly, &within);
-                    rects += usize::from(rect);
-                    poly = p;
+                if let Some(cov) = cov {
+                    let win = cov.mask(&paved_classes, lot_poly, d.touch + d.min_width);
+                    let inside = Mask::of(&win, &gx::minus(&within, &mapped_idx.near(lot_poly)));
+                    let paved = win.and(&inside);
+                    let mut drive = Mask::like(&win);
+                    if paved.v.iter().any(|&x| x) {
+                        let mut front = Mask::like(&win);
+                        for (a, b) in &w.lots[li].front {
+                            front.fill(&gx::strip(&[*a, *b], d.touch, d.touch), true);
+                        }
+                        let hidden = cov.mask(&hidden_classes, lot_poly, d.touch + d.min_width).and(&inside).or(&paved);
+                        for part in paved.open(d.min_width / 2.0).parts() {
+                            if (part.len() as f64 * win.cell * win.cell) < d.min_area {
+                                continue;
+                            }
+                            let mut mine = Mask::from_cells(&win, &part);
+                            let added = under_crowns(&mut mine, &hidden, &w.lots[li].front, d.touch, d.max_hidden);
+                            if mine.v.iter().zip(&front.v).any(|(a, b)| *a && *b) {
+                                for (k, on) in mine.v.iter().enumerate() {
+                                    drive.v[k] |= *on;
+                                }
+                                src = "imagery";
+                                bridged += added as usize;
+                            }
+                        }
+                    }
+                    poly = drive.polys(d.smooth);
+                    if !poly.0.is_empty() {
+                        let (p, rect) = fitted(&d, &poly, &within);
+                        rects += usize::from(rect);
+                        poly = p;
+                    }
                 }
                 let mine: Vec<&(Vec<P>, Option<String>)> = lines.iter().filter(|l| geo::LineString::new(l.0.to_vec()).intersects(lot_poly)).collect();
                 let mut material = None;
@@ -179,7 +185,7 @@ pub fn run(w: &mut World) -> Result<()> {
                 let poly = gx::clean(gx::inter(&poly, &within));
                 let mut by_cover = 0usize;
                 if material.is_none() {
-                    material = cover_material(&d, cov, &poly);
+                    material = cov.and_then(|c| cover_material(&d, c, &poly));
                     by_cover += usize::from(material.is_some());
                 }
                 if poly.0.is_empty() {
@@ -218,13 +224,18 @@ pub fn run(w: &mut World) -> Result<()> {
                         links.push((None, cut));
                         continue;
                     }
-                    let wa = cov.mask(&paved_classes, &across, 0.0);
-                    let am = Mask::of(&wa, &across);
-                    let hid = am.and(&cov.mask(&hidden_classes, &across, 0.0)).count();
-                    let visible = am.count().saturating_sub(hid);
-                    let share = if visible == 0 { 1.0 } else { wa.and(&am).count() as f64 / visible as f64 };
-                    if share >= d.apron_share {
-                        links.push((Some((across, visible == 0)), cut));
+                    if src == "mapped line" {
+                        links.push((Some((across, false)), cut));
+                    } else if let Some(cov) = cov {
+                        let wa = cov.mask(&paved_classes, &across, 0.0);
+                        let am = Mask::of(&wa, &across);
+                        let hid = am.and(&cov.mask(&hidden_classes, &across, 0.0)).count();
+                        let visible = am.count().saturating_sub(hid);
+                        if visible > 0 && (wa.and(&am).count() as f64 / visible as f64) >= d.apron_share {
+                            links.push((Some((across, false)), cut));
+                        }
+                    } else {
+                        links.push((Some((across, false)), cut));
                     }
                 }
                 Some(LotDrive { li, src, poly, material, links, bridged, rects, by_tag, by_cover })
@@ -249,25 +260,20 @@ pub fn run(w: &mut World) -> Result<()> {
             _ => from_air += 1,
         }
         let lot = &mut w.lots[li];
-        lot.rec.driveway = true;
         lot.drive = Some(res.poly.clone());
         let surf = d.surface.clone();
-        let first = w.map.surfaces.len();
-        w.surface(&surf, &res.poly, Some(li), false, res.src);
+        let first = w.area.surfaces.len();
+        w.surface(&surf, &res.poly, Some(li), res.src);
         for (apron, cut) in res.links {
-            if let Some((across, hidden)) = apron {
-                if hidden {
-                    under += 1;
-                }
-                w.surface(&surf, &across, None, hidden, if hidden { "under tree crowns" } else { "imagery" });
+            if let Some((across, _)) = apron {
+                w.surface(&surf, &across, None, "imagery");
                 w.paved.push(across);
                 aprons += 1;
             }
             cuts.push(cut);
         }
-        match &res.material {
-            Some(m) => *materials.entry(m.clone()).or_default() += 1,
-            None => unknown_material.push((first, w.map.surfaces.len())),
+        if res.material.is_none() {
+            unknown_material += 1;
         }
         set_material(w, first, &res.material);
     }
@@ -275,22 +281,20 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut forecourt = 0;
     for (li, poly, material) in no_way {
         let grown = geo::Buffer::buffer(&poly, d.touch);
-        let first = w.map.surfaces.len();
+        let first = w.area.surfaces.len();
         if drives.iter().any(|(o, dr)| *o != li && dr.intersects(&grown)) {
             let lot = &mut w.lots[li];
-            lot.rec.driveway = true;
             lot.drive = Some(poly.clone());
             lot.flag("drive_through_forecourt");
-            w.surface(&d.surface, &poly, Some(li), false, "imagery");
+            w.surface(&d.surface, &poly, Some(li), "imagery");
             forecourt += 1;
-            match &material {
-                Some(m) => *materials.entry(m.clone()).or_default() += 1,
-                None => unknown_material.push((first, w.map.surfaces.len())),
+            if material.is_none() {
+                unknown_material += 1;
             }
         } else {
             let (poly, rect) = fitted(&d, &poly, &poly.clone());
             rects += usize::from(rect);
-            w.surface(&d.pad_surface, &poly, Some(li), false, "imagery");
+            w.surface(&d.pad_surface, &poly, Some(li), "imagery");
             pads += 1;
         }
         set_material(w, first, &material);
@@ -299,27 +303,15 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("drive and pad outlines fitted as rectangles (the pavement fills one)", rects);
     w.ledger.observe("drive materials from a mapped line's surface tag", by_tag);
     w.ledger.observe("drive materials from the aerial cover of the drive's cells", by_cover);
-    let mode = materials.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(m, _)| m.clone());
-    match mode {
-        Some(m) => {
-            for (a, b) in &unknown_material {
-                for s in w.map.surfaces[*a..*b].iter_mut() {
-                    s.material = m.clone();
-                    s.inferred = true;
-                }
-            }
-            w.ledger.infer("drive materials from the place's commonest observed drive material", unknown_material.len());
-        }
-        None if !unknown_material.is_empty() => w.ledger.gap("drive material", format!("{} drives: no tag, no cover class and no observed drive here to take it from", unknown_material.len())),
-        None => {}
+    if unknown_material > 0 {
+        w.ledger.gap("drive material", format!("{unknown_material} drives: no tag and no cover class (left unobserved)"));
     }
     w.ledger.observe("paved pads with no way onto the street (not drives)", pads);
     w.cuts.extend(cuts);
     w.ledger.observe("driveways from a mapped driveway line", from_line);
     w.ledger.observe("driveways from pavement in the imagery", from_air);
     w.ledger.observe("drive aprons across the verge seen in the imagery", aprons);
-    w.ledger.infer("drive pieces continued under tree crowns or along thin pavement to the frontage", bridged);
-    w.ledger.infer("drive aprons across a verge hidden under tree crowns", under);
+    w.ledger.observe("drive pieces bridged along thin pavement to the frontage", bridged);
     Ok(())
 }
 
@@ -408,4 +400,16 @@ fn straight_pieces(l: &[P], bend: f64) -> Vec<Vec<P>> {
         out.push(cur);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn canonical_surface_handles_raw_osm_surface_strings_for_drives() {
+        assert_eq!(map::surface::normalize_surface("concrete:plates;gravel"), Some("concrete"));
+        assert_eq!(map::surface::normalize_surface("pebblestone"), Some("gravel"));
+        assert_eq!(map::surface::normalize_surface("compacted"), Some("gravel"));
+        assert_eq!(map::surface::normalize_surface("paving_stones:30"), Some("paving"));
+        assert_eq!(map::surface::normalize_surface("dirt"), Some("bare"));
+    }
 }

@@ -468,6 +468,7 @@ version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "78a6c6136c38a50f3d20069adb99064636afcb109cbdf27a00a8c1742f5d630c"
 dependencies = [
+ "bevy_dylib",
  "bevy_internal",
 ]
 
@@ -825,6 +826,15 @@ dependencies = [
  "log",
  "serde",
  "sysinfo",
+]
+
+[[package]]
+name = "bevy_dylib"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f3a45f45f8196c87013bf694a4603f70e894e2acfaa5b0c737c3dda7eeef3df"
+dependencies = [
+ "bevy_internal",
 ]
 
 [[package]]
@@ -2210,6 +2220,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sources",
+ "tracing",
+ "tracing-chrome",
+ "tracing-subscriber",
  "verify",
 ]
 
@@ -2814,6 +2827,7 @@ dependencies = [
  "serde_json",
  "sources",
  "toml 0.8.23",
+ "tracing",
 ]
 
 [[package]]
@@ -3003,7 +3017,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sources",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -4014,6 +4027,8 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4038,21 +4053,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "menu"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bevy",
- "image",
- "map",
- "serde",
- "serde_json",
- "sim",
- "sources_core",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -4667,6 +4667,7 @@ dependencies = [
  "serde_json",
  "sources",
  "toml 0.8.23",
+ "tracing",
 ]
 
 [[package]]
@@ -4680,6 +4681,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "sources_raster",
 ]
 
 [[package]]
@@ -5189,13 +5191,17 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy",
+ "concepts",
+ "fill",
  "game",
  "geo",
+ "gltf",
+ "image",
  "jiff",
  "map",
+ "observe",
  "rayon",
  "render_buildings",
- "render_figures",
  "render_ground",
  "render_kit",
  "render_plants",
@@ -5203,6 +5209,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sim",
+ "sources",
+ "sources_core",
  "toml 0.8.23",
 ]
 
@@ -5215,17 +5223,6 @@ dependencies = [
  "rayon",
  "render_kit",
  "serde",
-]
-
-[[package]]
-name = "render_figures"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "map",
- "render_kit",
- "serde",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -5242,6 +5239,7 @@ dependencies = [
 name = "render_kit"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "earcut",
  "serde",
 ]
@@ -5252,7 +5250,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "map",
- "rayon",
  "render_kit",
  "serde",
  "sim",
@@ -5671,7 +5668,6 @@ dependencies = [
  "sources_core",
  "sources_points",
  "sources_raster",
- "ureq",
 ]
 
 [[package]]
@@ -5682,9 +5678,9 @@ dependencies = [
  "flate2",
  "geo",
  "map",
- "rayon",
  "serde",
  "serde_json",
+ "unicode-normalization",
  "ureq",
 ]
 
@@ -5695,7 +5691,6 @@ dependencies = [
  "anyhow",
  "geo",
  "map",
- "rayon",
  "serde",
  "serde_json",
  "sources_core",
@@ -5710,7 +5705,6 @@ dependencies = [
  "geo",
  "image",
  "map",
- "rayon",
  "serde",
  "serde_json",
  "sources_core",
@@ -6121,6 +6115,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-chrome"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf0a738ed5d6450a9fb96e86a23ad808de2b727fd1394585da5cdd6788ffe724"
+dependencies = [
+ "serde_json",
+ "tracing-core",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6221,6 +6226,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"
@@ -6367,15 +6381,21 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "concepts",
+ "fill",
  "game",
  "geo",
  "image",
  "map",
  "observe",
  "rayon",
+ "render_buildings",
+ "render_ground",
+ "render_kit",
+ "render_things",
  "serde",
  "serde_json",
  "sources",
+ "sources_core",
  "toml 0.8.23",
 ]
 

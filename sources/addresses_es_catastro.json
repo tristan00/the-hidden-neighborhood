@@ -1,0 +1,59 @@
+{
+ "id": "addresses_es_catastro",
+ "name": "Spain Catastro INSPIRE official addresses (ad:Address)",
+ "license": "Catastro open data, free reuse with attribution (Direccion General del Catastro)",
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 60,
+ "coverage": [
+  [
+   35.9,
+   -9.5,
+   43.8,
+   4.4
+  ]
+ ],
+ "countries": [
+  "ESP"
+ ],
+ "sample": [
+  40.42,
+  -3.7
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://ovc.catastro.meh.es/INSPIRE/wfsAD.aspx?service=wfs&version=2.0.0&request=GetFeature&typenames=ad:Address&srsname=EPSG::25830&bbox={minx},{miny},{maxx},{maxy}",
+  "crs": 25830,
+  "axis": "xy",
+  "max_pages": 1,
+  "headers": {
+   "User-Agent": "Mozilla/5.0"
+  },
+  "parallel": 1,
+  "answer_s": 45,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  },
+  "geometry": "position.GeographicPosition.geometry"
+ },
+ "rules": [
+  {
+   "match": {
+    "locator.AddressLocator.designator.LocatorDesignator.designator": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "locator.AddressLocator.designator.LocatorDesignator.designator",
+    "register_id": "inspireId.Identifier.localId"
+   }
+  }
+ ]
+}

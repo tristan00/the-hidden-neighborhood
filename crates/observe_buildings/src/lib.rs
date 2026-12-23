@@ -5,7 +5,6 @@ pub mod record;
 pub mod business;
 pub mod walls;
 pub mod building_height;
-pub mod building_attach;
 pub mod building_bridge;
 pub mod building_units;
 pub mod touch;
@@ -17,7 +16,6 @@ pub mod ridge_aerial;
 pub mod roof_parts;
 pub mod roof_wings;
 pub mod building_elements;
-pub mod storeys;
 pub mod building_part;
 pub mod door;
 pub mod fit;
@@ -36,7 +34,6 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "business" => business::run(w),
         "walls" => walls::run(w),
         "building_height" => building_height::run(w),
-        "building_attach" => building_attach::run(w),
         "roof_lidar" => roof_lidar::run(w),
         "roof" => roof::run(w),
         "roof_colour" => roof_colour::run(w),
@@ -44,7 +41,6 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "roof_parts" => roof_parts::run(w),
         "roof_wings" => roof_wings::run(w),
         "building_elements" => building_elements::run(w),
-        "storeys" => storeys::run(w),
         "building_part" => building_part::run(w),
         "door" => door::run(w),
         _ => return None,

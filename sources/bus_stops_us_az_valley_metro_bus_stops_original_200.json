@@ -1,0 +1,44 @@
+{
+ "id": "bus_stops_us_az_valley_metro_bus_stops_original_200",
+ "name": "Valley Metro Bus Stops Original (bus stop, AZ)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   32.3827,
+   -112.8895,
+   33.9718,
+   -111.5958
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/2t1927381mhTgWNC/arcgis/rest/services/ValleyMetroBusStops/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,Status&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Status": "!InActive"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {},
+   "set": {
+    "type": "bus_stop"
+   }
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  33.50691,
+  -112.02892
+ ]
+}

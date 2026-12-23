@@ -17,9 +17,10 @@ motion_on_s = 60.0
 acuity_by_lux = [[-4.0, 0.02], [-3.0, 0.05], [-2.0, 0.1], [-1.0, 0.25], [0.0, 0.45], [1.0, 0.7], [2.0, 0.9], [3.0, 1.0]]
 detect_cycles = 1.0
 e2_deg = 2.5
-motion = { still = 1.0, sneak = 1.6, walk = 3.2, run = 4.8 }
+motion = { still = 1.0, sneak = 0.78, walk = 2.8, run = 4.6 }
 rate = 2.2
-forget = 0.1
+forget = 0.28
+aware_max = 2.0
 think_s = 1.0
 shrub_reveal_m = 1.0
 reach_m = 150.0
@@ -29,12 +30,13 @@ indoor_m = 10.0
 person_kg = 70.0
 step = { still = -100.0, sneak = 35.0, walk = 50.0, run = 60.0 }
 surface = { gravel = 3.2, deck = 3.5, roof = 4.6, barrier = -1.9, grass = -3.1, bare = -3.1, soil = -3.1, turf = -3.1, water = 1.2 }
-vocal = { person = 60.0, shout = 76.0, dog = 85.0, cat = 65.0, red_fox = 80.0, raccoon = 60.0, default = 55.0 }
+vocal = { person = 60.0, shout = 76.0, huff = 42.0, dog = 85.0, cat = 65.0, red_fox = 80.0, raccoon = 60.0, default = 55.0 }
 knock = 80.0
 lid = 70.0
 door = 70.0
 rummage = 55.0
 dig = 45.0
+sniff = 30.0
 facade_db = 30.0
 ambient_day = 50.0
 ambient_night = 40.0

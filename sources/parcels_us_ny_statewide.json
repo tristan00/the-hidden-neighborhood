@@ -1,0 +1,93 @@
+{
+ "id": "parcels_us_ny_statewide",
+ "name": "New York State ITS GIS Statewide Public Tax Parcels",
+ "license": "public domain (New York State Office of Information Technology Services)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 44,
+ "coverage": [
+  [
+   40.49,
+   -79.77,
+   45.02,
+   -71.85
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  42.86907,
+  -78.87276
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://nysgeohub.ny.gov/arcgis/rest/services/Parcels/NYS_Tax_Parcels_Public/FeatureServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=SBL,PROP_CLASS,YR_BLT,SQFT_LIVING,BLDG_STYLE_DESC&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "SBL",
+    "year_built": "YR_BLT",
+    "use": "PROP_CLASS",
+    "use_code": "PROP_CLASS",
+    "building_style": "BLDG_STYLE_DESC",
+    "_living_sqft": "SQFT_LIVING"
+   },
+   "derive": {
+    "building_living_area": [
+     "*",
+     "_living_sqft",
+     0.09290304
+    ]
+   },
+   "codes": {
+    "use": [
+     [
+      "1*",
+      "agricultural"
+     ],
+     [
+      "2*",
+      "residential"
+     ],
+     [
+      "3*",
+      "vacant"
+     ],
+     [
+      "4*",
+      "commercial"
+     ],
+     [
+      "5*",
+      "recreation"
+     ],
+     [
+      "6*",
+      "civic"
+     ],
+     [
+      "7*",
+      "industrial"
+     ],
+     [
+      "8*",
+      "utility"
+     ],
+     [
+      "9*",
+      "forest"
+     ]
+    ]
+   }
+  }
+ ]
+}

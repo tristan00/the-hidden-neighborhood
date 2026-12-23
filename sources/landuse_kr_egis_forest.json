@@ -1,0 +1,86 @@
+{
+ "id": "landuse_kr_egis_forest",
+ "name": "Korea EGIS forest, wetland, and bareland cover (South Korea, 환경부 토지피복지도)",
+ "license": "Korea Open Government License (Ministry of Environment EGIS / Esri Korea)",
+ "notes": [
+  "Hosted/ForestSwampBareland/FeatureServer/0 Level-2 land cover (310-330 forest -> wood, 510-520 wetland -> wetland, 610-620 bareland -> bare_soil)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   33.0,
+   124.5,
+   38.7,
+   131.9
+  ]
+ ],
+ "countries": [
+  "KOR"
+ ],
+ "sample": [
+  37.5831,
+  127.05274
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.esrikr.com/arcgis/rest/services/Hosted/ForestSwampBareland/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,l1_code,l2_code&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "l2_code": "310|320|330"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "lu",
+   "attrs": {
+    "leaf_type": "l2_code"
+   },
+   "codes": {
+    "leaf_type": [
+     [
+      "310",
+      "broadleaved"
+     ],
+     [
+      "320",
+      "needleleaved"
+     ],
+     [
+      "330",
+      "mixed"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "l2_code": "510|520"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "lu",
+   "set": {
+    "use": "wetland",
+    "wetland": "yes"
+   }
+  },
+  {
+   "match": {
+    "l2_code": "610|620"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "lu",
+   "set": {
+    "use": "brownfield"
+   }
+  }
+ ]
+}

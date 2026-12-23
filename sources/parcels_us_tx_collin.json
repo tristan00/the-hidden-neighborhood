@@ -1,0 +1,71 @@
+{
+ "id": "parcels_us_tx_collin",
+ "name": "Collin County Central Appraisal District Parcels (Texas)",
+ "license": "public domain (Collin County Appraisal District)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 46,
+ "coverage": [
+  [
+   32.98,
+   -96.86,
+   33.43,
+   -96.29
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  33.1976,
+  -96.6153
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/uXyoacYrZTPTKD3R/arcgis/rest/services/CCAD_Parcel_Feature_Set/FeatureServer/4/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=PROP_ID,imprvYearBuilt,propCategoryCode,imprvMainArea,imprvUnits,situsConcatShort&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "missing": "0",
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "PROP_ID",
+    "year_built": "imprvYearBuilt",
+    "building_units": "imprvUnits",
+    "use": "propCategoryCode",
+    "use_code": "propCategoryCode",
+    "address": "situsConcatShort"
+   },
+   "derive": {
+    "building_living_area": [
+     "*",
+     "imprvMainArea",
+     0.09290304
+    ]
+   },
+   "codes": {
+    "use": [
+     ["A*", "residential"],
+     ["B*", "residential"],
+     ["C*", "vacant"],
+     ["D*", "agricultural"],
+     ["E*", "agricultural"],
+     ["F*", "commercial"],
+     ["J*", "industrial"],
+     ["L*", "commercial"],
+     ["M*", "residential"],
+     ["O*", "residential"]
+    ]
+   }
+  }
+ ],
+ "complete": [
+  "parcel"
+ ]
+}

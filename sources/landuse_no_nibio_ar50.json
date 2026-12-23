@@ -1,0 +1,135 @@
+{
+ "id": "landuse_no_nibio_ar50",
+ "name": "NIBIO AR50 National Land Resource Map (forests, tree species, water, land cover, Norway)",
+ "license": "CC BY 4.0 (NIBIO)",
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 52,
+ "coverage": [
+  [
+   57.9,
+   4.5,
+   71.2,
+   31.2
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  65.8362,
+  13.1881
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "url": "https://wfs.nibio.no/cgi-bin/ar50_2?service=WFS&version=2.0.0&request=GetFeature&typeNames=ms:AR50&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "crs": 4326,
+  "axis": "yx",
+  "page": 1000,
+  "max_pages": 10
+ },
+ "rules": [
+  {
+   "match": {
+    "arealtype": "30"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "group": "ar50",
+   "attrs": {
+    "leaf_type": "treslag",
+    "register_id": "lokalid"
+   },
+   "codes": {
+    "leaf_type": [
+     [
+      "31",
+      "needleleaved"
+     ],
+     [
+      "32",
+      "broadleaved"
+     ],
+     [
+      "33",
+      "mixed"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "arealtype": "81|82"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "ar50",
+   "set": {
+    "type": "water"
+   },
+   "attrs": {
+    "register_id": "lokalid"
+   }
+  },
+  {
+   "match": {
+    "arealtype": "60"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "ar50",
+   "set": {
+    "use": "wetland"
+   },
+   "attrs": {
+    "register_id": "lokalid"
+   }
+  },
+  {
+   "match": {
+    "arealtype": "21|22|23"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "ar50",
+   "set": {
+    "use": "farmland"
+   },
+   "attrs": {
+    "register_id": "lokalid"
+   }
+  },
+  {
+   "match": {
+    "arealtype": "50"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "ar50",
+   "set": {
+    "use": "meadow"
+   },
+   "attrs": {
+    "register_id": "lokalid"
+   }
+  },
+  {
+   "match": {
+    "arealtype": "10"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "ar50",
+   "set": {
+    "use": "residential"
+   },
+   "attrs": {
+    "register_id": "lokalid"
+   }
+  }
+ ]
+}

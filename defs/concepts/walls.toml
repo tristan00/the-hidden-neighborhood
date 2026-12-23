@@ -1,6 +1,10 @@
 facade_kind = "facade"
 photo_reach = 5.0
-model_kind = "building_model"
+relaxed_area = 0.015
+relaxed_min_frames = 2
+max_views_per_building = 4
+min_mat_conf = 0.30
+min_relaxed_mat_conf = 0.22
 
 touch_m = 0.3
 shared_min = 2.0

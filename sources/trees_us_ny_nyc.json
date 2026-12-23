@@ -1,0 +1,47 @@
+{
+ "id": "trees_us_ny_nyc",
+ "name": "New York City 2015 Street Tree Census (NYC Open Data)",
+ "license": "NYC Open Data terms of use (New York City Department of Parks & Recreation)",
+ "role": "facts",
+ "adapter": "json_records",
+ "priority": 60,
+ "coverage": [
+  [
+   40.495,
+   -74.26,
+   40.92,
+   -73.69
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.70008,
+  -73.94728
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://data.cityofnewyork.us/resource/uvpi-gqnh.json?$select=tree_id,spc_latin,spc_common,tree_dbh,status,latitude,longitude&$where=status=%27Alive%27%20AND%20latitude%20between%20{s}%20and%20{n}%20AND%20longitude%20between%20{w}%20and%20{e}&$order=:id&$limit=1000&$offset={offset}",
+  "records": "",
+  "per_page": 1000,
+  "max_pages": 20,
+  "lat_field": "latitude",
+  "lon_field": "longitude",
+  "in_box": true
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "Alive"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "spc_latin|spc_common",
+    "dbh_in": "tree_dbh",
+    "register_id": "tree_id"
+   }
+  }
+ ]
+}

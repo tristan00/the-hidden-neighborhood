@@ -1,0 +1,47 @@
+{
+ "id": "heritage_us_nrhp",
+ "name": "NPS National Register of Historic Places (United States)",
+ "license": "public domain (US National Park Service)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   18.9,
+   -179.2,
+   71.4,
+   -66.9
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.8977,
+  -77.0365
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://mapservices.nps.gov/arcgis/rest/services/cultural_resources/nrhp_locations/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=RESNAME,NRIS_Refnum&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "NRIS_Refnum": "*"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "RESNAME",
+    "register_id": "NRIS_Refnum"
+   }
+  }
+ ]
+}

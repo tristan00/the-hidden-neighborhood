@@ -1,0 +1,44 @@
+{
+ "id": "walls_us_ny_retaining_wall_2022",
+ "name": "Retaining Wall 2022 (wall, NY)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   40.5109,
+   -74.2545,
+   40.9154,
+   -73.7135
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services6.arcgis.com/yG5s3afENB5iO9fj/arcgis/rest/services/Retaining_Wall_2022/FeatureServer/19/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "attrs": {},
+   "set": {
+    "type": "retaining_wall"
+   }
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.70008,
+  -73.94728
+ ]
+}

@@ -1,0 +1,108 @@
+{
+ "id": "parcels_us_tx_dallas",
+ "name": "Parcels: City of Dallas, TX (Parcel, 2016 snapshot)",
+ "license": "City of Dallas open data terms",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   32.61,
+   -97.0,
+   33.02,
+   -96.46
+  ]
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://www.dallasopendata.com/resource/77mr-n8tf.geojson?$select=the_geom,acct,bldg_cl,sptbcode&$where=intersects(the_geom,%27POLYGON(({w}%20{s},{e}%20{s},{e}%20{n},{w}%20{n},{w}%20{s}))%27)&$order=:id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "acct",
+    "use": "sptbcode",
+    "use_code": "sptbcode",
+    "building_class": "bldg_cl"
+   },
+   "codes": {
+    "use": [
+     [
+      "A*",
+      "single-family residential"
+     ],
+     [
+      "B*",
+      "multifamily residential"
+     ],
+     [
+      "C*",
+      "vacant lot or tract"
+     ],
+     [
+      "D*",
+      "qualified agricultural land"
+     ],
+     [
+      "E*",
+      "rural land not qualified for open-space appraisal, with improvements"
+     ],
+     [
+      "F1*",
+      "commercial real property"
+     ],
+     [
+      "F2*",
+      "industrial real property"
+     ],
+     [
+      "G*",
+      "oil, gas and other minerals"
+     ],
+     [
+      "J*",
+      "utility"
+     ],
+     [
+      "L1*",
+      "commercial personal property"
+     ],
+     [
+      "L2*",
+      "industrial personal property"
+     ],
+     [
+      "M*",
+      "mobile home"
+     ],
+     [
+      "O*",
+      "residential inventory"
+     ],
+     [
+      "S*",
+      "special inventory"
+     ],
+     [
+      "X*",
+      "exempt"
+     ]
+    ]
+   }
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  32.80602,
+  -96.79337
+ ]
+}

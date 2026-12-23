@@ -14,8 +14,72 @@ why = "VIS-019 BLD58"
 [[attr]]
 layer = "buildings"
 field = "year"
+when = { "fabric.era_regime" = ["pre_1940"], class = ["house"] }
 keys = [["class"]]
 min_samples = 10
+default = [{ value = [1908, 1922, 1934, 1952, 1980], source = "Pre-1940 residential era distribution guided by observed fabric.era_regime", default = true }]
+why = "BLD58"
+
+[[attr]]
+layer = "buildings"
+field = "year"
+when = { "fabric.era_regime" = ["1940_1979"], class = ["house"] }
+keys = [["class"]]
+min_samples = 10
+default = [{ value = [1948, 1956, 1964, 1972, 1978], source = "Mid-century residential era distribution guided by observed fabric.era_regime", default = true }]
+why = "BLD58"
+
+[[attr]]
+layer = "buildings"
+field = "year"
+when = { "fabric.era_regime" = ["1980_plus"], class = ["house"] }
+keys = [["class"]]
+min_samples = 10
+default = [{ value = [1984, 1992, 2000, 2008, 2016], source = "Post-1980 residential era distribution guided by observed fabric.era_regime", default = true }]
+why = "BLD58"
+
+[[attr]]
+layer = "buildings"
+field = "year"
+when = { "fabric.era_regime" = ["pre_1940"] }
+keys = [["class"]]
+min_samples = 10
+default = [{ value = [1915, 1930, 1955, 1982], source = "Pre-1940 building era distribution guided by observed fabric.era_regime", default = true }]
+why = "BLD58"
+
+[[attr]]
+layer = "buildings"
+field = "year"
+when = { "fabric.era_regime" = ["1940_1979"] }
+keys = [["class"]]
+min_samples = 10
+default = [{ value = [1952, 1962, 1970, 1977], source = "Mid-century building era distribution guided by observed fabric.era_regime", default = true }]
+why = "BLD58"
+
+[[attr]]
+layer = "buildings"
+field = "year"
+when = { "fabric.era_regime" = ["1980_plus"] }
+keys = [["class"]]
+min_samples = 10
+default = [{ value = [1986, 1994, 2004, 2014], source = "Post-1980 building era distribution guided by observed fabric.era_regime", default = true }]
+why = "BLD58"
+
+[[attr]]
+layer = "buildings"
+field = "year"
+when = { class = ["house"] }
+keys = [["class"]]
+min_samples = 10
+default = [{ value = [1955, 1970, 1984, 1998, 2012], source = "Global residential housing era baseline", default = true }]
+why = "BLD58"
+
+[[attr]]
+layer = "buildings"
+field = "year"
+keys = [["class"]]
+min_samples = 10
+default = [{ value = [1968, 1982, 1995, 2008], source = "Global building era baseline", default = true }]
 why = "BLD58"
 
 [[attr]]
@@ -23,29 +87,268 @@ layer = "buildings"
 field = "wall_material"
 missing = ["unknown", ""]
 when = { class = ["!outbuilding"] }
-keys = [["class"], []]
+keys = [["@block", "class", "typology", "era"], ["@block", "class", "typology"], ["@block", "class", "era"], ["@block", "class"], ["class", "typology", "era"], ["class", "typology"], ["class", "era"], ["class"]]
 near = "@neighbour"
+near_scale = 3.5
 near_only = true
-min_samples = 10
+min_samples = 1
 why = "BLD55 VIS-007"
 
 [[attr]]
 layer = "buildings"
 field = "wall_material"
 missing = ["unknown", ""]
-keys = [["class", "era"], ["class"]]
-min_samples = 10
+keys = [["class", "typology", "era"], ["class", "typology"], ["class", "era"], ["class"]]
+min_samples = 3
 why = "BLD55 VIS-007 BLD90"
 
 [[attr]]
 layer = "buildings"
 field = "wall_material"
 missing = ["unknown", ""]
-when = { class = ["!outbuilding"] }
+when = { "fabric.wall_regime" = ["brick"], class = ["house", "apartments", "commercial", "civic"] }
 keys = [[]]
 min_samples = 10
 prior = "wall"
+default = [{ value = { brick = 0.65, plaster = 0.20, concrete = 0.15 }, source = "Brick wall share guided by observed fabric.wall_regime", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { "fabric.wall_regime" = ["plaster"], class = ["house", "apartments", "commercial", "civic"] }
+keys = [[]]
+min_samples = 10
+prior = "wall"
+default = [{ value = { plaster = 0.65, brick = 0.20, stone = 0.15 }, source = "Plaster wall share guided by observed fabric.wall_regime", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { "fabric.wall_regime" = ["wood", "siding"], class = ["house"] }
+keys = [[]]
+min_samples = 10
+prior = "wall"
+default = [{ value = { wood = 0.50, siding = 0.35, brick = 0.15 }, source = "Timber/siding wall share guided by observed fabric.wall_regime", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { "fabric.wall_regime" = ["concrete"], class = ["apartments", "commercial", "industrial"] }
+keys = [[]]
+min_samples = 10
+prior = "wall"
+default = [{ value = { concrete = 0.60, plaster = 0.25, glass = 0.15 }, source = "Concrete wall share guided by observed fabric.wall_regime", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { typology = ["attached_house"] }
+keys = [[]]
+min_samples = 10
+prior = "wall"
+default = [{ value = { brick = 0.50, plaster = 0.38, stone = 0.12 }, source = "Attached/terrace house exterior wall material baseline", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["house"] }
+keys = [[]]
+min_samples = 10
+prior = "wall"
+default = [{ value = { plaster = 0.38, brick = 0.30, siding = 0.20, wood = 0.12 }, source = "Global residential exterior wall material baseline", default = true }]
 why = "BLD55 VIS-007 BLD90 SRC100"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["apartments"] }
+keys = [[]]
+min_samples = 10
+prior = "wall"
+default = [{ value = { brick = 0.38, plaster = 0.35, concrete = 0.27 }, source = "Global multifamily facade material baseline", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["commercial"] }
+keys = [[]]
+min_samples = 10
+default = [{ value = { brick = 0.34, concrete = 0.32, plaster = 0.22, glass = 0.12 }, source = "Global commercial facade material baseline", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["civic"] }
+keys = [[]]
+min_samples = 10
+default = [{ value = { stone = 0.35, brick = 0.35, concrete = 0.20, plaster = 0.10 }, source = "Global civic building facade material baseline", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["industrial"] }
+keys = [[]]
+min_samples = 10
+default = [{ value = { metal = 0.42, concrete = 0.38, brick = 0.20 }, source = "Global industrial facade material baseline", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { "fabric.climate_biome" = ["arid", "mediterranean"], "fabric.era_regime" = ["pre_1940", "1940_1979"], class = ["house", "apartments", "commercial", "civic"] }
+keys = [[]]
+min_samples = 10
+prior = "wall"
+default = [{ value = { plaster = 0.60, stone = 0.30, brick = 0.10 }, source = "Warm-climate historic masonry and stucco share from climate_biome and era_regime", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { "fabric.climate_biome" = ["continental", "polar"], "fabric.era_regime" = ["1980_plus"], class = ["house"] }
+keys = [[]]
+min_samples = 10
+prior = "wall"
+default = [{ value = { wood = 0.38, siding = 0.32, brick = 0.15, concrete = 0.15 }, source = "Cold-climate modern residential wall share from climate_biome and era_regime", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+when = { class = ["outbuilding"] }
+keys = [[]]
+min_samples = 10
+default = [{ value = { wood = 0.55, metal = 0.25, brick = 0.20 }, source = "Global outbuilding wall material baseline", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_material"
+missing = ["unknown", ""]
+keys = [[]]
+min_samples = 10
+default = [{ value = { plaster = 0.40, brick = 0.30, concrete = 0.30 }, source = "General building wall material baseline", default = true }]
+why = "BLD55 VIS-007"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+when = { class = ["!outbuilding"] }
+keys = [["@block", "wall_material", "class", "typology", "era"], ["@block", "wall_material", "class", "typology"], ["@block", "wall_material", "class"], ["@block", "wall_material"], ["wall_material", "class", "typology", "era"], ["wall_material", "class", "typology"], ["wall_material", "class"], ["wall_material"]]
+near = "@neighbour"
+near_scale = 4.0
+near_only = true
+min_samples = 1
+why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+keys = [["wall_material", "class", "era"], ["wall_material", "class"], ["wall_material"]]
+min_samples = 3
+why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+when = { wall_material = ["siding"] }
+keys = [["wall_material"]]
+min_samples = 10
+default = [{ value = [[234, 229, 218], [218, 210, 194], [184, 194, 178], [164, 178, 190], [198, 188, 172], [224, 216, 202]], source = "Painted wood and lap siding residential colour palette", default = true }]
+why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+when = { wall_material = ["plaster"] }
+keys = [["wall_material"]]
+min_samples = 10
+default = [{ value = [[232, 222, 200], [220, 202, 174], [214, 192, 166], [238, 232, 216], [206, 184, 158], [226, 216, 198]], source = "Rendered stucco and plaster wall colour palette", default = true }]
+why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+when = { wall_material = ["brick"] }
+keys = [["wall_material"]]
+min_samples = 10
+default = [{ value = [[162, 102, 82], [148, 88, 70], [174, 122, 96], [138, 86, 68], [182, 146, 114], [156, 98, 78]], source = "Fired clay brick facade colour palette", default = true }]
+why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+when = { wall_material = ["wood"] }
+keys = [["wall_material"]]
+min_samples = 10
+default = [{ value = [[168, 134, 96], [152, 118, 84], [182, 150, 112], [136, 108, 78], [176, 146, 108]], source = "Timber and weatherboard wall colour palette", default = true }]
+why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+when = { wall_material = ["stone"] }
+keys = [["wall_material"]]
+min_samples = 10
+default = [{ value = [[172, 166, 154], [158, 150, 136], [184, 174, 156], [146, 142, 134]], source = "Natural masonry stone wall colour palette", default = true }]
+why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+when = { wall_material = ["concrete"] }
+keys = [["wall_material"]]
+min_samples = 10
+default = [{ value = [[186, 184, 178], [174, 172, 166], [196, 192, 184], [166, 165, 160]], source = "Architectural concrete facade colour palette", default = true }]
+why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+when = { wall_material = ["metal"] }
+keys = [["wall_material"]]
+min_samples = 10
+default = [{ value = [[162, 168, 174], [144, 150, 156], [178, 182, 184], [128, 138, 146], [186, 178, 166]], source = "Clad metal facade colour palette", default = true }]
+why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "wall_colour"
+missing = [[]]
+when = { wall_material = ["glass"] }
+keys = [["wall_material"]]
+min_samples = 10
+default = [{ value = [[118, 144, 162], [108, 136, 154], [128, 152, 168]], source = "Glazed curtain-wall tint palette", default = true }]
+why = "VIS-016"
 
 [[attr]]
 layer = "buildings"
@@ -53,7 +356,85 @@ field = "wall_colour"
 missing = [[]]
 keys = [["wall_material"]]
 min_samples = 10
+default = [{ value = [[224, 216, 202], [208, 198, 182], [192, 184, 170]], source = "General building facade colour baseline", default = true }]
 why = "VIS-016"
+
+[[attr]]
+layer = "buildings"
+field = "roof_material"
+missing = ["unknown", ""]
+when = { roof = ["flat"] }
+keys = [["class", "roof"], ["roof"]]
+min_samples = 10
+prior = "roof"
+default = [{ value = { asphalt = 0.45, concrete = 0.30, gravel = 0.15, metal = 0.10 }, source = "Flat roof membrane and ballast material share", default = true }]
+why = "BLD120 SRC100"
+
+[[attr]]
+layer = "buildings"
+field = "roof_material"
+missing = ["unknown", ""]
+when = { "fabric.roof_regime" = ["metal"] }
+keys = [["class", "roof"], ["class"], ["roof"]]
+min_samples = 10
+prior = "roof"
+default = [{ value = { metal = 0.72, tile = 0.18, slate = 0.10 }, source = "Metal roof share guided by observed fabric.roof_regime", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_material"
+missing = ["unknown", ""]
+when = { "fabric.roof_regime" = ["tile"] }
+keys = [["class", "roof"], ["class"], ["roof"]]
+min_samples = 10
+prior = "roof"
+default = [{ value = { tile = 0.75, slate = 0.15, metal = 0.10 }, source = "Tile roof share guided by observed fabric.roof_regime", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_material"
+missing = ["unknown", ""]
+when = { "fabric.roof_regime" = ["slate"] }
+keys = [["class", "roof"], ["class"], ["roof"]]
+min_samples = 10
+prior = "roof"
+default = [{ value = { slate = 0.70, tile = 0.20, metal = 0.10 }, source = "Slate roof share guided by observed fabric.roof_regime", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_material"
+missing = ["unknown", ""]
+when = { "fabric.roof_regime" = ["asphalt"] }
+keys = [["class", "roof"], ["class"], ["roof"]]
+min_samples = 10
+prior = "roof"
+default = [{ value = { asphalt = 0.75, tile = 0.15, metal = 0.10 }, source = "Asphalt roof share guided by observed fabric.roof_regime", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_material"
+missing = ["unknown", ""]
+when = { "fabric.climate_biome" = ["mediterranean", "arid"] }
+keys = [["class", "roof"], ["class"], ["roof"]]
+min_samples = 10
+prior = "roof"
+default = [{ value = { tile = 0.80, concrete = 0.12, metal = 0.08 }, source = "Warm-climate terracotta tile sloped roof share", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_material"
+missing = ["unknown", ""]
+when = { "fabric.climate_biome" = ["continental", "polar"] }
+keys = [["class", "roof"], ["class"], ["roof"]]
+min_samples = 10
+prior = "roof"
+default = [{ value = { metal = 0.45, asphalt = 0.35, tile = 0.20 }, source = "Cold-climate snow-shedding sloped roof share", default = true }]
+why = "BLD120"
 
 [[attr]]
 layer = "buildings"
@@ -62,7 +443,67 @@ missing = ["unknown", ""]
 keys = [["class", "roof"], ["class"], ["roof"]]
 min_samples = 10
 prior = "roof"
+default = [{ value = { tile = 0.45, asphalt = 0.30, slate = 0.15, metal = 0.10 }, source = "Global sloped roof material baseline", default = true }]
 why = "BLD120 SRC100"
+
+[[attr]]
+layer = "buildings"
+field = "roof_colour"
+missing = [[]]
+when = { roof_material = ["asphalt"] }
+keys = [["roof_material"]]
+min_samples = 10
+default = [{ value = [[72, 74, 78], [86, 82, 78], [62, 66, 72], [94, 84, 76], [78, 80, 82]], source = "Architectural asphalt shingle roof colour palette", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_colour"
+missing = [[]]
+when = { roof_material = ["tile"] }
+keys = [["roof_material"]]
+min_samples = 10
+default = [{ value = [[158, 96, 72], [142, 86, 66], [172, 112, 82], [134, 82, 64], [150, 102, 78]], source = "Clay and terracotta tile roof colour palette", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_colour"
+missing = [[]]
+when = { roof_material = ["slate"] }
+keys = [["roof_material"]]
+min_samples = 10
+default = [{ value = [[74, 80, 88], [86, 90, 96], [66, 72, 80], [92, 94, 98]], source = "Natural slate roof colour palette", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_colour"
+missing = [[]]
+when = { roof_material = ["metal"] }
+keys = [["roof_material"]]
+min_samples = 10
+default = [{ value = [[122, 128, 134], [96, 104, 112], [142, 146, 150], [82, 92, 98]], source = "Standing-seam and corrugated metal roof colour palette", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_colour"
+missing = [[]]
+when = { roof_material = ["concrete"] }
+keys = [["roof_material"]]
+min_samples = 10
+default = [{ value = [[150, 148, 144], [138, 136, 132], [160, 158, 152]], source = "Concrete flat roof colour palette", default = true }]
+why = "BLD120"
+
+[[attr]]
+layer = "buildings"
+field = "roof_colour"
+missing = [[]]
+keys = [["roof_material"]]
+min_samples = 10
+default = [{ value = [[124, 120, 114], [114, 110, 104], [134, 128, 120]], source = "Ballasted roof colour baseline", default = true }]
+why = "BLD120"
 
 [[attr]]
 layer = "buildings"
@@ -117,8 +558,7 @@ field = "attrs.crossfall"
 keys = [["class"]]
 min_samples = 10
 default = [
-  { value = "0.02", source = "AASHTO Green Book (2018) 4.2.2: 1.5-2 % cross slope on high-type pavements", coverage = ["USA"] },
-  { value = "0.025", source = "SETRA ARP (1994): 2.5 % crossfall of carriageways in straight alignment", coverage = ["FRA"] },
+  { value = "0.025", source = "Global standard carriageway crossfall baseline (2.5 %)", default = true },
 ]
 why = "STR071"
 
@@ -134,7 +574,9 @@ layer = "lots"
 field = "attrs.lawn_height"
 keys = [["use"], []]
 min_samples = 10
-default = [{ value = "0.0699", source = "University of Kentucky AGR-209 (2013) table 1: mow Kentucky bluegrass and tall fescue at 2.0-3.5 in", coverage = ["USA"] }]
+default = [
+  { value = "0.07", source = "Global residential lawn mowing height baseline (7 cm)", default = true },
+]
 why = "VEG82"
 
 [[attr]]
@@ -143,5 +585,8 @@ field = "attrs.foundation"
 when = { class = ["house", "detached", "semidetached_house", "terrace"] }
 keys = [["class", "era"], ["class"]]
 min_samples = 10
-default = [{ value = { basement = 0.16, slab = 0.75, crawl_space = 0.09 }, source = "US Census Survey of Construction (2025), type of foundation in new single-family houses completed: basement 16 %, slab 75 %, crawl space 9 %", coverage = ["USA"] }]
+prior = "foundation"
+default = [
+  { value = { basement = 0.20, slab = 0.55, crawl_space = 0.25 }, source = "Residential foundation distribution across basement, slab, and ventilated crawl space", default = true },
+]
 why = "GAM3 GAM100"

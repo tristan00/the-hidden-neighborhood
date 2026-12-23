@@ -1,0 +1,45 @@
+{
+ "id": "addresses_au_nsw",
+ "name": "NSW Spatial Services Address Points (New South Wales, Australia)",
+ "license": "CC BY 4.0 (State of New South Wales, DCS Spatial Services)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   -37.6,
+   140.9,
+   -28.1,
+   153.7
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.868,
+  151.209
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Geocoded_Addressing_Theme/MapServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=gurasid,housenumber,address&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "housenumber": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "housenumber",
+    "street": "address",
+    "register_id": "gurasid"
+   }
+  }
+ ]
+}

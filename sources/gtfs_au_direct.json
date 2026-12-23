@@ -1,0 +1,106 @@
+{
+ "id": "gtfs_au_direct",
+ "name": "Australia State GTFS Schedule Feeds (NSW, VIC, QLD, WA)",
+ "license": "CC BY 4.0 (TfNSW, PTV, TransLink QLD, Transperth WA via Mobility Database)",
+ "notes": [
+  "Direct regional GTFS mirrors for Greater Sydney/NSW (mdb-2449), Victoria PTV (tld-752), South East Queensland (mdb-3048), and Perth Transperth (mdb-1086)."
+ ],
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   -43.7,
+   112.9,
+   -10.0,
+   154.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -32.08998,
+  115.94267
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "mdb-2449",
+    "provider": "Transport for New South Wales",
+    "url": "https://files.mobilitydatabase.org/mdb-2449/latest.zip",
+    "bbox": [
+     -37.6,
+     140.9,
+     -28.1,
+     153.7
+    ],
+    "countries": [
+     "AU"
+    ]
+   },
+   {
+    "id": "tld-752",
+    "provider": "Public Transport Victoria",
+    "url": "https://files.mobilitydatabase.org/tld-752/latest.zip",
+    "bbox": [
+     -39.2,
+     140.9,
+     -33.9,
+     150.0
+    ],
+    "countries": [
+     "AU"
+    ]
+   },
+   {
+    "id": "mdb-3048",
+    "provider": "Translink South East Queensland",
+    "url": "https://files.mobilitydatabase.org/mdb-3048/latest.zip",
+    "bbox": [
+     -29.2,
+     137.9,
+     -9.0,
+     153.6
+    ],
+    "countries": [
+     "AU"
+    ]
+   },
+   {
+    "id": "mdb-1086",
+    "provider": "Transperth",
+    "url": "https://files.mobilitydatabase.org/mdb-1086/latest.zip",
+    "bbox": [
+     -35.2,
+     112.9,
+     -13.7,
+     129.0
+    ],
+    "countries": [
+     "AU"
+    ]
+   },
+   {
+    "id": "mdb-665",
+    "provider": "Metro Tasmania",
+    "url": "https://files.mobilitydatabase.org/mdb-665/latest.zip",
+    "bbox": [
+     -43.5,
+     144.5,
+     -40.5,
+     148.5
+    ],
+    "countries": [
+     "AU"
+    ]
+   }
+  ],
+  "max_feeds": 2,
+  "max_feed_bytes": 157286400,
+  "max_table_bytes": 400000000,
+  "pad_m": 250.0
+ },
+ "rules_from": "transit_mobilitydatabase"
+}

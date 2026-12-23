@@ -43,15 +43,13 @@
    "name": "IANA tz database (tzdata 2026.6)"
   },
   "driving_side": {
-   "endpoints": [
-    "https://qlever.dev/api/wikidata",
-    "https://query.wikidata.org/sparql"
-   ],
-   "query": "PREFIX wdt: <http://www.wikidata.org/prop/direct/> PREFIX p: <http://www.wikidata.org/prop/> PREFIX ps: <http://www.wikidata.org/prop/statement/> PREFIX pq: <http://www.wikidata.org/prop/qualifier/> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> SELECT ?side WHERE { ?c wdt:P298 \"{country}\"; p:P1622 ?st. ?st ps:P1622 ?s. FILTER NOT EXISTS { ?st pq:P582 ?end } ?s rdfs:label ?side. FILTER(LANG(?side) = \"en\") }",
-   "var": "side",
+   "api": "https://www.wikidata.org/w/api.php",
+   "country_prop": "P298",
+   "side_prop": "P1622",
+   "end_prop": "P582",
    "values": {
-    "left": "left",
-    "right": "right"
+    "Q11920728": "left",
+    "Q14565199": "right"
    },
    "name": "Wikidata P1622 of the country"
   },

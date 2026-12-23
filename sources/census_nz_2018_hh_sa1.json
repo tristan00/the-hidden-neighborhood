@@ -1,0 +1,54 @@
+{
+ "id": "census_nz_2018_hh_sa1",
+ "name": "Stats NZ 2018 Census households, tenure, and motor vehicles by SA1 (New Zealand)",
+ "license": "CC BY 4.0 (Stats NZ)",
+ "notes": [
+  "Stats NZ 2018 Census Household data by SA1: occupied private households, tenure (owner vs rented), and motor vehicles (0, 1, 2+)."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": -5,
+ "coverage": [
+  [
+   -47.4,
+   166.3,
+   -34.3,
+   178.6
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -36.86887,
+  174.75532
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/vKb0s8tBIA3bdocZ/arcgis/rest/services/2018_Census_Household_data_by_SA1_new/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=SA12018_V1_00,C18_HHLDS_occ_private,C18_Tenure_OccPriDwel_TotOwned,C18_Tenure_OccPriDwel_NotOwned,C18_MotorVehicles_No_Vehicle,C18_MotorVehicles_One,C18_MotorVehicles_Two,C18_MotorVehicles_Three,C18_MotorVehicles_Four,C18_MotorVehicles_Five_or_more&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 100,
+  "max_pages": 2,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "C18_HHLDS_occ_private": "*"
+   },
+   "kind": "census_area",
+   "geom": "area",
+   "attrs": {
+    "area_id": "SA12018_V1_00",
+    "households": "C18_HHLDS_occ_private",
+    "households_owner": "C18_Tenure_OccPriDwel_TotOwned",
+    "households_rented": "C18_Tenure_OccPriDwel_NotOwned",
+    "households_0_vehicles": "C18_MotorVehicles_No_Vehicle",
+    "households_1_vehicle": "C18_MotorVehicles_One",
+    "households_2_vehicles": "C18_MotorVehicles_Two",
+    "households_3_vehicles": "C18_MotorVehicles_Three",
+    "households_4_plus_vehicles": "C18_MotorVehicles_Four"
+   }
+  }
+ ]
+}

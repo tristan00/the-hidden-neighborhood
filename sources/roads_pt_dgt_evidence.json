@@ -1,0 +1,41 @@
+{
+ "id": "roads_pt_dgt_evidence",
+ "name": "Portugal DGT Road Network (Direcao-Geral do Territorio OGC API)",
+ "license": "CC BY 4.0 (Direcao-Geral do Territorio)",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   36.9,
+   -9.6,
+   42.2,
+   -6.1
+  ]
+ ],
+ "countries": [
+  "PRT"
+ ],
+ "sample": [
+  38.72595,
+  -9.23726
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://ogcapi.dgterritorio.gov.pt/collections/estradas/items?bbox={w},{s},{e},{n}&limit={count}&f=json",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "name": "nome"
+   }
+  }
+ ]
+}

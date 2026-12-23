@@ -1,0 +1,50 @@
+{
+ "id": "dem_global_copernicus_glo30",
+ "name": "Copernicus DEM GLO-30 30 m global elevation COG (AWS Open Data)",
+ "license": "Copernicus DEM Licence (ESA / Airbus, AWS Open Data)",
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": 1,
+ "coverage": "global",
+ "sample": [
+  1.3143,
+  103.8605
+ ],
+ "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "grid",
+     "crs": 4326,
+     "size": 1.0,
+     "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{ns}{lat02}_00_{ew}{lon03}_00_DEM/Copernicus_DSM_COG_10_{ns}{lat02}_00_{ew}{lon03}_00_DEM.tif"
+    },
+    "bands": [
+     "dtm"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   }
+  ],
+  "pixel_m": 30.0,
+  "max_px": 1000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ]
+ }
+}

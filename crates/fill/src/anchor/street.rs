@@ -33,7 +33,7 @@ pub fn kit(st: &Street, side: usize) -> f64 {
     if st.verge[side] > 0.0 {
         h + st.verge[side] * 0.5
     } else if st.sidewalk[side] > 0.0 {
-        h + d.kit_into_walk
+        h + (st.sidewalk[side] * 0.45).clamp(0.22, d.kit_into_walk)
     } else {
         h + d.kit_off_edge
     }
@@ -69,7 +69,15 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
         "street_edge" => {
             let which = a.s("line").unwrap_or("kit");
             let side_opt = a.s("side").unwrap_or("both");
+            let jpts: Vec<P> = if matches!(which, "kit" | "back") {
+                junctions(m).into_iter().map(|(v, _)| v).collect()
+            } else {
+                vec![]
+            };
             for (i, st) in m.streets.iter().enumerate() {
+                if st.context {
+                    continue;
+                }
                 let l = line(&st.line);
                 let len = gx::length(&l);
                 let mut k = 0usize;
@@ -92,6 +100,9 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                             _ => kit(st, side),
                         } + a.offset;
                         let (q, n, _) = beside(&l, s, side, off);
+                        if !jpts.is_empty() && jpts.iter().any(|jv| gx::dist(*jv, q) < st.half[side] + 3.5) {
+                            continue;
+                        }
                         list.push(tags(Site::new(q, n, i, a.step), st, side));
                     }
                     k += 1;
@@ -99,6 +110,120 @@ pub fn sites(m: &Map, a: &Args) -> Option<Sites> {
                 }
             }
             Shape::Line
+        }
+        "kerb_parking" => {
+            let base_stall = a.f("stall").unwrap_or(6.0);
+            let keep_right = m.meta.driving_side != "left";
+            let jpts: Vec<P> = junctions(m).into_iter().map(|(v, _)| v).collect();
+            let crossings: Vec<Vec<P>> = m.markings.iter().filter(|mk| mk.kind.contains("cross") && mk.line.len() >= 2).map(|mk| line(&mk.line)).collect();
+            let islands: Vec<P> = m.surfaces.iter().filter(|s| s.kind == "island").flat_map(|s| s.rings.iter()).filter_map(|r| {
+                let l = line(r);
+                (!l.is_empty()).then(|| crate::common::centroid(&l))
+            }).collect();
+            let drives: Vec<geo::MultiPolygon> = m.surfaces.iter().filter(|s| s.kind == "driveway").map(|s| gx::poly_of(&s.rings)).collect();
+            let bus_stops: Vec<P> = m.props.iter().filter(|p| matches!(p.kind.as_str(), "bus_stop" | "shelter")).map(|p| crate::common::p(p.p)).collect();
+            let hydrants: Vec<P> = m.props.iter().filter(|p| p.kind == "fire_hydrant").map(|p| crate::common::p(p.p)).collect();
+            let shop_pts: Vec<P> = m.buildings.iter().filter(|b| b.shop).filter_map(|b| {
+                let r = crate::common::outer(b);
+                (!r.is_empty()).then(|| crate::common::centroid(&r))
+            }).collect();
+            let first = if keep_right { 1usize } else { 0usize };
+            for (i, st) in m.streets.iter().enumerate() {
+                if st.context || st.bridge || st.lanes == 0 || st.line.len() < 2 || st.parking_regime.as_deref() == Some("none") {
+                    continue;
+                }
+                let l = line(&st.line);
+                let len = gx::length(&l);
+                if len < base_stall {
+                    continue;
+                }
+                let width = st.half[0] + st.half[1];
+                let res_cls = matches!(st.class.as_str(), "residential" | "living_street" | "unclassified");
+                let town_cls = matches!(st.class.as_str(), "tertiary" | "secondary" | "primary");
+                let no_park_cls = matches!(st.class.as_str(), "motorway" | "motorway_link" | "trunk" | "trunk_link" | "footway" | "path" | "cycleway" | "steps" | "pedestrian" | "track");
+                let regime_ok = matches!(st.parking_regime.as_deref(), Some("parallel_unmarked" | "parallel_marked" | "angled_bay"));
+                for side in [0usize, 1usize] {
+                    let pos = st.parking[side].position.as_str();
+                    if pos == "no" {
+                        continue;
+                    }
+                    let stated = matches!(pos, "lane" | "street_side" | "on_kerb" | "half_on_kerb");
+                    if !stated && no_park_cls {
+                        continue;
+                    }
+                    let cyc_tag = st.cycleway.get(side + 1).filter(|c| !c.is_empty()).or(st.cycleway.first()).map(String::as_str);
+                    if !stated && matches!(cyc_tag, Some("lane" | "track")) && st.half[side] - st.cycleway_width[side] < 2.8 {
+                        continue;
+                    }
+                    let rank = if side == first { 1 } else { 2 };
+                    let fit_res = if width >= 8.2 { 2 } else if width >= 6.0 { 1 } else { 0 };
+                    let fit_reg = if width >= 7.8 { 2 } else if width >= 5.5 { 1 } else { 0 };
+                    let allow_reg = pos.is_empty() && regime_ok && st.half[side] >= 2.75 && fit_reg >= rank;
+                    let allow_res = pos.is_empty() && res_cls && st.half[side] >= 3.0 && fit_res >= rank;
+                    let allow_town = pos.is_empty() && town_cls && st.half[side] >= 3.2;
+                    if !(stated || allow_reg || allow_res || allow_town) {
+                        continue;
+                    }
+                    let walk_total = st.verge[side] + st.sidewalk[side];
+                    let (off, perp_orient) = match pos {
+                        "on_kerb" if walk_total >= 2.2 => (st.half[side] + 0.95, false),
+                        "half_on_kerb" if walk_total >= 1.2 => (st.half[side] - 0.35, false),
+                        _ => {
+                            if st.half[side] < 2.25 {
+                                continue;
+                            }
+                            let is_perp = st.parking[side].orientation == "perpendicular" && pos == "street_side" && st.half[side] >= 4.2;
+                            ((st.half[side] - if is_perp { 2.4 } else { 1.05 }).max(1.05), is_perp)
+                        }
+                    };
+                    let stall = if perp_orient { 2.8 } else { base_stall };
+                    let j_clear = (st.half[side] + 5.0).max(8.5);
+                    let mut s = stall * 0.5;
+                    while s + stall * 0.5 <= len {
+                        let (q, n, u) = beside(&l, s, side, off);
+                        let near_shop = shop_pts.iter().any(|sp| {
+                            let d = gx::dist(*sp, q);
+                            d < 26.0 && gx::dot(gx::sub(*sp, q), n) > 0.0
+                        });
+                        if allow_town && !stated && !allow_reg && !near_shop {
+                            s += stall;
+                            continue;
+                        }
+                        if jpts.iter().any(|jv| gx::dist(*jv, q) < j_clear)
+                            || islands.iter().any(|iv| gx::dist(*iv, q) < 12.0)
+                            || crossings.iter().any(|cl| gx::line_dist(q, cl) < 6.5)
+                            || bus_stops.iter().any(|bp| gx::dist(*bp, q) < 8.0)
+                            || hydrants.iter().any(|hp| gx::dist(*hp, q) < 3.5)
+                        {
+                            s += stall;
+                            continue;
+                        }
+                        let kerb_probe = gx::add(q, gx::mul(n, (st.half[side] - off + 0.6).max(0.5)));
+                        let behind = gx::add(q, gx::mul(n, 2.2 + st.verge[side] + st.sidewalk[side]));
+                        if drives.iter().any(|d| geo::Contains::contains(d, &geo::Point(kerb_probe)) || geo::Contains::contains(d, &geo::Point(behind))) {
+                            s += stall;
+                            continue;
+                        }
+                        let heading = if perp_orient {
+                            n
+                        } else if !st.oneway && (side == 0) == keep_right {
+                            gx::mul(u, -1.0)
+                        } else {
+                            u
+                        };
+                        let use_tag = if near_shop { "commercial" } else { "residential" };
+                        let mut site = tags(Site::new(q, heading, i, 1.0), st, side)
+                            .tag("use", use_tag)
+                            .tag("parking_pos", if pos.is_empty() { "lane" } else { pos });
+                        if let Some(pr) = st.parking_regime.as_deref() {
+                            site = site.tag("parking_regime", pr);
+                        }
+                        list.push(site);
+                        s += stall;
+                    }
+                }
+            }
+            Shape::Point
         }
         "corner" | "junction" => {
             for (j, (v, mut arms)) in junctions(m).into_iter().enumerate() {

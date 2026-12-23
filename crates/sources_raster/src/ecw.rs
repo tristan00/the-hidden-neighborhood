@@ -49,7 +49,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let mut hit = true;
     for (k, t) in &tiles {
         let path = cache.join("tiles").join(format!("{}_{}", net::hash8(&t.url), t.member.rsplit('/').next().unwrap_or(&t.member)));
-        if !path.exists() {
+        if !net::is_fresh(&path, net::Ttl::Derived) {
             if net::offline() {
                 bail!("{}: tile {k} not cached and offline", m.id);
             }
@@ -61,8 +61,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             let all = zip::members(&src)?;
             let mem = all.iter().find(|x| x.name.ends_with(&t.member)).with_context(|| format!("{}: {} has no member {}", m.id, t.url, t.member))?;
             let bytes = zip::read_member(&src, mem, mem.size)?;
-            std::fs::create_dir_all(path.parent().context("tile path")?)?;
-            std::fs::write(&path, bytes)?;
+            net::write_atomic(&path, &bytes)?;
+            net::mark_refreshed(&path);
         }
         files.push(path.display().to_string());
     }
@@ -76,7 +76,9 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         std::fs::write(&job_path, job.to_string())?;
         let script = map::defs::root().join(&p.script);
         let tmp = cache.join(format!("{h}.part"));
-        let o = Command::new(&p.python).arg(&script).arg("--ecw").arg(&job_path).arg(&tmp).output().with_context(|| format!("running {}", script.display()))?;
+        let mut cmd = Command::new(&p.python);
+        cmd.arg(&script).arg("--ecw").arg(&job_path).arg(&tmp);
+        let o = sources_core::python::run_command_timeout(&mut cmd, std::time::Duration::from_secs(net::def().core_timeout_s), &p.script)?;
         if o.status.code() == Some(NO_DECODER) {
             no_decoder = Some(String::from_utf8_lossy(&o.stderr).trim().to_string());
             bail!("no ECW decoder");

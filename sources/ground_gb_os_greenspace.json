@@ -160,7 +160,8 @@
     "format": "ESRI"
    },
    "members": [
-    "_GreenspaceSite.shp"
+    "_GreenspaceSite.shp",
+    "_AccessPoint.shp"
    ]
   }
  },
@@ -171,6 +172,9 @@
    },
    "kind": "leisure_area",
    "geom": "area",
+   "attrs": {
+    "name": "distName1"
+   },
    "set": {
     "type": "pitch",
     "sport": "bowls",
@@ -183,6 +187,9 @@
    },
    "kind": "leisure_area",
    "geom": "area",
+   "attrs": {
+    "name": "distName1"
+   },
    "set": {
     "type": "pitch",
     "sport": "tennis"
@@ -194,6 +201,9 @@
    },
    "kind": "landuse",
    "geom": "area",
+   "attrs": {
+    "name": "distName1"
+   },
    "set": {
     "use": "playground"
    }
@@ -204,6 +214,9 @@
    },
    "kind": "landuse",
    "geom": "area",
+   "attrs": {
+    "name": "distName1"
+   },
    "set": {
     "use": "recreation_ground"
    }
@@ -214,6 +227,9 @@
    },
    "kind": "landuse",
    "geom": "area",
+   "attrs": {
+    "name": "distName1"
+   },
    "set": {
     "use": "park"
    }
@@ -224,6 +240,9 @@
    },
    "kind": "landuse",
    "geom": "area",
+   "attrs": {
+    "name": "distName1"
+   },
    "set": {
     "use": "allotments"
    }
@@ -234,6 +253,9 @@
    },
    "kind": "landuse",
    "geom": "area",
+   "attrs": {
+    "name": "distName1"
+   },
    "set": {
     "use": "cemetery"
    }
@@ -244,8 +266,22 @@
    },
    "kind": "landuse",
    "geom": "area",
+   "attrs": {
+    "name": "distName1"
+   },
    "set": {
     "use": "religious"
+   }
+  },
+  {
+   "match": {
+    "accessType": "*"
+   },
+   "kind": "gate",
+   "geom": "point",
+   "attrs": {},
+   "set": {
+    "type": "gate"
    }
   }
  ]

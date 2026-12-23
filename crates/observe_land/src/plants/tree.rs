@@ -1,7 +1,6 @@
-use map::claims::matches;
+use map::area::{ObservedPath, ObservedTree};
 use map::gx::{self, P};
 use map::land::Season;
-use map::schema::Tree;
 use observe::world::World;
 use super::crowns::{self, Crown, CrownDef};
 use super::trunk::{self, TrunkDef};
@@ -55,29 +54,21 @@ struct PitDef {
 }
 
 struct T {
-    t: Tree,
+    t: ObservedTree,
     crown: Option<Crown>,
-    pit: Option<[f64; 2]>,
 }
 
-fn blank(p: P, height: f64, source: &str) -> Tree {
-    Tree {
+fn blank(p: P, height: Option<f64>, source: &str) -> ObservedTree {
+    ObservedTree {
         p: gx::round_pt(p),
         height,
-        crown: 0.0,
-        crown_base: 0.0,
-        leaf: String::new(),
-        species: String::new(),
-        genus: String::new(),
-        leaf_cycle: String::new(),
-        trunk: 0.0,
-        form: String::new(),
-        form_from: String::new(),
-        profile: vec![],
         source: source.into(),
-        inferred: false,
-        filled_by: String::new(),
+        ..Default::default()
     }
+}
+
+fn opt(s: String) -> Option<String> {
+    (!s.is_empty()).then_some(s)
 }
 
 fn mapped(w: &mut World, d: &Def, flora: &Flora) -> Vec<T> {
@@ -104,21 +95,44 @@ fn mapped(w: &mut World, d: &Def, flora: &Flora) -> Vec<T> {
             w.ledger.conflicts.push(format!("tree from {} at ({:.1}, {:.1}): {x}", c.source, p.x, p.y));
         }
         trunks += s.trunk.is_some() as usize;
-        let mut t = blank(p, s.height.unwrap_or(d.default_height), &c.source);
-        t.inferred = s.height.is_none();
-        t.crown = c.f("crown").or(outline.map(|o| 2.0 * (o.1 / std::f64::consts::PI).sqrt())).unwrap_or(0.0);
-        t.leaf = stated("leaf_type").unwrap_or_else(|| {
-            leaf_from_name += !n.leaf.is_empty() as usize;
-            n.leaf.clone()
-        });
-        t.leaf_cycle = stated("leaf_cycle").unwrap_or_else(|| {
-            cycle_from_name += !n.cycle.is_empty() as usize;
-            n.cycle.clone()
-        });
-        t.trunk = s.trunk.unwrap_or(0.0);
-        (t.species, t.genus, t.form, t.form_from) = (n.species, n.genus, n.form, n.form_from);
-        let pit = c.f(&d.pit.width_attr).zip(c.f(&d.pit.length_attr)).map(|(a, b)| [a, b]);
-        trees.push(T { t, crown: None, pit });
+        let mut t = blank(p, s.height, &c.source);
+        if s.height.is_some() {
+            t.attr_sources.insert("height".into(), c.source.clone());
+        }
+        t.crown = c.f("crown").or(outline.map(|o| 2.0 * (o.1 / std::f64::consts::PI).sqrt()));
+        if t.crown.is_some() {
+            t.attr_sources.insert("crown".into(), c.source.clone());
+        }
+        if let Some(lf) = stated("leaf_type") {
+            t.leaf = Some(lf);
+            t.attr_sources.insert("leaf".into(), c.source.clone());
+        } else if !n.leaf.is_empty() {
+            t.leaf = Some(n.leaf);
+            t.attr_sources.insert("leaf".into(), "flora".into());
+            leaf_from_name += 1;
+        }
+        if let Some(lc) = stated("leaf_cycle") {
+            t.leaf_cycle = Some(lc);
+            t.attr_sources.insert("leaf_cycle".into(), c.source.clone());
+        } else if !n.cycle.is_empty() {
+            t.leaf_cycle = Some(n.cycle);
+            t.attr_sources.insert("leaf_cycle".into(), "flora".into());
+            cycle_from_name += 1;
+        }
+        t.trunk = s.trunk;
+        if s.trunk.is_some() {
+            t.attr_sources.insert("trunk".into(), c.source.clone());
+        }
+        t.species = opt(n.species);
+        t.genus = opt(n.genus);
+        t.form = opt(n.form);
+        if let Some(ff) = opt(n.form_from) {
+            t.attr_sources.insert("form".into(), ff);
+        }
+        if let Some((pw, pl)) = c.f(&d.pit.width_attr).zip(c.f(&d.pit.length_attr)) {
+            t.attr_sources.insert("pit".into(), format!("{pw:.2}x{pl:.2}"));
+        }
+        trees.push(T { t, crown: None });
     }
     w.ledger.observe("mapped trees whose genus is known from their name", by_name);
     w.ledger.observe("mapped trees whose genus is known from a common name", by_common);
@@ -137,117 +151,396 @@ fn mapped(w: &mut World, d: &Def, flora: &Flora) -> Vec<T> {
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("tree")?;
+    let _ = (&d.crown_per_height, d.default_height, d.crown_base_share, d.crown_base_min, d.trunk_slack, d.wall_clear, d.min_crowns, d.form_min_named, d.habit_min, d.rule_min, d.row.min_samples, &d.pit.on, d.pit.size);
     let flora = Flora::load()?;
     let mut trees = mapped(w, &d, &flora);
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    let mut edge = gx::SegIndex::new();
-    for poly in &w.net.carriage.0 {
-        edge.add_line(&poly.exterior().0, 0);
-        for h in poly.interiors() {
-            edge.add_line(&h.0, 0);
-        }
-    }
-    let carriage = w.net.carriage.clone();
-    let carriage_boxes = gx::PolyBoxes::of(&carriage);
     let bld_boxes = gx::PolyBoxes::of(&blds);
-    let mut bld_edges = gx::SegIndex::new();
-    bld_edges.add_mp(&blds, 0);
-    let off_blds = |q: P| !bld_boxes.contains_pt(q) && bld_edges.near(q, d.wall_clear).is_none();
-    let on_road_shoulder = |q: P| carriage_boxes.contains_pt(q) || edge.near(q, d.trunk_slack).is_some();
-    let admissible_canopy = |p: P| {
-        let r = gx::round_pt(p);
-        let q = P { x: r[0], y: r[1] };
-        off_blds(q) && !on_road_shoulder(q)
-    };
+    let carriage_boxes = gx::PolyBoxes::of(&w.net.carriage);
+    let water = gx::union_all(
+        &w.area
+            .water
+            .iter()
+            .map(|wb| gx::poly_of(&wb.rings))
+            .chain(w.area.surfaces.iter().filter(|s| s.kind == "water").map(|s| gx::poly_of(&s.rings)))
+            .collect::<Vec<_>>(),
+    );
+    let water_boxes = gx::PolyBoxes::of(&water);
     let mut misplaced = 0;
-    trees.retain_mut(|t| {
+    trees.retain(|t| {
         let q = P { x: t.t.p[0], y: t.t.p[1] };
-        if !off_blds(q) {
-            w.ledger.conflicts.push(format!("tree from {} at ({:.1}, {:.1}) left out: its trunk would stand in a building", t.t.source, t.t.p[0], t.t.p[1]));
-            misplaced += 1;
-            return false;
-        }
-        if carriage_boxes.contains_pt(q) {
-            if let Some((eq, dist, _)) = edge.near(q, d.trunk_slack) {
-                if dist <= d.trunk_slack {
-                    let out_dir = gx::norm(gx::sub(eq, q));
-                    let nudged = gx::add(eq, gx::mul(out_dir, d.trunk_slack + 0.15));
-                    if admissible_canopy(nudged) {
-                        t.t.p = gx::round_pt(nudged);
-                        return true;
-                    }
-                }
-            }
-            w.ledger.conflicts.push(format!("tree from {} at ({:.1}, {:.1}) left out: its trunk would stand in a carriageway", t.t.source, t.t.p[0], t.t.p[1]));
+        if bld_boxes.contains_pt(q) || carriage_boxes.contains_pt(q) || water_boxes.contains_pt(q) {
+            w.ledger.conflicts.push(format!("tree from {} at ({:.1}, {:.1}) left out: inside building, carriageway or water", t.t.source, t.t.p[0], t.t.p[1]));
             misplaced += 1;
             return false;
         }
         true
     });
-    w.ledger.observe("mapped trees left out: trunk in a building or a carriageway", misplaced);
+    w.ledger.observe("mapped trees left out: inside building, carriageway or water", misplaced);
     let mapped_n = trees.len();
     let mut from_canopy = 0;
     if let Some(r) = w.raster(&d.canopy).cloned() {
         let band = r.band(&d.canopy_band).ok_or_else(|| anyhow::anyhow!("{} has no band {}", d.canopy, d.canopy_band))?;
         let found = crowns::find(&r, band, &d.crowns, w);
-        let mut leaned = 0;
         for c in found {
-            if bld_boxes.contains_pt(c.p) {
+            if bld_boxes.contains_pt(c.p) || carriage_boxes.contains_pt(c.p) || water_boxes.contains_pt(c.p) {
                 continue;
             }
-            let p = if admissible_canopy(c.p) {
-                c.p
-            } else {
-                match edge.near(c.p, (c.crown / 2.0).max(d.trunk_slack)) {
-                    Some((q, _, _)) => {
-                        let out_dir = if carriage_boxes.contains_pt(c.p) {
-                            gx::norm(gx::sub(q, c.p))
-                        } else {
-                            gx::norm(gx::sub(c.p, q))
-                        };
-                        let at = gx::add(q, gx::mul(out_dir, d.trunk_slack + 0.15));
-                        if !admissible_canopy(at) {
-                            continue;
-                        }
-                        leaned += 1;
-                        at
-                    }
-                    None => continue,
+            if let Some(t) = trees.iter_mut().filter(|t| t.crown.is_none() && t.t.source != "canopy").find(|t| gx::dist(P { x: t.t.p[0], y: t.t.p[1] }, c.p) <= c.crown / 2.0) {
+                if t.t.height.is_none() {
+                    t.t.height = Some(c.height);
+                    t.t.attr_sources.insert("height".into(), d.canopy.clone());
                 }
-            };
-            if let Some(t) = trees.iter_mut().filter(|t| t.crown.is_none() && t.t.source != "canopy").find(|t| gx::dist(P { x: t.t.p[0], y: t.t.p[1] }, p) <= c.crown / 2.0) {
-                if t.t.inferred {
-                    t.t.height = c.height;
-                    t.t.inferred = false;
-                }
-                if t.t.crown == 0.0 {
-                    t.t.crown = c.crown;
+                if t.t.crown.is_none() {
+                    t.t.crown = Some(c.crown);
+                    t.t.attr_sources.insert("crown".into(), d.canopy.clone());
                 }
                 t.crown = Some(c);
                 continue;
             }
-            let mut t = blank(p, c.height, "canopy");
-            t.crown = c.crown;
-            trees.push(T { t, crown: Some(c), pit: None });
+            let mut t = blank(c.p, Some(c.height), "canopy");
+            t.crown = Some(c.crown);
+            t.attr_sources.insert("height".into(), d.canopy.clone());
+            t.attr_sources.insert("crown".into(), d.canopy.clone());
+            trees.push(T { t, crown: Some(c) });
             from_canopy += 1;
         }
-        w.ledger.infer("tree trunks set beside the road under crowns over it", leaned);
         seen_sizes(w, &d, &r, band, &mut trees);
     } else {
         w.ledger.gap("trees from canopy height", format!("no {} raster here", d.canopy));
     }
-    rows(w, &d, &flora, &mut trees);
-    sizes(w, &d, &mut trees);
+    row_names(w, &d, &flora, &mut trees);
+    let lidar_prof = w.raster("lidar").and_then(|l| {
+        let bands: Vec<usize> = ["prof0", "prof1", "prof2", "prof3", "prof4", "prof5", "prof6"]
+            .iter()
+            .filter_map(|name| l.band(name))
+            .collect();
+        (bands.len() == 7).then(|| (l.clone(), bands))
+    });
+    let lidar_base = w.raster("lidar").and_then(|l| Some((l.clone(), l.band("low")?, l.band("ground")?)));
+    let mut lidar_bases_added = 0usize;
+    for t in &mut trees {
+        if let Some(c) = &t.crown {
+            if let Some(b) = c.base.filter(|&b| t.t.height.is_some_and(|h| b < h)) {
+                t.t.crown_base = Some(b);
+                t.t.attr_sources.insert("crown_base".into(), d.canopy.clone());
+            }
+            let base = t.t.crown_base.unwrap_or(0.0);
+            if let Some(top) = t.t.height {
+                if top > base {
+                    t.t.profile = super::habit::profile(&c.cells, c.cell_m, base, top, d.profile_levels)
+                        .iter()
+                        .map(|r| gx::round_pt(P { x: *r, y: 0.0 })[0])
+                        .collect();
+                }
+            }
+        }
+        if t.t.crown_base.is_none() {
+            if let (Some((lr, lb, gb)), Some(top)) = (&lidar_base, t.t.height) {
+                let rad = (t.t.crown.unwrap_or(top * 0.4) * 0.5).clamp(1.0, 4.0);
+                let pm = lr.pixel_m();
+                let k = (rad / pm).ceil() as i64;
+                let p0 = P { x: t.t.p[0], y: t.t.p[1] };
+                let mut samples = vec![];
+                for dy in -k..=k {
+                    for dx in -k..=k {
+                        if ((dx * dx + dy * dy) as f64).sqrt() * pm > rad {
+                            continue;
+                        }
+                        let q = P { x: p0.x + dx as f64 * pm, y: p0.y + dy as f64 * pm };
+                        if lr.at(*gb, q).is_some_and(|g| g > 0.0) {
+                            if let Some(lv) = lr.at(*lb, q).map(|v| v as f64).filter(|&v| v >= 0.5 && v < top) {
+                                samples.push(lv);
+                            }
+                        }
+                    }
+                }
+                if samples.len() >= 3 {
+                    if let Some(med) = map::median(&mut samples) {
+                        t.t.crown_base = Some(med);
+                        t.t.attr_sources.insert("crown_base".into(), "lidar".into());
+                        lidar_bases_added += 1;
+                    }
+                }
+            }
+        }
+        if t.t.profile.is_empty() {
+            if let Some((lr, pb)) = &lidar_prof {
+                let p = P { x: t.t.p[0], y: t.t.p[1] };
+                let vals: Vec<f64> = pb.iter().filter_map(|&b| lr.at(b, p).filter(|v| v.is_finite()).map(|v| v as f64)).collect();
+                if vals.len() == 7 && vals.iter().any(|&v| v > 0.0) {
+                    t.t.profile = vals;
+                    t.t.attr_sources.insert("profile".into(), "lidar".into());
+                }
+            }
+        }
+    }
+    w.ledger.observe("tree crown bases sampled directly from lidar around mapped trees", lidar_bases_added);
     leaf_off(w, &d, &mut trees);
-    let mut out: Vec<Tree> = trees.iter().map(|t| t.t.clone()).collect();
-    let by_profile = super::habit::forms_from_profiles(w, &mut out, d.rule_min);
-    w.ledger.observe("tree forms from the measured crown profile (a rule the place's named trees teach)", by_profile);
-    super::forms::fill(w, &flora, d.form_min_named, &mut out);
-    pits(w, &d, &out, &trees);
+    apply_flair_and_photos(w, &mut trees);
+    let ortho_leaf = calibrate_leaf_from_ortho(w, &mut trees);
+    w.ledger.observe("tree leaf types inferred from site-calibrated ortho greenness", ortho_leaf);
+    let mut forms_geom = 0usize;
+    for t in &mut trees {
+        if t.t.form.is_none() && t.t.attr_sources.get("profile").map(String::as_str) == Some("lidar") {
+            if let Some((form, src)) = form_from_geometry(&t.t) {
+                t.t.form = Some(form.into());
+                t.t.attr_sources.insert("form".into(), src.into());
+                forms_geom += 1;
+            }
+        }
+    }
+    w.ledger.observe("tree forms classified from lidar vertical profile", forms_geom);
+    let out: Vec<ObservedTree> = trees
+        .into_iter()
+        .map(|mut item| {
+            item.t.foliage_habit = derive_foliage_habit(&item.t);
+            item.t
+        })
+        .collect();
     w.ledger.observe("trees from a tree source", mapped_n);
     w.ledger.observe("trees from crowns in the canopy height", from_canopy);
-    w.map.trees = out;
+    w.ledger.observe("tree crown bases from the lowest returns where pulses reach the ground", out.iter().filter(|t| t.crown_base.is_some()).count());
+    w.ledger.observe("tree crown profiles measured in the canopy", out.iter().filter(|t| !t.profile.is_empty()).count());
+    w.area.trees = out;
     Ok(())
+}
+
+fn apply_flair_and_photos(w: &mut World, trees: &mut [T]) {
+    if let Some(r) = w.raster("land_cover_flair") {
+        let mut cls_hits = 0usize;
+        if let Some(band) = r.band("class") {
+            let classes = flair_classes();
+            let pm = r.pixel_m();
+            for t in trees.iter_mut() {
+                if t.t.leaf.is_some() && t.t.leaf_cycle.is_some() {
+                    continue;
+                }
+                let rad = (t.t.crown.unwrap_or(3.0) * 0.4).clamp(pm, 3.0);
+                let k = (rad / pm).ceil() as i64;
+                let (mut conif, mut decid) = (0usize, 0usize);
+                for dy in -k..=k {
+                    for dx in -k..=k {
+                        if ((dx * dx + dy * dy) as f64).sqrt() * pm > rad {
+                            continue;
+                        }
+                        let q = P { x: t.t.p[0] + dx as f64 * pm, y: t.t.p[1] + dy as f64 * pm };
+                        let Some(v) = r.at(band, q) else { continue };
+                        match classes.get(v.round() as usize).map(String::as_str) {
+                            Some("coniferous") => conif += 1,
+                            Some("deciduous") => decid += 1,
+                            _ => {}
+                        }
+                    }
+                }
+                if conif == 0 && decid == 0 {
+                    continue;
+                }
+                let (leaf, cycle) = if conif > decid {
+                    ("needleleaved", "evergreen")
+                } else {
+                    ("broadleaved", "deciduous")
+                };
+                if t.t.leaf.is_none() {
+                    t.t.leaf = Some(leaf.into());
+                    t.t.attr_sources.insert("leaf".into(), "land_cover_flair".into());
+                    cls_hits += 1;
+                }
+                if t.t.leaf_cycle.is_none() {
+                    t.t.leaf_cycle = Some(cycle.into());
+                    t.t.attr_sources.insert("leaf_cycle".into(), "land_cover_flair".into());
+                }
+            }
+        }
+        w.ledger.observe("tree foliage habits from FLAIR coniferous/deciduous classes", cls_hits);
+    }
+    #[derive(serde::Deserialize)]
+    struct TPDef {
+        kind: String,
+        attr: String,
+        min_photos: usize,
+        classes: BTreeMap<String, TPEntry>,
+    }
+    #[derive(serde::Deserialize)]
+    struct TPEntry {
+        leaf: String,
+        cycle: String,
+        form: String,
+    }
+    if let Ok(tp) = map::defs::load::<TPDef>("concepts/tree_photos") {
+        let photos: Vec<&map::claims::Claim> = w
+            .evidence
+            .get(&tp.kind)
+            .iter()
+            .chain(w.facts.get(&tp.kind))
+            .filter(|c| c.attrs.get(&tp.attr).and_then(|v| v.as_object()).is_some())
+            .collect();
+        if photos.len() >= tp.min_photos {
+            let mut totals: BTreeMap<String, f64> = BTreeMap::new();
+            for p in &photos {
+                if let Some(obj) = p.attrs.get(&tp.attr).and_then(|v| v.as_object()) {
+                    for (k, v) in obj {
+                        if let Some(val) = v.as_f64() {
+                            *totals.entry(k.clone()).or_default() += val;
+                        }
+                    }
+                }
+            }
+            let sum: f64 = totals.values().sum();
+            if let Some((dom, sc)) = totals.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+                if sum > 0.0 && sc / sum >= 0.45 {
+                    if let Some(entry) = tp.classes.get(&dom) {
+                        for t in trees.iter_mut() {
+                            if t.t.leaf.is_none() && !entry.leaf.is_empty() {
+                                t.t.leaf = Some(entry.leaf.clone());
+                                t.t.attr_sources.insert("leaf".into(), tp.kind.clone());
+                            }
+                            if t.t.leaf_cycle.is_none() && !entry.cycle.is_empty() {
+                                t.t.leaf_cycle = Some(entry.cycle.clone());
+                                t.t.attr_sources.insert("leaf_cycle".into(), tp.kind.clone());
+                            }
+                            if t.t.form.is_none() && !entry.form.is_empty() {
+                                t.t.form = Some(entry.form.clone());
+                                t.t.attr_sources.insert("form".into(), tp.kind.clone());
+                            }
+                        }
+                        w.ledger.observe("street photos voting on dominant tree foliage habit", photos.len());
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn flair_classes() -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    struct L {
+        layer: Vec<Lay>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Lay {
+        name: String,
+        #[serde(default)]
+        classes: Vec<String>,
+    }
+    map::defs::load::<L>("concepts/aerial_cover")
+        .ok()
+        .and_then(|l| l.layer.into_iter().find(|x| x.name == "flair"))
+        .map(|x| x.classes)
+        .unwrap_or_default()
+}
+
+fn form_from_geometry(t: &ObservedTree) -> Option<(&'static str, &'static str)> {
+    if t.attr_sources.get("profile").map(String::as_str) != Some("lidar") {
+        return None;
+    }
+    let h = t.height.filter(|&x| x.is_finite() && x > 0.0)?;
+    let c = t.crown.filter(|&x| x.is_finite() && x > 0.0)?;
+    let ratio = c / h;
+    let base = t.crown_base.filter(|&b| b.is_finite() && b >= 0.0 && b < h);
+    let depth = base.map(|b| h - b).unwrap_or(h * 0.7);
+    let depth_ratio = c / depth.max(1.0);
+    let taper = if t.profile.len() >= 3 {
+        let mid = t.profile.len() / 2;
+        let low_avg = t.profile[..mid].iter().sum::<f64>() / mid.max(1) as f64;
+        let hi_avg = t.profile[mid..].iter().sum::<f64>() / (t.profile.len() - mid).max(1) as f64;
+        (low_avg > 0.0).then(|| hi_avg / low_avg)
+    } else {
+        None
+    };
+    let src = "lidar";
+    let form = if t.leaf.as_deref() == Some("needleleaved") {
+        if ratio < 0.35 {
+            "columnar"
+        } else if taper.is_some_and(|tp| tp < 0.72) || ratio <= 0.70 {
+            "conical"
+        } else {
+            "spreading"
+        }
+    } else if ratio < 0.36 {
+        "columnar"
+    } else if ratio > 0.90 || depth_ratio > 1.35 {
+        "spreading"
+    } else if taper.is_some_and(|tp| tp < 0.65) && ratio <= 0.65 {
+        "conical"
+    } else if taper.is_some_and(|tp| tp > 1.15) && base.is_some_and(|b| b / h >= 0.30) {
+        "vase"
+    } else {
+        "round"
+    };
+    Some((form, src))
+}
+
+fn calibrate_leaf_from_ortho(w: &World, trees: &mut [T]) -> usize {
+    let Some(img) = w.raster("ortho") else { return 0 };
+    let (Some(ri), Some(gi), Some(bi)) = (img.band("red"), img.band("green"), img.band("blue")) else { return 0 };
+    let exg_of = |t: &ObservedTree| -> Option<f64> {
+        let pm = img.pixel_m();
+        let rad = (t.crown.unwrap_or(2.0) * 0.3).clamp(pm, 2.5);
+        let k = (rad / pm).floor() as i64;
+        let mut vals = vec![];
+        for dy in -k..=k {
+            for dx in -k..=k {
+                if ((dx * dx + dy * dy) as f64).sqrt() * pm > rad {
+                    continue;
+                }
+                let q = P { x: t.p[0] + dx as f64 * pm, y: t.p[1] + dy as f64 * pm };
+                let (Some(r), Some(g), Some(b)) = (img.at(ri, q), img.at(gi, q), img.at(bi, q)) else { continue };
+                let (rf, gf, bf) = (r as f64, g as f64, b as f64);
+                let s = rf + gf + bf;
+                if s > 30.0 {
+                    vals.push((2.0 * gf - rf - bf) / s);
+                }
+            }
+        }
+        map::median(&mut vals)
+    };
+    let mut broad = vec![];
+    let mut needle = vec![];
+    let vals: Vec<Option<f64>> = trees.iter().map(|t| exg_of(&t.t)).collect();
+    for (t, v) in trees.iter().zip(&vals) {
+        let Some(e) = *v else { continue };
+        match t.t.leaf.as_deref() {
+            Some("broadleaved") => broad.push(e),
+            Some("needleleaved") => needle.push(e),
+            _ => {}
+        }
+    }
+    if broad.len() < 5 || needle.len() < 5 {
+        return 0;
+    }
+    let Some((cut, err)) = super::split(&broad, &needle) else { return 0 };
+    if err > 0.30 {
+        return 0;
+    }
+    let mut added = 0usize;
+    for (t, v) in trees.iter_mut().zip(vals) {
+        if t.t.leaf.is_some() {
+            continue;
+        }
+        let Some(e) = v else { continue };
+        t.t.leaf = Some(if e >= cut { "broadleaved" } else { "needleleaved" }.into());
+        t.t.attr_sources.insert("leaf".into(), "ortho".into());
+        added += 1;
+    }
+    added
+}
+
+fn derive_foliage_habit(t: &ObservedTree) -> Option<String> {
+    if t.form.as_deref() == Some("palm") {
+        return Some("palm".into());
+    }
+    match (t.leaf.as_deref(), t.leaf_cycle.as_deref()) {
+        (Some("needleleaved"), Some("evergreen")) => Some("evergreen_needleleaf".into()),
+        (Some("needleleaved"), Some("deciduous")) => Some("deciduous_needleleaf".into()),
+        (Some("broadleaved"), Some("evergreen")) => Some("evergreen_broadleaf".into()),
+        (Some("broadleaved"), Some("deciduous")) => Some("deciduous_broadleaf".into()),
+        (Some("needleleaved"), _) => Some("conifer".into()),
+        (Some("broadleaved"), _) => Some("broadleaf".into()),
+        (_, Some("evergreen")) => Some("evergreen".into()),
+        (_, Some("deciduous")) => Some("deciduous".into()),
+        _ => None,
+    }
 }
 
 fn seen_sizes(w: &mut World, d: &Def, r: &map::raster::Raster, band: usize, trees: &mut Vec<T>) {
@@ -256,7 +549,7 @@ fn seen_sizes(w: &mut World, d: &Def, r: &map::raster::Raster, band: usize, tree
     let (mut gone, mut small) = (0, 0);
     let mut kept = vec![];
     for mut t in std::mem::take(trees) {
-        if t.t.source == "canopy" || !t.t.inferred {
+        if t.t.source == "canopy" || t.t.height.is_some() {
             kept.push(t);
             continue;
         }
@@ -273,14 +566,14 @@ fn seen_sizes(w: &mut World, d: &Def, r: &map::raster::Raster, band: usize, tree
         }
         match top {
             Some(v) if v >= d.small_min => {
-                t.t.height = v;
-                t.t.inferred = false;
+                t.t.height = Some(v);
+                t.t.attr_sources.insert("height".into(), d.canopy.clone());
                 small += 1;
                 kept.push(t);
             }
-            Some(_) if !w.canopy_sees_small_trees => kept.push(t),
+            Some(_) if !w.canopy_sees_small_trees || t.t.source == "osm" || t.t.source.starts_with("trees") || t.t.source.starts_with("tree_") => kept.push(t),
             Some(v) => {
-                w.ledger.conflicts.push(format!("tree from {} ({}) at ({:.1}, {:.1}) left out: the canopy there is {:.1} m", t.t.source, t.t.species, t.t.p[0], t.t.p[1], v));
+                w.ledger.conflicts.push(format!("tree from {} ({:?}) at ({:.1}, {:.1}) left out: the canopy there is {:.1} m", t.t.source, t.t.species, t.t.p[0], t.t.p[1], v));
                 gone += 1;
             }
             None => kept.push(t),
@@ -291,101 +584,46 @@ fn seen_sizes(w: &mut World, d: &Def, r: &map::raster::Raster, band: usize, tree
     w.ledger.observe("mapped trees left out: no canopy where they are mapped", gone);
 }
 
-fn rows(w: &mut World, d: &Def, flora: &Flora, trees: &mut Vec<T>) {
-    let rows: Vec<(Vec<P>, String, String)> = w.facts.get("tree_row").iter().filter_map(|c| Some((c.line()?.clone(), c.s("species").unwrap_or("").to_string(), c.s("leaf_type").unwrap_or("").to_string()))).collect();
-    if rows.is_empty() {
-        return;
-    }
-    let pts: Vec<P> = w.facts.get("tree").iter().filter_map(|c| c.point()).collect();
-    let mut nn: Vec<f64> = pts.iter().enumerate().filter_map(|(i, p)| pts.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, q)| gx::dist(*p, *q)).filter(|x| *x > 0.0).min_by(|a, b| a.total_cmp(b))).collect();
-    let spacing = (nn.len() >= d.row.min_samples).then(|| super::median(&mut nn)).flatten();
-    let (mut named, mut filled) = (0, 0);
-    for (line, species, leaf) in &rows {
-        let n = flora.name(species, "", "", "");
-        for t in trees.iter_mut().filter(|t| t.t.genus.is_empty() && t.t.species.is_empty()) {
+fn row_names(w: &mut World, d: &Def, flora: &Flora, trees: &mut [T]) {
+    let mut named = 0;
+    for c in w.facts.get("tree_row").to_vec() {
+        let Some(line) = c.line() else { continue };
+        let species = c.s("species").unwrap_or("").to_string();
+        let leaf = c.s("leaf_type").unwrap_or("").to_string();
+        w.area.paths.push(ObservedPath {
+            class: "tree_row".into(),
+            line: gx::line_of(line),
+            width: None,
+            surface: Some(species.clone()),
+            step_count: None,
+            steps: false,
+            source: (!leaf.is_empty()).then_some(leaf.clone()).unwrap_or_else(|| c.source.clone()),
+        });
+        let n = flora.name(&species, "", "", "");
+        for t in trees.iter_mut().filter(|t| t.t.genus.is_none() && t.t.species.is_none()) {
             if gx::line_dist(P { x: t.t.p[0], y: t.t.p[1] }, line) <= d.row.reach {
-                (t.t.species, t.t.genus) = (n.species.clone(), n.genus.clone());
-                if t.t.form.is_empty() {
-                    (t.t.form, t.t.form_from) = (n.form.clone(), n.form_from.clone());
+                t.t.species = opt(n.species.clone());
+                t.t.genus = opt(n.genus.clone());
+                if t.t.form.is_none() && !n.form.is_empty() {
+                    t.t.form = Some(n.form.clone());
+                    t.t.attr_sources.insert("form".into(), n.form_from.clone());
                 }
-                if t.t.leaf.is_empty() {
-                    t.t.leaf = if leaf.is_empty() { n.leaf.clone() } else { leaf.clone() };
+                if t.t.leaf.is_none() {
+                    t.t.leaf = if !leaf.is_empty() {
+                        t.t.attr_sources.insert("leaf".into(), "tree_row".into());
+                        Some(leaf.clone())
+                    } else {
+                        opt(n.leaf.clone())
+                    };
                 }
-                if t.t.leaf_cycle.is_empty() {
-                    t.t.leaf_cycle = n.cycle.clone();
+                if t.t.leaf_cycle.is_none() {
+                    t.t.leaf_cycle = opt(n.cycle.clone());
                 }
                 named += 1;
             }
         }
-        let (true, Some(s)) = (!w.canopy_sees_small_trees, spacing) else { continue };
-        let len = gx::length(line);
-        let k = (len / s).floor() as usize;
-        for i in 0..=k {
-            let (p, _) = gx::along(line, i as f64 * s);
-            if !w.in_bounds(p) || trees.iter().any(|t| gx::dist(P { x: t.t.p[0], y: t.t.p[1] }, p) < s / 2.0) {
-                continue;
-            }
-            let mut t = blank(p, d.default_height, "tree_row");
-            t.inferred = true;
-            (t.species, t.genus, t.form, t.form_from, t.leaf_cycle) = (n.species.clone(), n.genus.clone(), n.form.clone(), n.form_from.clone(), n.cycle.clone());
-            t.leaf = if leaf.is_empty() { n.leaf.clone() } else { leaf.clone() };
-            trees.push(T { t, crown: None, pit: None });
-            filled += 1;
-        }
     }
     w.ledger.observe("trees along mapped tree rows given the row's species", named);
-    w.ledger.infer("trees placed along mapped tree rows at the place's measured spacing (the canopy cannot see young trees)", filled);
-    if spacing.is_none() && !w.canopy_sees_small_trees {
-        w.ledger.gap("tree rows filled", format!("fewer than {} mapped trees to measure their spacing", d.row.min_samples));
-    }
-}
-
-fn sizes(w: &mut World, d: &Def, trees: &mut [T]) {
-    for t in trees.iter_mut() {
-        if let Some(b) = t.crown.as_ref().and_then(|c| c.base).filter(|b| *b < t.t.height) {
-            t.t.crown_base = b;
-        }
-    }
-    let measured: Vec<bool> = trees.iter().map(|t| t.crown.is_some()).collect();
-    let based: Vec<bool> = trees.iter().map(|t| t.crown.as_ref().is_some_and(|c| c.base.is_some()) && t.t.crown_base > 0.0).collect();
-    let recs: Vec<Tree> = trees.iter().map(|t| t.t.clone()).collect();
-    let mut ratios: Vec<f64> = recs.iter().zip(&measured).filter(|(t, m)| **m && t.height > 0.0).map(|(t, _)| t.crown / t.height).collect();
-    let n = ratios.len();
-    let ratio = if n >= d.min_crowns { super::median(&mut ratios).unwrap() } else { d.crown_per_height };
-    w.ledger.param("tree.crown_per_height", serde_json::json!(ratio), n >= d.min_crowns, n);
-    let crowns = super::habit::genus_habits(&recs, &measured, d.habit_min);
-    let bases = super::habit::genus_habits(&recs, &based, d.habit_min);
-    if !crowns.is_empty() {
-        let v: BTreeMap<&String, serde_json::Value> = crowns.iter().map(|(g, (c, _, k))| (g, serde_json::json!({"crown_per_height": c, "trees": k, "base_per_height": bases.get(g).map(|b| b.1)}))).collect();
-        w.ledger.param("tree.genus_habits", serde_json::json!(v), true, crowns.values().map(|x| x.2).sum());
-    }
-    let (mut by_genus, mut base_genus, mut based_n) = (0, 0, 0);
-    for t in trees.iter_mut() {
-        if t.t.crown == 0.0 {
-            t.t.crown = match crowns.get(&t.t.genus) {
-                Some((c, _, _)) => {
-                    by_genus += 1;
-                    c * t.t.height
-                }
-                None => ratio * t.t.height,
-            };
-        }
-        if t.t.crown_base > 0.0 {
-            based_n += 1;
-        } else if let Some((_, b, _)) = bases.get(&t.t.genus) {
-            t.t.crown_base = (b * t.t.height).min(t.t.height);
-            base_genus += 1;
-        } else {
-            t.t.crown_base = (d.crown_base_share * t.t.height).max(d.crown_base_min).min(t.t.height);
-        }
-        if let Some(c) = &t.crown {
-            t.t.profile = super::habit::profile(&c.cells, c.cell_m, t.t.crown_base, t.t.height, d.profile_levels).iter().map(|r| gx::round_pt(P { x: *r, y: 0.0 })[0]).collect();
-        }
-    }
-    w.ledger.observe("tree crown bases from the lowest returns where pulses reach the ground", based_n);
-    w.ledger.infer("tree crowns sized by their genus's habit measured at the place", by_genus);
-    w.ledger.infer("tree crown bases from their genus's habit measured at the place", base_genus);
-    w.ledger.observe("tree crown profiles measured in the canopy", trees.iter().filter(|t| !t.t.profile.is_empty()).count());
 }
 
 fn leaf_off(w: &mut World, d: &Def, trees: &mut [T]) {
@@ -402,7 +640,7 @@ fn leaf_off(w: &mut World, d: &Def, trees: &mut [T]) {
     let leafoff = judged && share < d.leafoff_share;
     w.ledger.param("tree.orthophoto_green_crown_share", serde_json::json!(share), true, seen.len());
     if judged {
-        let s = w.map.season.get_or_insert_with(Season::default);
+        let s = w.area.season.get_or_insert_with(Season::default);
         s.imagery_leaf = if leafoff { "off" } else { "on" }.into();
     }
     if !leafoff {
@@ -412,12 +650,14 @@ fn leaf_off(w: &mut World, d: &Def, trees: &mut [T]) {
     let (mut cycles, mut bare) = (0, 0);
     for (t, g) in trees.iter_mut().zip(green) {
         let Some(g) = g else { continue };
-        if t.t.leaf_cycle.is_empty() {
-            t.t.leaf_cycle = if g { "evergreen".into() } else { "deciduous".into() };
+        if t.t.leaf_cycle.is_none() {
+            t.t.leaf_cycle = Some(if g { "evergreen" } else { "deciduous" }.into());
+            t.t.attr_sources.insert("leaf_cycle".into(), d.leafoff_image.clone());
             cycles += 1;
         }
-        if t.t.leaf.is_empty() && !g {
-            t.t.leaf = "broadleaved".into();
+        if t.t.leaf.is_none() && !g {
+            t.t.leaf = Some("broadleaved".into());
+            t.t.attr_sources.insert("leaf".into(), d.leafoff_image.clone());
             bare += 1;
         }
     }
@@ -425,51 +665,183 @@ fn leaf_off(w: &mut World, d: &Def, trees: &mut [T]) {
     w.ledger.observe("tree leaf types from the leaf-off orthophoto (bare crowns: broadleaved)", bare);
 }
 
-fn pits(w: &mut World, d: &Def, out: &[Tree], trees: &[T]) {
-    use geo::{BoundingRect, Contains, Intersects};
-    let walks: Vec<(geo::MultiPolygon, geo::Rect)> = w.map.surfaces.iter().filter(|s| matches(Some(&s.kind), &d.pit.on)).map(|s| gx::poly_of(&s.rings)).filter_map(|m| Some((m.clone(), m.bounding_rect()?))).collect();
-    if walks.is_empty() {
-        return;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::area::ObservedBuilding;
+    use map::claims::{ByKind, Claim, Geom};
+    use map::ledger::Ledger;
+    use observe::world::{Bld, Place};
+
+    fn test_world() -> World {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+        map::defs::init(root);
+        let bld_poly = gx::mp(gx::rect_poly(0.0, 0.0, 10.0, 10.0));
+        let bld_claim = Claim {
+            kind: "building".into(),
+            source: "test".into(),
+            unit: String::new(),
+            fid: "b1".into(),
+            priority: 1,
+            attrs_only: false,
+            geom: Geom::Area(bld_poly.clone()),
+            attrs: Default::default(),
+        };
+        let claims = vec![
+            Claim {
+                kind: "tree".into(),
+                source: "test".into(),
+                unit: String::new(),
+                fid: "in_bld".into(),
+                priority: 1,
+                attrs_only: false,
+                geom: Geom::Point(P { x: 5.0, y: 5.0 }),
+                attrs: Default::default(),
+            },
+            Claim {
+                kind: "tree".into(),
+                source: "test".into(),
+                unit: String::new(),
+                fid: "unmeasured".into(),
+                priority: 1,
+                attrs_only: false,
+                geom: Geom::Point(P { x: 15.0, y: 5.0 }),
+                attrs: Default::default(),
+            },
+            Claim {
+                kind: "tree_row".into(),
+                source: "test".into(),
+                unit: String::new(),
+                fid: "row1".into(),
+                priority: 1,
+                attrs_only: false,
+                geom: Geom::Line(vec![P { x: 14.0, y: 0.0 }, P { x: 16.0, y: 10.0 }]),
+                attrs: serde_json::from_value(serde_json::json!({ "leaf_type": "broadleaved" })).unwrap(),
+            },
+        ];
+        let mut w = World::new(Place { lat: 0.0, lon: 0.0, half: 45.0, label: "test".into() }, ByKind::new(claims), vec![], Ledger::default());
+        w.bld.push(Bld {
+            b: ObservedBuilding { id: 1, rings: gx::rings_of(&bld_poly), ..Default::default() },
+            poly: bld_poly,
+            claim: bld_claim,
+        });
+        w
     }
-    let mut edge = gx::SegIndex::new();
-    for poly in &w.net.carriage.0 {
-        edge.add_line(&poly.exterior().0, 0);
+
+    #[test]
+    fn stage1_trees_preserve_options_and_drop_building_overlaps() {
+        let mut w = test_world();
+        run(&mut w).expect("tree run succeeds");
+        assert_eq!(w.area.trees.len(), 1);
+        let t = &w.area.trees[0];
+        assert!(t.height.is_none());
+        assert!(t.crown.is_none());
+        assert_eq!(t.leaf.as_deref(), Some("broadleaved"));
+        assert!(w.area.paths.iter().any(|p| p.class == "tree_row"));
     }
-    let (mut stated, mut inferred) = (0, 0);
-    let mut beds = vec![];
-    for (t, x) in out.iter().zip(trees) {
-        let p = P { x: t.p[0], y: t.p[1] };
-        let pt = geo::Point(p);
-        if !walks.iter().any(|(m, b)| b.intersects(&pt) && m.contains(&pt)) {
-            continue;
-        }
-        let [wd, ln] = x.pit.unwrap_or(d.pit.size);
-        let along = edge
-            .near(p, 20.0)
-            .or_else(|| edge.near(p, 80.0))
-            .or_else(|| edge.near(p, 2.0 * w.half))
-            .map(|(q, _, _)| gx::perp(gx::norm(gx::sub(q, p))))
-            .filter(|v| gx::len(*v) > 0.0)
-            .unwrap_or(P { x: 1.0, y: 0.0 });
-        let across = gx::perp(along);
-        let (a, c) = (gx::mul(along, ln / 2.0), gx::mul(across, wd / 2.0));
-        let ring = vec![gx::sub(gx::sub(p, a), c), gx::sub(gx::add(p, a), c), gx::add(gx::add(p, a), c), gx::add(gx::sub(p, a), c), gx::sub(gx::sub(p, a), c)];
-        let rect = gx::mp(gx::poly(ring));
-        let near: Vec<geo::MultiPolygon> = rect.bounding_rect().map(|r| walks.iter().filter(|(_, b)| b.intersects(&r)).map(|(m, _)| m.clone()).collect()).unwrap_or_default();
-        let bed = gx::inter(&rect, &gx::union_all(&near));
-        if bed.0.is_empty() {
-            continue;
-        }
-        if x.pit.is_some() {
-            stated += 1;
-        } else {
-            inferred += 1;
-        }
-        beds.push((bed, x.pit.is_none()));
+
+    #[test]
+    fn seen_sizes_keeps_authoritative_street_trees_with_zero_canopy() {
+        let mut w = test_world();
+        w.canopy_sees_small_trees = true;
+        let d: Def = w.def("tree").unwrap();
+        let canopy = map::raster::Raster {
+            source: "canopy".into(),
+            bands: vec!["height".into()],
+            w: 10,
+            h: 10,
+            data: vec![map::raster::Band::F32(vec![0.0; 100])],
+            merc: [-20.0, -20.0, 20.0, 20.0],
+            proj: map::proj::Proj::new(0.0, 0.0),
+            shift: P { x: 0.0, y: 0.0 },
+        };
+        let t_au = blank(P { x: 2.0, y: 2.0 }, None, "trees_au_vic_melbourne");
+        let t_osm = blank(P { x: -2.0, y: 2.0 }, None, "osm");
+        let t_other = blank(P { x: 0.0, y: -2.0 }, None, "model");
+        let mut list = vec![
+            T { t: t_au, crown: None },
+            T { t: t_osm, crown: None },
+            T { t: t_other, crown: None },
+        ];
+        seen_sizes(&mut w, &d, &canopy, 0, &mut list);
+        let sources: Vec<&str> = list.iter().map(|t| t.t.source.as_str()).collect();
+        assert_eq!(sources, vec!["trees_au_vic_melbourne", "osm"]);
     }
-    for (bed, inf) in beds {
-        w.surface("tree_pit", &bed, None, inf, "tree");
+
+    #[test]
+    fn flora_forms_for_eucalyptus_and_tilia() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let flora = Flora::load().unwrap();
+        let euc = flora.name("Eucalyptus globulus", "", "", "");
+        assert_eq!(euc.form, "eucalyptus");
+        let til = flora.name("Tilia cordata", "", "", "");
+        assert_eq!(til.form, "round");
     }
-    w.ledger.observe("tree pits of a stated size under trunks on walks", stated);
-    w.ledger.infer("tree pits of the default size under trunks on walks", inferred);
+
+    #[test]
+    fn geometry_form_requires_lidar_profile_and_classifies_conical_columnar_spreading_round() {
+        let mk = |h: f64, c: f64, b: Option<f64>, leaf: Option<&str>, prof: Vec<f64>, lidar: bool| {
+            let mut attr_sources = BTreeMap::new();
+            if lidar {
+                attr_sources.insert("profile".into(), "lidar".into());
+            }
+            ObservedTree {
+                height: Some(h),
+                crown: Some(c),
+                crown_base: b,
+                leaf: leaf.map(String::from),
+                profile: prof,
+                attr_sources,
+                ..Default::default()
+            }
+        };
+        assert_eq!(form_from_geometry(&mk(12.0, 5.0, Some(2.0), Some("needleleaved"), vec![3.0, 2.5, 1.8, 0.8], false)), None);
+        assert_eq!(form_from_geometry(&mk(12.0, 5.0, Some(2.0), Some("needleleaved"), vec![3.0, 2.5, 1.8, 0.8], true)), Some(("conical", "lidar")));
+        assert_eq!(form_from_geometry(&mk(14.0, 4.0, Some(2.0), Some("broadleaved"), vec![], true)), Some(("columnar", "lidar")));
+        assert_eq!(form_from_geometry(&mk(10.0, 11.0, Some(3.0), Some("broadleaved"), vec![], true)), Some(("spreading", "lidar")));
+        assert_eq!(form_from_geometry(&mk(10.0, 6.5, Some(3.0), Some("broadleaved"), vec![2.5, 3.2, 3.0, 2.2], true)), Some(("round", "lidar")));
+    }
+
+    #[test]
+    fn lidar_crown_base_and_flair_crown_disk_fill_tree_attrs() {
+        let mut w = test_world();
+        let (mx, my) = map::proj::merc(0.0, 0.0);
+        let (rw, rh) = (40usize, 40usize);
+        let mut low = vec![3.2f32; rw * rh];
+        let ground = vec![1.0f32; rw * rh];
+        low[0] = 0.0;
+        let flair = vec![5.0f32; rw * rh];
+        let mk = |src: &str, bands: Vec<&str>, data: Vec<Vec<f32>>| map::raster::Raster {
+            source: src.into(),
+            bands: bands.into_iter().map(String::from).collect(),
+            w: rw,
+            h: rh,
+            data: data.into_iter().map(map::raster::Band::F32).collect(),
+            merc: [mx - 20.0, my - 20.0, mx + 20.0, my + 20.0],
+            proj: map::proj::Proj::new(0.0, 0.0),
+            shift: P { x: 0.0, y: 0.0 },
+        };
+        w.rasters.push(mk("lidar", vec!["low", "ground"], vec![low, ground]));
+        w.rasters.push(mk("land_cover_flair", vec!["class"], vec![flair]));
+        w.area.trees.clear();
+        let t_claim = Claim {
+            kind: "tree".into(),
+            source: "trees_test".into(),
+            unit: String::new(),
+            fid: "t1".into(),
+            priority: 1,
+            attrs_only: false,
+            geom: Geom::Point(P { x: -5.0, y: -5.0 }),
+            attrs: serde_json::from_value(serde_json::json!({ "height": 11.0, "crown": 5.5 })).unwrap(),
+        };
+        w.facts = ByKind::new(vec![t_claim]);
+        run(&mut w).unwrap();
+        assert_eq!(w.area.trees.len(), 1);
+        let t = &w.area.trees[0];
+        assert!((t.crown_base.unwrap() - 3.2).abs() < 1e-4);
+        assert_eq!(t.leaf.as_deref(), Some("needleleaved"));
+        assert_eq!(t.leaf_cycle.as_deref(), Some("evergreen"));
+        assert_eq!(t.form, None);
+    }
 }

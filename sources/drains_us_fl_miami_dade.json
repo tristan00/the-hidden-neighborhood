@@ -1,0 +1,42 @@
+{
+ "id": "drains_us_fl_miami_dade",
+ "name": "Miami-Dade Stormwater Points (Inlets and Catch Basins)",
+ "license": "Public Records (Miami-Dade County GIS Open Data)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   25.13,
+   -80.88,
+   25.98,
+   -80.11
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  25.74969,
+  -80.26612
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/8Pc9XBTAsYuxx9Ny/arcgis/rest/services/StormWaterPoint_gdb/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ID,TYPE,LAYER&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "storm_inlet",
+   "geom": "point",
+   "attrs": {
+    "register_id": "ID",
+    "type": "TYPE"
+   }
+  }
+ ]
+}

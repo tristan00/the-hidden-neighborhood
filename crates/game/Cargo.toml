@@ -10,5 +10,4 @@ geo.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
-toml.workspace = true
 sources.workspace = true

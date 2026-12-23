@@ -1,0 +1,6 @@
+disallowed-methods = [
+    { path = "core::result::Result::unwrap_or", reason = "record silent fallback via map::paths::record_path or map::fallback!" },
+    { path = "core::result::Result::unwrap_or_else", reason = "record silent fallback via map::paths::record_path or map::fallback!" },
+    { path = "core::result::Result::unwrap_or_default", reason = "record silent fallback via map::paths::record_path or map::fallback!" },
+    { path = "core::result::Result::ok", reason = "avoid silently discarding Result errors; log or record via map::paths::record_path" },
+]

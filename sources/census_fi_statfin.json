@@ -1,0 +1,51 @@
+{
+ "id": "census_fi_statfin",
+ "name": "Statistics Finland 1 km Population Grid (Vaestoruutu 2023)",
+ "license": "CC BY 4.0 (Statistics Finland / Tilastokeskus)",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   59.7,
+   19.1,
+   70.1,
+   31.6
+  ]
+ ],
+ "countries": [
+  "FIN"
+ ],
+ "sample": [
+  60.18589,
+  24.9213
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo.stat.fi/geoserver/vaestoruutu/wfs?service=WFS&version=2.0.0&request=GetFeature&typeNames=vaestoruutu:vaki2023_1km&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&srsName=EPSG:4326&outputFormat=application/json",
+  "page": 200,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "vaesto": "*"
+   },
+   "kind": "census_cell",
+   "geom": "area",
+   "attrs": {
+    "area_id": "grd_id",
+    "population": "vaesto",
+    "persons_0_14": "ika_0_14",
+    "persons_65_plus": "ika_65_"
+   },
+   "words": {
+    "population": "@count",
+    "persons_0_14": "@count",
+    "persons_65_plus": "@count"
+   }
+  }
+ ]
+}

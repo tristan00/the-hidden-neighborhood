@@ -7,8 +7,8 @@
  "priority": 60,
  "coverage": "global",
  "sample": [
-  35.8648,
-  -78.6071
+  38.94822,
+  -77.06928
  ],
  "tile_zoom": 16,
  "params": {
@@ -19,7 +19,15 @@
    "terms": [
     "street lights",
     "streetlights",
-    "street light poles"
+    "street light poles",
+    "street lighting",
+    "lighting columns",
+    "lamp posts",
+    "farolas",
+    "alumbrado",
+    "latarnie",
+    "beleuchtung",
+    "eclairage"
    ],
    "types": [
     "Feature Service",
@@ -33,7 +41,25 @@
   "layer_words": [
    "light",
    "lamp",
-   "luminaire"
+   "luminaire",
+   "lighting",
+   "farola",
+   "latarni",
+   "beleuchtung",
+   "eclairage"
+  ],
+  "layer_not_words": [
+   "navidad",
+   "christmas",
+   "proposed",
+   "planned",
+   "removed",
+   "outage",
+   "fault",
+   "incident",
+   "report",
+   "problem",
+   "311"
   ],
   "fields": {
    "height": [
@@ -41,7 +67,19 @@
     "POLE_HEIGHT",
     "POLEHEIGHT",
     "MOUNT_HEIGHT",
-    "MOUNTING_HEIGHT"
+    "MOUNTING_HEIGHT",
+    "STRUCTURE_HEIGHT"
+   ],
+   "lamp_type": [
+    "TIPOL",
+    "LANTERN_MO",
+    "FIXTURETYPE",
+    "LAMP_TYPE"
+   ],
+   "material": [
+    "MATERIAL",
+    "STRUCTURE_MATERIAL",
+    "SUPPORT_MA"
    ],
    "status": [
     "STATUS",

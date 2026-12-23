@@ -37,6 +37,7 @@
    "attrs": {
     "class": "highway",
     "name": "name",
+    "ref": "ref",
     "lanes": "lanes",
     "width": "width|est_width",
     "oneway": "oneway",
@@ -170,6 +171,11 @@
    "attrs": {
     "height": "height",
     "lamp_mount": "lamp_mount",
+    "lamp_type": "lamp_type",
+    "light_colour": "light:colour|light:color",
+    "lamp_flames": "lamp_flames",
+    "material": "material",
+    "colour": "colour|color",
     "support": "support"
    },
    "group": "hwnode"
@@ -333,6 +339,7 @@
    "geom": "line",
    "attrs": {
     "type": "waterway",
+    "name": "name",
     "width": "width",
     "tunnel": "tunnel",
     "intermittent": "intermittent"
@@ -650,19 +657,27 @@
   },
   {
    "match": {
-    "amenity": "bench|waste_basket|post_box|bicycle_parking|telephone|drinking_water|recycling|vending_machine|charging_station|parcel_locker|letter_box|shelter|fountain|clock|atm|parking_entrance"
+    "amenity": "bench|waste_basket|post_box|bicycle_parking|telephone|drinking_water|recycling|vending_machine|charging_station|parcel_locker|letter_box|shelter|fountain|clock|atm|parking_entrance|toilets|grit_bin"
    },
    "kind": "furniture",
    "geom": "point",
    "attrs": {
     "type": "amenity",
-    "direction": "direction"
+    "direction": "direction",
+    "vending": "vending",
+    "colour": "colour|color",
+    "material": "material",
+    "backrest": "backrest",
+    "covered": "covered",
+    "capacity": "capacity",
+    "operator": "operator",
+    "ref": "ref"
    },
    "group": "am"
   },
   {
    "match": {
-    "emergency": "fire_hydrant|siren|phone"
+    "emergency": "fire_hydrant|siren|phone|defibrillator"
    },
    "kind": "furniture",
    "geom": "point",

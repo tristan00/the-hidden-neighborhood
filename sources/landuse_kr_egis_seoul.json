@@ -1,0 +1,77 @@
+{
+ "id": "landuse_kr_egis_seoul",
+ "name": "Seoul EGIS urban landuse cover (South Korea)",
+ "license": "Korea Open Government License (Ministry of Environment EGIS / Esri Korea)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 48,
+ "coverage": [
+  [
+   37.41,
+   126.76,
+   37.71,
+   127.19
+  ]
+ ],
+ "countries": [
+  "KOR"
+ ],
+ "sample": [
+  37.5831,
+  127.05274
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.esrikr.com/arcgis/rest/services/landuse_egis_seoul_filtered/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,l1_code,l2_code,l3_code&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "l2_code": "*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "use",
+   "attrs": {
+    "use": "l2_code",
+    "register_id": "objectid"
+   },
+   "codes": {
+    "use": [
+     [
+      "110",
+      "residential"
+     ],
+     [
+      "120",
+      "industrial"
+     ],
+     [
+      "130",
+      "commercial"
+     ],
+     [
+      "140",
+      "recreation_ground"
+     ],
+     [
+      "150",
+      "railway"
+     ],
+     [
+      "160",
+      "civic"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

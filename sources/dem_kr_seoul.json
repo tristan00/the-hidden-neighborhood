@@ -1,0 +1,44 @@
+{
+ "id": "dem_kr_seoul",
+ "name": "Seoul Metropolitan 10m Terrain Model (Esri Korea / NGII)",
+ "license": "Korea Open Government License (via Esri Korea Living Atlas)",
+ "notes": [
+  "ImageServer Seoul_ESRI_DEM_10 on portal.esrikr.com serving 10m F32 bare-earth elevation (DTM) in metres across the Seoul metropolitan area."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
+ "coverage": [
+  [
+   37.42,
+   126.76,
+   37.71,
+   127.19
+  ]
+ ],
+ "countries": [
+  "KOR"
+ ],
+ "sample": [
+  37.5831,
+  127.05274
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://portal.esrikr.com/arcgis/rest/services/Seoul_ESRI_DEM_10/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=tiff&pixelType=F32&noData=-9999&interpolation=RSP_BilinearInterpolation&f=image"
+  ],
+  "format": "tiff",
+  "bands": [
+   "dtm"
+  ],
+  "pixel_m": 10.0,
+  "max_px": 1024,
+  "nodata": -9999.0,
+  "max_nodata_share": 0.5
+ }
+}

@@ -4,7 +4,7 @@ kleiber_exp = 0.75
 field_ratio = 2.5
 thirst_per_day = 1.0
 run_drain = 0.03
-recover = 0.01
+recover = 0.02
 heal_per_day = 0.5
 drink = 1.0
 starve_at = 0.95
@@ -16,14 +16,27 @@ den_nerve_mult = 2.0
 
 [threat]
 pet_m = 14.0
+leashed_m = 6.0
 hide_s = 120.0
+hide_person_s = 30.0
 shun_h = 3.0
 corner_m = 2.0
 defence_s = 30.0
 heard = 0.5
 camera = 1.0
+notice = 0.5
 react_s = 30.0
-reach_m = 1.5
+reach_m = 0.55
+telegraph_s = 0.90
+look_s = 10.0
+shoo_s = 18.0
+habituate_s = 600.0
+shoo_follow_m = 6.0
+engage_gap_s = 5.0
+rest_s = 30.0
+cat_warn_s = 8.0
+retreat_s = 10.0
+outsized_ratio = 2.0
 
 [roam]
 radius_m = 30.0
@@ -33,7 +46,7 @@ yard_m = 6.0
 
 [[activity]]
 name = "flee"
-who = ["animal"]
+who = ["animal", "cat"]
 when = "threat"
 target = "den"
 gait = "run"
@@ -50,22 +63,101 @@ pose = "sleep"
 secs = [600.0, 1800.0]
 
 [[activity]]
-name = "sleep"
-who = ["person", "dog", "cat"]
+name = "work_shift"
+who = ["shift"]
 when = "hours"
-hours = [23.0, 7.0]
+hours = [21.5, 6.5]
+days = [0, 1, 2, 3, 4]
+share = 0.85
+target = "kerb"
+gait = "walk"
+pose = ""
+secs = [3600.0, 3600.0]
+away = true
+
+[[activity]]
+name = "sleep_shift"
+who = ["shift"]
+when = "hours"
+hours = [7.5, 14.5]
+days = [0, 1, 2, 3, 4]
 target = "bed"
 gait = "walk"
 pose = "sleep"
 secs = [1800.0, 3600.0]
 
 [[activity]]
-name = "work"
-who = ["adult"]
+name = "sleep_senior"
+who = ["senior"]
 when = "hours"
-hours = [8.0, 17.0]
-days = [0, 1, 2, 3, 4]
+hours = [22.0, 6.75]
+target = "bed"
+gait = "walk"
+pose = "sleep"
+secs = [1800.0, 3600.0]
+
+[[activity]]
+name = "sleep_child"
+who = ["child"]
+when = "hours"
+hours = [20.75, 7.0]
+target = "bed"
+gait = "walk"
+pose = "sleep"
+secs = [1800.0, 3600.0]
+
+[[activity]]
+name = "sleep"
+who = ["adult", "dog"]
+when = "hours"
+hours = [23.0, 6.75]
+target = "bed"
+gait = "walk"
+pose = "sleep"
+secs = [1800.0, 3600.0]
+
+[[activity]]
+name = "cat_nap"
+who = ["cat"]
+when = "hours"
+hours = [12.0, 15.5]
+share = 0.7
+target = "home"
+gait = "walk"
+pose = "sleep"
+secs = [900.0, 1800.0]
+
+[[activity]]
+name = "cat_rest"
+who = ["cat"]
+when = "hours"
+hours = [3.0, 5.5]
 share = 0.6
+target = "home"
+gait = "walk"
+pose = "sleep"
+secs = [900.0, 1800.0]
+
+[[activity]]
+name = "work"
+who = ["commuter"]
+when = "hours"
+hours = [7.75, 17.5]
+days = [0, 1, 2, 3, 4]
+share = 0.85
+target = "kerb"
+gait = "walk"
+pose = ""
+secs = [3600.0, 3600.0]
+away = true
+
+[[activity]]
+name = "study"
+who = ["student"]
+when = "hours"
+hours = [8.5, 16.5]
+days = [0, 1, 2, 3, 4]
+share = 0.85
 target = "kerb"
 gait = "walk"
 pose = ""
@@ -76,7 +168,7 @@ away = true
 name = "school"
 who = ["child"]
 when = "hours"
-hours = [8.5, 15.5]
+hours = [8.25, 15.25]
 days = [0, 1, 2, 3, 4]
 share = 0.95
 target = "kerb"
@@ -108,6 +200,15 @@ pose = "eat"
 secs = [25.0, 25.0]
 
 [[activity]]
+name = "campaign"
+who = ["animal"]
+when = "campaign"
+target = "campaign"
+gait = "run"
+pose = "sniff"
+secs = [6.0, 12.0]
+
+[[activity]]
 name = "stash"
 who = ["animal"]
 when = "cargo"
@@ -117,13 +218,13 @@ pose = "sniff"
 secs = [10.0, 20.0]
 
 [[activity]]
-name = "campaign"
+name = "forage"
 who = ["animal"]
-when = "campaign"
-target = "campaign"
-gait = "run"
+when = "lean_larder"
+target = "food"
+gait = "walk"
 pose = "sniff"
-secs = [6.0, 12.0]
+secs = [10.0, 20.0]
 
 [[activity]]
 name = "rally"
@@ -135,65 +236,173 @@ pose = "sniff"
 secs = [15.0, 30.0]
 
 [[activity]]
-name = "garden"
-who = ["adult", "senior"]
+name = "walk_dog_am"
+who = ["adult", "senior", "dog"]
 when = "hours"
-hours = [9.0, 19.0]
-share = 0.2
+hours = [7.25, 9.75]
+share = 0.7
 dry = true
-target = "yard"
+target = "walk_dog"
 gait = "walk"
-pose = "water"
-prop = "watering_can"
-secs = [600.0, 1800.0]
+pose = "stand"
+secs = [45.0, 120.0]
 
 [[activity]]
-name = "chat"
-who = ["adult", "senior"]
+name = "walk_dog_pm"
+who = ["adult", "senior", "dog"]
 when = "hours"
-hours = [10.0, 20.0]
-share = 0.5
+hours = [17.5, 20.25]
+share = 0.75
 dry = true
-target = "kerb"
+target = "walk_dog"
 gait = "walk"
-pose = "chat"
-secs = [120.0, 600.0]
+pose = "stand"
+secs = [45.0, 120.0]
 
 [[activity]]
-name = "play"
-who = ["child", "dog"]
+name = "jog_am"
+who = ["adult", "jogger"]
 when = "hours"
-hours = [15.5, 19.0]
-share = 0.5
+hours = [6.25, 8.5]
+share = 0.35
 dry = true
-target = "yard"
+target = "walkway"
 gait = "run"
 pose = "stand"
-secs = [600.0, 1800.0]
+secs = [12.0, 35.0]
+
+[[activity]]
+name = "jog_pm"
+who = ["adult", "jogger"]
+when = "hours"
+hours = [17.5, 20.25]
+share = 0.3
+dry = true
+target = "walkway"
+gait = "run"
+pose = "stand"
+secs = [12.0, 35.0]
+
+[[activity]]
+name = "bins"
+who = ["adult", "senior"]
+when = "hours"
+hours = [19.25, 21.0]
+share = 0.5
+target = "home_bin"
+gait = "walk"
+pose = "stand"
+secs = [25.0, 70.0]
 
 [[activity]]
 name = "dog_out"
 who = ["dog"]
 when = "hours"
-hours = [7.5, 11.0]
-share = 0.65
-dry = true
+hours = [6.5, 10.5]
+share = 0.75
 target = "yard"
 gait = "walk"
 pose = "sniff"
+secs = [240.0, 600.0]
+
+[[activity]]
+name = "dog_late"
+who = ["dog"]
+when = "hours"
+hours = [21.0, 22.75]
+share = 0.7
+target = "yard"
+gait = "walk"
+pose = "sniff"
+secs = [180.0, 420.0]
+
+[[activity]]
+name = "garden"
+who = ["adult", "senior"]
+when = "hours"
+hours = [8.5, 19.0]
+share = 0.3
+dry = true
+target = "yard"
+gait = "walk"
+pose = "water"
+prop = "watering_can"
+secs = [240.0, 720.0]
+
+[[activity]]
+name = "yard_work"
+who = ["adult", "senior"]
+when = "hours"
+hours = [10.0, 17.5]
+share = 0.25
+dry = true
+target = "yard"
+gait = "walk"
+pose = "rake"
+prop = "rake"
+secs = [240.0, 600.0]
+
+[[activity]]
+name = "chat"
+who = ["adult", "senior"]
+when = "hours"
+hours = [9.5, 20.0]
+share = 0.45
+dry = true
+target = "neighbor"
+gait = "walk"
+pose = "chat"
+secs = [90.0, 300.0]
+
+[[activity]]
+name = "play"
+who = ["child", "dog"]
+when = "hours"
+hours = [15.25, 19.25]
+share = 0.6
+dry = true
+target = "yard"
+gait = "run"
+pose = "stand"
 secs = [300.0, 900.0]
 
 [[activity]]
 name = "errand"
 who = ["adult", "senior"]
 when = "hours"
-hours = [8.0, 20.0]
-share = 0.35
+hours = [8.0, 20.5]
+share = 0.45
+dry = true
+target = "store"
+gait = "walk"
+pose = "stand"
+prop = "tote"
+secs = [40.0, 140.0]
+
+[[activity]]
+name = "shop"
+who = ["shopper"]
+when = "hours"
+hours = [8.5, 19.5]
+share = 0.85
+target = "store"
+gait = "walk"
+pose = "look"
+prop = "tote"
+secs = [35.0, 110.0]
+
+[[activity]]
+name = "evening_walk"
+who = ["student", "adult"]
+when = "hours"
+hours = [20.0, 22.75]
+share = 0.18
 dry = true
 target = "walkway"
 gait = "walk"
-pose = "stand"
-secs = [60.0, 240.0]
+pose = "phone"
+prop = "phone"
+secs = [8.0, 22.0]
 
 [[activity]]
 name = "gather"
@@ -210,34 +419,21 @@ secs = [150.0, 240.0]
 name = "border_walk"
 who = ["animal"]
 when = "active_hours"
-hours = [21.0, 2.0]
-share = 0.5
+hours = [21.5, 3.5]
+share = 0.08
 target = "border"
 gait = "walk"
 pose = "sniff"
-secs = [30.0, 120.0]
+secs = [20.0, 50.0]
 
 [[activity]]
-name = "latrine"
+name = "nightly_forage"
 who = ["animal"]
-when = "active_hours"
-hours = [2.0, 4.0]
-share = 0.6
-target = "border"
+when = "active"
+target = "forage_edge"
 gait = "walk"
-pose = "sit"
-secs = [20.0, 60.0]
-
-[[activity]]
-name = "raid"
-who = ["animal"]
-when = "active_hours"
-hours = [22.0, 3.0]
-share = 0.45
-target = "rival_stash"
-gait = "sneak"
 pose = "sniff"
-secs = [10.0, 20.0]
+secs = [2.5, 6.0]
 
 [[activity]]
 name = "roam"
@@ -252,6 +448,38 @@ secs = [20.0, 90.0]
 name = "off_shift"
 who = ["visitor"]
 when = "hours"
+hours = [22.0, 6.5]
+target = "here"
+gait = "walk"
+pose = ""
+secs = [3600.0, 3600.0]
+away = true
+
+[[activity]]
+name = "off_shift_jogger"
+who = ["jogger"]
+when = "hours"
+hours = [20.5, 6.0]
+target = "here"
+gait = "walk"
+pose = ""
+secs = [3600.0, 3600.0]
+away = true
+
+[[activity]]
+name = "tend_shop"
+who = ["shopkeeper"]
+when = "hours"
+hours = [8.0, 20.0]
+target = "here"
+gait = "walk"
+pose = "stand"
+secs = [600.0, 1200.0]
+
+[[activity]]
+name = "off_shift_staff"
+who = ["shopkeeper"]
+when = "hours"
 hours = [20.0, 8.0]
 target = "here"
 gait = "walk"
@@ -260,48 +488,111 @@ secs = [3600.0, 3600.0]
 away = true
 
 [[activity]]
+name = "off_shift_shopper"
+who = ["shopper"]
+when = "hours"
+hours = [19.5, 8.5]
+target = "here"
+gait = "walk"
+pose = ""
+secs = [3600.0, 3600.0]
+away = true
+
+[[activity]]
+name = "bench_sit"
+who = ["senior", "adult", "visitor", "shopper"]
+when = "hours"
+hours = [9.0, 20.5]
+share = 0.32
+dry = true
+target = "seat"
+gait = "walk"
+pose = "sit"
+secs = [60.0, 180.0]
+
+[[activity]]
 name = "stroll"
-who = ["visitor"]
+who = ["visitor", "jogger", "shopper"]
 when = "any"
 target = "walkway"
 gait = "walk"
 pose = "stand"
-secs = [20.0, 90.0]
+secs = [6.0, 18.0]
 
 [[activity]]
 name = "home"
-who = ["person", "dog"]
+who = ["person", "dog", "cat"]
 when = "any"
 target = "home"
 gait = "walk"
 pose = "stand"
-secs = [600.0, 1800.0]
+secs = [240.0, 720.0]
 
 [[react]]
 who = ["adult", "senior"]
 to = ["animal"]
 does = "shoo"
-own_m = 20.0
+own_garden = true
 [[react]]
 who = ["person"]
 to = ["animal"]
 does = "look"
 [[react]]
+who = ["person"]
+to = ["dog"]
+does = "look"
+[[react]]
+who = ["person"]
+to = ["person"]
+does = "chat"
+[[react]]
 who = ["dog"]
 to = ["animal", "cat"]
 does = "chase"
 [[react]]
-who = ["cat"]
-to = ["brown_rat", "grey_squirrel", "red_squirrel", "fox_squirrel"]
-does = "stalk"
+who = ["dog"]
+to = ["animal", "cat"]
+does = "bark"
 [[react]]
 who = ["dog"]
 to = ["person"]
 does = "greet"
 own_m = 30.0
 [[react]]
+who = ["dog"]
+to = ["person"]
+does = "bark"
+own_m = 16.0
+[[react]]
+who = ["dog"]
+to = ["dog"]
+does = "bark"
+own_m = 16.0
+[[react]]
+who = ["dog"]
+to = ["dog"]
+does = "greet"
+[[react]]
+who = ["cat"]
+to = ["person"]
+does = "greet"
+own_m = 20.0
+[[react]]
+who = ["cat"]
+to = ["brown_rat", "grey_squirrel", "red_squirrel", "fox_squirrel", "feral_pigeon", "house_sparrow"]
+does = "stalk"
+[[react]]
+who = ["cat"]
+to = ["cat", "raccoon", "virginia_opossum", "striped_skunk", "red_fox", "eurasian_badger", "stone_marten"]
+does = "warn"
+[[react]]
 who = ["red_fox", "stone_marten"]
-to = ["brown_rat", "grey_squirrel", "red_squirrel", "fox_squirrel"]
+to = ["brown_rat", "grey_squirrel", "red_squirrel", "fox_squirrel", "feral_pigeon", "house_sparrow"]
+does = "stalk"
+relation = "not_same_kingdom"
+[[react]]
+who = ["raccoon"]
+to = ["brown_rat", "feral_pigeon", "house_sparrow"]
 does = "stalk"
 relation = "not_same_kingdom"
 [[react]]
@@ -326,3 +617,8 @@ who = ["animal"]
 to = ["animal"]
 does = "greet"
 relation = "familiar"
+[[react]]
+who = ["animal"]
+to = ["animal"]
+does = "look"
+relation = "stranger"

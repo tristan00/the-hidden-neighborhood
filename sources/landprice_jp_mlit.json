@@ -1,0 +1,95 @@
+{
+ "id": "landprice_jp_mlit",
+ "name": "MLIT L01 National Land Price Survey Points (Japan, 公示地価)",
+ "license": "PDL 1.0 / CC BY 4.0 (MLIT L01 via Esri Japan)",
+ "notes": [
+  "MLIT L01 national land price survey sample points (LandPricePoint/FeatureServer/0) with building structure material (L01_031), storeys (L01_032/L01_033), land use (L01_029), and street address (L01_025/L01_026)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   24.0,
+   122.9,
+   45.6,
+   154.0
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  34.64502,
+  135.50548
+ ],
+ "tile_zoom": 0,
+ "radius_m": 1200.0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/wlVTGRSYTzAbjjiC/arcgis/rest/services/LandPricePoint/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,L01_024,L01_025,L01_026,L01_029,L01_031,L01_032,L01_033&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "building",
+   "geom": "point",
+   "attrs": {
+    "structure_material": "L01_031",
+    "levels": "L01_032",
+    "levels_underground": "L01_033",
+    "use": "L01_029",
+    "register_id": "OBJECTID"
+   },
+   "codes": {
+    "structure_material": [
+     [
+      "W",
+      "wood"
+     ],
+     [
+      "RC",
+      "reinforced_concrete"
+     ],
+     [
+      "SRC",
+      "steel_reinforced_concrete"
+     ],
+     [
+      "S",
+      "steel"
+     ],
+     [
+      "LS",
+      "light_steel"
+     ],
+     [
+      "B",
+      "brick"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "L01_026": "*!_"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "L01_026",
+    "street": "L01_024",
+    "full_address": "L01_025"
+   }
+  }
+ ]
+}

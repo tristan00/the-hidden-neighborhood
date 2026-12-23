@@ -1,0 +1,106 @@
+{
+ "id": "gtfs_nz_direct",
+ "name": "New Zealand Regional GTFS Schedule Feeds (Auckland, Wellington, Christchurch, Waikato, Otago)",
+ "license": "CC BY 4.0 (AT, Metlink, Metro Christchurch, Waikato, ORC via Mobility Database)",
+ "notes": [
+  "Direct regional GTFS mirrors covering Auckland (mdb-1029), Wellington (mdb-1132), Christchurch (mdb-1313), Waikato (tld-6738), and Otago (mdb-983)."
+ ],
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   -47.4,
+   166.3,
+   -34.3,
+   178.6
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -43.54353,
+  172.66028
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "mdb-1029",
+    "provider": "Auckland Transport",
+    "url": "https://files.mobilitydatabase.org/mdb-1029/latest.zip",
+    "bbox": [
+     -37.3,
+     174.1,
+     -35.8,
+     175.6
+    ],
+    "countries": [
+     "NZ"
+    ]
+   },
+   {
+    "id": "mdb-1132",
+    "provider": "Metlink",
+    "url": "https://files.mobilitydatabase.org/mdb-1132/latest.zip",
+    "bbox": [
+     -41.5,
+     174.6,
+     -40.7,
+     176.3
+    ],
+    "countries": [
+     "NZ"
+    ]
+   },
+   {
+    "id": "mdb-1313",
+    "provider": "Metro Christchurch",
+    "url": "https://files.mobilitydatabase.org/mdb-1313/latest.zip",
+    "bbox": [
+     -44.0,
+     172.0,
+     -43.0,
+     173.2
+    ],
+    "countries": [
+     "NZ"
+    ]
+   },
+   {
+    "id": "tld-6738",
+    "provider": "Waikato Regional Council",
+    "url": "https://files.mobilitydatabase.org/tld-6738/latest.zip",
+    "bbox": [
+     -38.9,
+     174.6,
+     -37.1,
+     176.2
+    ],
+    "countries": [
+     "NZ"
+    ]
+   },
+   {
+    "id": "mdb-983",
+    "provider": "Otago Regional Council",
+    "url": "https://files.mobilitydatabase.org/mdb-983/latest.zip",
+    "bbox": [
+     -46.3,
+     168.4,
+     -44.3,
+     171.2
+    ],
+    "countries": [
+     "NZ"
+    ]
+   }
+  ],
+  "max_feeds": 2,
+  "max_feed_bytes": 157286400,
+  "max_table_bytes": 400000000,
+  "pad_m": 60.0
+ },
+ "rules_from": "transit_mobilitydatabase"
+}

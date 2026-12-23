@@ -7,8 +7,8 @@
  "priority": 60,
  "coverage": "global",
  "sample": [
-  35.78,
-  -78.64
+  42.35615,
+  -71.11158
  ],
  "tile_zoom": 16,
  "params": {
@@ -20,7 +20,10 @@
     "solar arrays",
     "solar panels",
     "rooftop solar",
-    "solar facilities"
+    "solar facilities",
+    "paneles solares",
+    "solar footprints",
+    "solar installations"
    ],
    "types": [
     "Feature Service",
@@ -34,7 +37,8 @@
   "layer_words": [
    "solar",
    "photovoltaic",
-   "pv"
+   "pv",
+   "panel"
   ],
   "layer_not_words": [
    "viability",
@@ -44,7 +48,39 @@
    "irradiance",
    "radiation",
    "estimate",
-   "model"
+   "model",
+   "rooftop",
+   "roof",
+   "building",
+   "footprint",
+   "assessment",
+   "capacity",
+   "hosting",
+   "permit",
+   "application",
+   "score",
+   "grade",
+   "zone",
+   "district",
+   "calculator",
+   "heatmap",
+   "savings",
+   "payback"
+  ],
+  "field_not_words": [
+   "payback",
+   "savings",
+   "suitability",
+   "potential",
+   "irradiance",
+   "radiation",
+   "roofsize",
+   "rooftop",
+   "ghg",
+   "estimate",
+   "score",
+   "tier",
+   "rank"
   ],
   "fields": {
    "status": [

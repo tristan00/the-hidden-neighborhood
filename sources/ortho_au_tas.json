@@ -1,0 +1,37 @@
+{
+ "id": "ortho_au_tas",
+ "name": "LISTmap Orthophoto aerial imagery (Tasmania, Australia)",
+ "license": "CC BY 3.0 AU (State of Tasmania, Department of Natural Resources and Environment)",
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   -43.7,
+   143.8,
+   -39.5,
+   148.5
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -42.76905,
+  147.26411
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://services.thelist.tas.gov.au/arcgis/rest/services/Basemaps/Orthophoto/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

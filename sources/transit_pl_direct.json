@@ -1,0 +1,175 @@
+{
+ "id": "transit_pl_direct",
+ "name": "Poland Direct GTFS Transit Feeds (Warsaw, Bydgoszcz, Kielce, Elblag, Polish Trains)",
+ "license": "CC0 / Open Data (mkuran.pl / ZTM Warszawa / ZDMiKP / ZTM Kielce / ZKM Elblag / PKP)",
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   49.0,
+   14.1,
+   54.9,
+   24.2
+  ]
+ ],
+ "countries": [
+  "POL"
+ ],
+ "sample": [
+  52.25467,
+  21.05006
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "pl_warsaw_wtp",
+    "provider": "WTP Warszawa",
+    "url": "https://mkuran.pl/gtfs/warsaw.zip",
+    "bbox": [
+     52.0,
+     20.6,
+     52.5,
+     21.4
+    ],
+    "countries": [
+     "PL"
+    ]
+   },
+   {
+    "id": "pl_bydgoszcz",
+    "provider": "ZDMiKP Bydgoszcz",
+    "url": "https://mkuran.pl/gtfs/bydgoszcz.zip",
+    "bbox": [
+     53.0,
+     17.8,
+     53.25,
+     18.25
+    ],
+    "countries": [
+     "PL"
+    ]
+   },
+   {
+    "id": "pl_kielce",
+    "provider": "ZTM Kielce",
+    "url": "https://mkuran.pl/gtfs/kielce.zip",
+    "bbox": [
+     50.75,
+     20.45,
+     51.0,
+     20.85
+    ],
+    "countries": [
+     "PL"
+    ]
+   },
+   {
+    "id": "pl_elblag",
+    "provider": "ZKM Elblag",
+    "url": "https://mkuran.pl/gtfs/elblag.zip",
+    "bbox": [
+     54.05,
+     19.25,
+     54.3,
+     19.55
+    ],
+    "countries": [
+     "PL"
+    ]
+   },
+   {
+    "id": "pl_trains",
+    "provider": "Polish Trains (PKP / Polregio)",
+    "url": "https://mkuran.pl/gtfs/polish_trains.zip",
+    "bbox": [
+     49.0,
+     14.1,
+     54.9,
+     24.2
+    ],
+    "countries": [
+     "PL"
+    ]
+   },
+   {
+    "id": "pl_krakow_tram",
+    "provider": "ZTP Krakow Tramwaje",
+    "url": "https://gtfs.ztp.krakow.pl/GTFS_KRK_T.zip",
+    "bbox": [
+     49.95,
+     19.75,
+     50.15,
+     20.2
+    ],
+    "countries": [
+     "PL"
+    ]
+   },
+   {
+    "id": "pl_krakow_bus",
+    "provider": "ZTP Krakow Autobusy",
+    "url": "https://gtfs.ztp.krakow.pl/GTFS_KRK_A.zip",
+    "bbox": [
+     49.95,
+     19.75,
+     50.15,
+     20.2
+    ],
+    "countries": [
+     "PL"
+    ]
+   }
+  ],
+  "max_span_deg": 12.0,
+  "max_feeds": 3,
+  "max_feed_bytes": 314572800,
+  "max_table_bytes": 629145600,
+  "pad_m": 60.0
+ },
+ "rules": [
+  {
+   "match": {
+    "stop_id": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "stop_name",
+    "stop_id": "stop_id",
+    "routes": "routes",
+    "mode": "route_type",
+    "departures_per_day": "departures",
+    "headway_s": "headway_s",
+    "service_date": "service_date",
+    "feed": "feed",
+    "operator": "provider"
+   },
+   "codes": {
+    "mode": [
+     [
+      "0|9*",
+      "tram"
+     ],
+     [
+      "1|4*",
+      "subway"
+     ],
+     [
+      "2|1*",
+      "rail"
+     ],
+     [
+      "3|7*|11|8*",
+      "bus"
+     ],
+     [
+      "4",
+      "ferry"
+     ]
+    ]
+   }
+  }
+ ]
+}

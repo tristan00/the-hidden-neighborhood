@@ -3,16 +3,21 @@ thickness = 0.2
 faces = { step = 0.15, seek = 0.05 }
 
 [colour]
-asphalt = [97, 97, 97]
+asphalt = [68, 70, 74]
 metal = [140, 145, 150]
-tile = [149, 108, 85]
-slate = [85, 85, 89]
+tile = [142, 82, 56]
+slate = [66, 70, 76]
 concrete = [149, 149, 147]
 gravel = [115, 113, 109]
+fibre_cement = [150, 148, 142]
+grass = [92, 120, 70]
+plastic = [170, 172, 166]
+glass = [120, 150, 165]
 unknown = [110, 110, 115]
 
 [form]
 flat = { kind = "flat" }
+sloped = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5, hip_from = 0.0 }
 gabled = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5, hip_from = 1.0 }
 hipped = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5, hip_from = 0.0 }
 pyramidal = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5, hip_from = 0.0, apex = true }
@@ -20,6 +25,8 @@ half-hipped = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.5,
 gambrel = { kind = "ridge", profile = [[0.0, 0.0], [0.3, 0.6], [1.0, 1.0]], ridge = 0.5, hip_from = 1.0 }
 mansard = { kind = "ridge", profile = [[0.0, 0.0], [0.2, 0.75], [1.0, 1.0]], ridge = 0.5, hip_from = 0.0 }
 saltbox = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.35, hip_from = 1.0 }
+double_saltbox = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.35, hip_from = 0.5 }
+quadruple_saltbox = { kind = "ridge", profile = [[0.0, 0.0], [1.0, 1.0]], ridge = 0.35, hip_from = 0.0 }
 round = { kind = "ridge", curve = [2.0, 0.5], segments = 8, ridge = 0.5, hip_from = 1.0 }
 skillion = { kind = "shed", profile = [[0.0, 0.0], [1.0, 1.0]] }
 dome = { kind = "radial", curve = [2.0, 0.5], segments = 8 }

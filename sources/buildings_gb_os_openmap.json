@@ -1,11 +1,7 @@
 {
  "id": "buildings_gb_os_openmap",
- "name": "OS OpenMap Local buildings, woodland and surface water (Great Britain)",
+ "name": "OS OpenMap Local Buildings (Great Britain, Ordnance Survey ArcGIS)",
  "license": "Open Government Licence v3 (Crown copyright and database right, Ordnance Survey)",
- "notes": [
-  "Keyless OS Data Hub downloads API (the remote's crates/area_describer/src/os_openmap.rs, live): the catalogue lists one ESRI shapefile zip per 100 km National Grid square (rows: area, format, url, size, md5); the squares the place touches are found in EPSG:27700 and named by the National Grid letters (the codes table, made from the OS letter scheme: 25 letters without I, 500 km then 100 km squares); members are read in place by HTTP range (/vsizip//vsicurl/, tools/ogr_features.py).",
-  "Building outlines are generalised from OS MasterMap (OpenMap Local product guide): priority 45, below OSM (50), so OSM's outlines win where both map one; woodland and surface water areas as kinds wood and water."
- ],
  "role": "facts",
  "adapter": "features",
  "priority": 45,
@@ -21,181 +17,40 @@
   "GBR"
  ],
  "sample": [
-  52.205,
-  0.119
+  51.59533,
+  -0.03358
  ],
- "tile_zoom": 0,
+ "tile_zoom": 16,
  "params": {
-  "protocol": "ogr",
-  "url": "",
-  "axis": "lonlat",
-  "ogr": {
-   "script": "tools/ogr_features.py",
-   "python": "python",
-   "packages": [
-    [
-     "pyogrio",
-     "pyogrio==0.13.0"
-    ],
-    [
-     "shapely",
-     "shapely>=2.0"
-    ],
-    [
-     "pyproj",
-     "pyproj>=3.6"
-    ]
-   ]
-  },
-  "reproject": {
-   "script": "tools/reproject.py",
-   "python": "python",
-   "packages": [
-    [
-     "pyproj",
-     "pyproj"
-    ]
-   ]
-  },
-  "tiles": {
-   "crs": 27700,
-   "size_m": 100000.0,
-   "codes": {
-    "0,0": "SV",
-    "0,1": "SQ",
-    "0,2": "SL",
-    "0,3": "SF",
-    "0,4": "SA",
-    "0,5": "NV",
-    "0,6": "NQ",
-    "0,7": "NL",
-    "0,8": "NF",
-    "0,9": "NA",
-    "0,10": "HV",
-    "0,11": "HQ",
-    "0,12": "HL",
-    "1,0": "SW",
-    "1,1": "SR",
-    "1,2": "SM",
-    "1,3": "SG",
-    "1,4": "SB",
-    "1,5": "NW",
-    "1,6": "NR",
-    "1,7": "NM",
-    "1,8": "NG",
-    "1,9": "NB",
-    "1,10": "HW",
-    "1,11": "HR",
-    "1,12": "HM",
-    "2,0": "SX",
-    "2,1": "SS",
-    "2,2": "SN",
-    "2,3": "SH",
-    "2,4": "SC",
-    "2,5": "NX",
-    "2,6": "NS",
-    "2,7": "NN",
-    "2,8": "NH",
-    "2,9": "NC",
-    "2,10": "HX",
-    "2,11": "HS",
-    "2,12": "HN",
-    "3,0": "SY",
-    "3,1": "ST",
-    "3,2": "SO",
-    "3,3": "SJ",
-    "3,4": "SD",
-    "3,5": "NY",
-    "3,6": "NT",
-    "3,7": "NO",
-    "3,8": "NJ",
-    "3,9": "ND",
-    "3,10": "HY",
-    "3,11": "HT",
-    "3,12": "HO",
-    "4,0": "SZ",
-    "4,1": "SU",
-    "4,2": "SP",
-    "4,3": "SK",
-    "4,4": "SE",
-    "4,5": "NZ",
-    "4,6": "NU",
-    "4,7": "NP",
-    "4,8": "NK",
-    "4,9": "NE",
-    "4,10": "HZ",
-    "4,11": "HU",
-    "4,12": "HP",
-    "5,0": "TV",
-    "5,1": "TQ",
-    "5,2": "TL",
-    "5,3": "TF",
-    "5,4": "TA",
-    "5,5": "OV",
-    "5,6": "OQ",
-    "5,7": "OL",
-    "5,8": "OF",
-    "5,9": "OA",
-    "5,10": "JV",
-    "5,11": "JQ",
-    "5,12": "JL",
-    "6,0": "TW",
-    "6,1": "TR",
-    "6,2": "TM",
-    "6,3": "TG",
-    "6,4": "TB",
-    "6,5": "OW",
-    "6,6": "OR",
-    "6,7": "OM",
-    "6,8": "OG",
-    "6,9": "OB",
-    "6,10": "JW",
-    "6,11": "JR",
-    "6,12": "JM"
-   },
-   "catalogue": "https://api.os.uk/downloads/v1/products/OpenMapLocal/downloads",
-   "code_field": "area",
-   "url_field": "url",
-   "row_starts": {
-    "format": "ESRI"
-   },
-   "members": [
-    "_Building.shp",
-    "_ImportantBuilding.shp",
-    "_Woodland.shp",
-    "_SurfaceWater_Area.shp"
-   ]
-  }
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/qHLhLQrcvEnxjtPr/arcgis/rest/services/OS_OpenMap_Local_Buildings/FeatureServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ID,FEATCODE&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
  },
  "rules": [
   {
    "match": {
-    "layer": "*_Building.shp|*_ImportantBuilding.shp"
+    "ID": "*"
    },
    "kind": "building",
    "geom": "area",
    "group": "building",
    "attrs": {
-    "register_id": "ID"
-   }
-  },
-  {
-   "match": {
-    "layer": "*_Woodland.shp"
+    "register_id": "ID",
+    "type": "FEATCODE"
    },
-   "kind": "wood",
-   "geom": "area",
-   "attrs": {}
-  },
-  {
-   "match": {
-    "layer": "*_SurfaceWater_Area.shp"
-   },
-   "kind": "water",
-   "geom": "area",
-   "attrs": {},
-   "set": {
-    "type": "water"
+   "codes": {
+    "type": [
+     [
+      "15018",
+      "greenhouse"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
    }
   }
  ]

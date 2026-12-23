@@ -1,0 +1,49 @@
+{
+ "id": "trees_il_moag",
+ "name": "Israel Ministry of Agriculture Heritage Trees",
+ "license": "Israel Ministry of Agriculture and Rural Development Open Data",
+ "notes": [
+  "National heritage and notable trees (MOAG_Heritage_Trees/FeatureServer/0) with species, trunk diameter (StemDiameter), and perimeter (StemPerimeter)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   29.45,
+   34.2,
+   33.35,
+   35.9
+  ]
+ ],
+ "countries": [
+  "ISR"
+ ],
+ "sample": [
+  32.08137,
+  34.7791
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services3.arcgis.com/Fqk0gVrfcnumlR5m/arcgis/rest/services/MOAG_Heritage_Trees/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,TreeSpecies,StemDiameter,StemPerimeter&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "TreeSpecies",
+    "dbh": "StemDiameter",
+    "circumference": "StemPerimeter",
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

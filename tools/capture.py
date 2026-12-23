@@ -117,7 +117,7 @@ def corners(m, out):
 
 def studio(out, kinds=None):
     s = D["studio"]
-    all_kinds = list(tomllib.loads((ROOT / "defs/render/figures_kinds.toml").read_text(encoding="utf-8"))["kind"])
+    all_kinds = sorted(p.stem for p in (ROOT / "assets/models/figures").glob("*.glb"))
     kinds = kinds or all_kinds
     d = Path(out) / "studio"
     d.mkdir(parents=True, exist_ok=True)

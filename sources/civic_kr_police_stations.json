@@ -1,0 +1,48 @@
+{
+ "id": "civic_kr_police_stations",
+ "name": "Korea Police Stations (KNPA / Esri Korea)",
+ "license": "Korea Open Government License (Esri Korea)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   33.0,
+   124.5,
+   38.7,
+   131.9
+  ]
+ ],
+ "countries": [
+  "KOR"
+ ],
+ "sample": [
+  37.31827,
+  126.84114
+ ],
+ "radius_m": 1200.0,
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.esrikr.com/arcgis/rest/services/Hosted/KR_PoliceStation/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "objectid": "*"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "set": {
+    "type": "police"
+   },
+   "attrs": {
+    "name": "name",
+    "register_id": "objectid"
+   }
+  }
+ ]
+}

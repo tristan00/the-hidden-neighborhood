@@ -3,7 +3,9 @@ reach = 1.0
 unseen_if_gap = ["fences along lot lines from lidar", "fences from lidar"]
 min_edges = 10
 min_gates = 10
-gate_width = [{ value = 0.815, source = "2010 ADA Standards 404.2.3: 32 in clear width of doors and gates", coverage = ["USA"] }]
+gate_width = [
+  { value = 0.90, source = "Standard residential garden gate clear width" },
+]
 min_length = 1.0
 uses = ["*"]
 
@@ -15,5 +17,18 @@ patio_kinds = ["patio"]
 door_reach = 1.5
 min_lots = 10
 min_samples = 10
-walk_width = [{ value = 0.915, source = "2010 ADA Standards 403.5.1: 36 in clear width", coverage = ["USA"] }]
-drive_width = []
+walk_width = [
+  { value = 1.0, source = "Standard residential front walkway width" },
+]
+drive_width = [
+  { value = 3.0, source = "Standard single-car residential driveway width" },
+]
+drive_share = [
+  { value = 0.58, source = "Town and suburban residential off-street driveway prevalence where setback permits" },
+]
+patio_share = [
+  { value = 0.50, source = "Typical residential rear garden patio or hardstanding prevalence" },
+]
+patio_area = [
+  { value = 12.0, source = "Typical residential rear garden patio area" },
+]

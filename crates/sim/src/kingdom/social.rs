@@ -113,18 +113,20 @@ pub fn human_descriptor(role: &str, idx: usize, seed: u64) -> String {
     let h = idx.wrapping_add((seed.wrapping_mul(11400714819323198485) >> 32) as usize);
     match role {
         "child" => if h % 2 == 0 { "a child nearby" } else { "a child" }.into(),
-        "senior" => if h % 2 == 0 { "an older neighbor" } else { "an elderly passerby" }.into(),
+        "senior" => if h % 2 == 0 { "an older neighbour" } else { "an elderly passerby" }.into(),
         "student" => if h % 2 == 0 { "a student" } else { "a young passerby" }.into(),
+        "jogger" => "a jogger".into(),
+        "shopper" => if h % 2 == 0 { "a shopper" } else { "a local" }.into(),
         "visitor" => match h % 3 {
             0 => "a passerby",
-            1 => "a jogger",
+            1 => "a stroller",
             _ => "a walker",
         }
         .into(),
         _ => match h % 3 {
-            0 => "a neighbor",
-            1 => "a passerby",
-            _ => "a jogger",
+            0 => "a neighbour",
+            1 => "a resident",
+            _ => "a neighbour",
         }
         .into(),
     }
@@ -206,10 +208,26 @@ pub fn can_join(sim: &Sim, i: usize, k: usize) -> bool {
     if k >= sim.kingdoms.len() || sim.agents[i].body.t.person || sim.agents[i].kingdom == Some(k) {
         return false;
     }
-    if is_exiled(sim, k) {
+    if is_exiled(sim, k) || cred_of(sim, k) < def().join_cred {
         return false;
     }
-    cred_of(sim, k) >= def().join_cred
+    if Some(i) == sim.player {
+        if !sim.is_kingdom_discovered(k) {
+            return false;
+        }
+        let did_favour = sim.completed_kingdom_quests.contains(&k);
+        let pid = sim.agents[i].id;
+        let d = def();
+        let trusted_leader = sim.agents.iter().any(|o| {
+            o.kingdom == Some(k)
+                && matches!(o.rank, Rank::Ruler | Rank::Warden)
+                && trust_of(o, pid) >= d.greet_trust
+        });
+        if !did_favour && !trusted_leader {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn award_cred(sim: &mut Sim, k: usize, delta: i32) {
@@ -261,6 +279,19 @@ pub fn sync_player_rank(sim: &mut Sim, p: usize, k: usize) {
     }
 }
 
+fn drop_from_campaigns(sim: &mut Sim, i: usize, drop_if: impl Fn(&super::Campaign) -> bool) {
+    let aid = sim.agents[i].id;
+    let is_player = Some(i) == sim.player;
+    for c in &mut sim.campaigns {
+        if drop_if(c) {
+            c.members.retain(|&id| id != aid);
+            if is_player {
+                c.player_joined = false;
+            }
+        }
+    }
+}
+
 pub fn join_kingdom(sim: &mut Sim, i: usize, k: usize) -> bool {
     if !can_join(sim, i, k) {
         return false;
@@ -272,7 +303,22 @@ pub fn join_kingdom(sim: &mut Sim, i: usize, k: usize) -> bool {
     }
     sim.agents[i].kingdom = Some(k);
     sim.agents[i].rank = Rank::Member;
-    let mut dens: Vec<usize> = sim.layer.kingdoms[k].seat.into_iter().collect();
+    let mut dens: Vec<usize> = Vec::new();
+    let mut joined_home_den = false;
+    if Some(i) == sim.player {
+        if let Some(hd) = sim.player_home_den {
+            if hd < sim.den_owners.len() {
+                sim.den_owners[hd] = Some(k);
+                joined_home_den = true;
+            }
+            dens.push(hd);
+        }
+    }
+    if let Some(seat) = sim.layer.kingdoms[k].seat {
+        if !dens.contains(&seat) {
+            dens.push(seat);
+        }
+    }
     for di in 0..sim.layer.dens.len() {
         if !dens.contains(&di) && super::den_owner(sim, di) == Some(k) {
             dens.push(di);
@@ -280,10 +326,14 @@ pub fn join_kingdom(sim: &mut Sim, i: usize, k: usize) -> bool {
     }
     sim.agents[i].den = dens.first().copied();
     sim.agents[i].dens = dens;
+    if joined_home_den {
+        sim.recompute_territory();
+    }
     sim.agents[i].prestige = (initial_prestige(&sim.agents[i]) / 2 + cred_of(sim, k)).max(6);
     if let Some(rid) = sim.kingdoms[k].ruler {
         adjust_trust(sim, rid as usize, sim.agents[i].id, def().greet_trust_gain);
     }
+    drop_from_campaigns(sim, i, |c| c.attacker != k);
     let aname = sim.agents[i].name.clone();
     let kname = name_of(&sim.layer, k).to_string();
     chronicle(
@@ -292,7 +342,63 @@ pub fn join_kingdom(sim: &mut Sim, i: usize, k: usize) -> bool {
         format!("{} {kname} as a Member", crate::act::actor_verb(&aname, "join", "joins")),
     );
     if Some(i) == sim.player {
+        sim.discover_kingdom(k);
+        if let Some(hd) = sim.player_home_den {
+            sim.discover_den(hd);
+        }
         sync_player_rank(sim, i, k);
+        let pid = sim.agents[i].id;
+        let me_p = sim.agents[i].body.p;
+        let me_in = sim.agents[i].body.indoor;
+        let now = sim.now();
+        let mut welcomers: Vec<(f64, usize)> = sim
+            .agents
+            .iter()
+            .enumerate()
+            .filter(|&(j, o)| {
+                j != i
+                    && o.kingdom == Some(k)
+                    && o.present
+                    && !o.sheltered
+                    && o.vitals.health > 0.0
+                    && o.body.indoor == me_in
+            })
+            .map(|(j, o)| (crate::geom::dist(o.body.p, me_p), j))
+            .filter(|&(dist, _)| dist <= 45.0)
+            .collect();
+        welcomers.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for &(_, j) in welcomers.iter().take(4) {
+            adjust_trust(sim, j, pid, def().greet_trust_gain);
+            let op = sim.agents[j].body.p;
+            if crate::geom::dist(me_p, op) > 0.05 && !matches!(sim.agents[j].body.mode, crate::body::Mode::Climb { .. }) {
+                sim.agents[j].body.yaw = crate::geom::yaw_of(crate::geom::sub(me_p, op));
+            }
+            sim.agents[j].mind.react = Some(crate::mind::Reaction {
+                does: "greet".into(),
+                at: pid,
+                until: now + 10.0,
+            });
+        }
+        sim.push_interaction_event(crate::world::InteractionEvent {
+            tick: sim.clock.tick,
+            kind: crate::world::InteractionKind::KingdomDiscovered,
+            actor_id: pid,
+            target_id: sim.kingdoms[k].ruler,
+            den_idx: sim.layer.kingdoms[k].seat,
+            kingdom: Some(k),
+            trust_before: 0.0,
+            trust_after: 1.0,
+            posture: "gathers close in warm welcome".into(),
+            cue: "chatter".into(),
+            subtitle: format!("Welcome to {kname}! Nearby members gather to greet you."),
+        });
+        let giver = welcomers
+            .iter()
+            .find(|&&(_, j)| matches!(sim.agents[j].rank, Rank::Ruler | Rank::Warden))
+            .or(welcomers.first())
+            .map(|&(_, j)| j);
+        let gift = def().gift.join.clone();
+        super::gift_material(sim, giver, Some(k), &gift, &kname);
     }
     true
 }
@@ -302,11 +408,26 @@ pub fn leave_kingdom(sim: &mut Sim, i: usize) -> bool {
     let was_ruler = sim.kingdoms.get(k).and_then(|s| s.ruler) == Some(sim.agents[i].id);
     sim.agents[i].kingdom = None;
     sim.agents[i].rank = Rank::Independent;
-    sim.agents[i].den = None;
-    sim.agents[i].dens.clear();
+    let kept_home = if Some(i) == sim.player { sim.player_home_den } else { None };
+    if let Some(hd) = kept_home {
+        let mut flipped = false;
+        if sim.den_owners.get(hd).copied().flatten() == Some(k) {
+            sim.den_owners[hd] = None;
+            flipped = true;
+        }
+        sim.agents[i].den = Some(hd);
+        sim.agents[i].dens = vec![hd];
+        if flipped {
+            sim.recompute_territory();
+        }
+    } else {
+        sim.agents[i].den = None;
+        sim.agents[i].dens.clear();
+    }
     if Some(i) == sim.player && k < sim.cred.len() {
         sim.cred[k] = (sim.cred[k] - 4).max(0);
     }
+    drop_from_campaigns(sim, i, |c| c.attacker == k);
     let aname = sim.agents[i].name.clone();
     let kname = name_of(&sim.layer, k).to_string();
     chronicle(
@@ -332,8 +453,22 @@ pub fn exile_from(sim: &mut Sim, i: usize, k: usize) {
     let culprit_p = sim.agents[i].body.p;
     sim.agents[i].kingdom = None;
     sim.agents[i].rank = Rank::Independent;
-    sim.agents[i].den = None;
-    sim.agents[i].dens.clear();
+    let kept_home = if Some(i) == sim.player { sim.player_home_den } else { None };
+    if let Some(hd) = kept_home {
+        let mut flipped = false;
+        if sim.den_owners.get(hd).copied().flatten() == Some(k) {
+            sim.den_owners[hd] = None;
+            flipped = true;
+        }
+        sim.agents[i].den = Some(hd);
+        sim.agents[i].dens = vec![hd];
+        if flipped {
+            sim.recompute_territory();
+        }
+    } else {
+        sim.agents[i].den = None;
+        sim.agents[i].dens.clear();
+    }
     if Some(i) == sim.player {
         if k < sim.cred.len() {
             sim.cred[k] = -def().join_cred;
@@ -341,10 +476,11 @@ pub fn exile_from(sim: &mut Sim, i: usize, k: usize) {
         if k < sim.exiled_until.len() {
             sim.exiled_until[k] = sim.now() + def().exile_hours * crate::clock::Clock::hour_secs();
         }
-        if sim.active_quest.as_ref().is_some_and(|q| q.kingdom == k) {
+        if sim.active_quest.as_ref().is_some_and(|q| q.kingdom == Some(k)) {
             sim.active_quest = None;
         }
     }
+    drop_from_campaigns(sim, i, |c| c.attacker == k);
     let r2 = def().rally_m * def().rally_m;
     let kin: Vec<usize> = (0..sim.agents.len())
         .filter(|&j| {
@@ -415,8 +551,13 @@ pub fn check_succession(sim: &mut Sim, k: usize) {
             .filter(|a| a.vitals.health > 0.0 && a.kingdom == Some(k))
             .map(|a| (id as usize, a.prestige))
     });
+    let player_idx = sim.player;
     let best = (0..sim.agents.len())
-        .filter(|&i| sim.agents[i].kingdom == Some(k) && sim.agents[i].vitals.health > 0.0 && (sim.agents[i].has_mind || Some(i) == sim.player))
+        .filter(|&i| {
+            sim.agents[i].kingdom == Some(k)
+                && sim.agents[i].vitals.health > 0.0
+                && (sim.agents[i].has_mind || (Some(i) == player_idx && (cur.is_none() || cred_of(sim, k) >= def().ruler_cred)))
+        })
         .max_by(|&a, &b| sim.agents[a].prestige.cmp(&sim.agents[b].prestige).then(b.cmp(&a)));
     let Some(cand) = best else {
         if let Some(st) = sim.kingdoms.get_mut(k) {
@@ -426,6 +567,7 @@ pub fn check_succession(sim: &mut Sim, k: usize) {
     };
     let should_replace = match cur {
         None => true,
+        Some((cur_idx, _)) if Some(cur_idx) == player_idx => false,
         Some((cur_idx, cur_p)) if cur_idx != cand => sim.agents[cand].prestige >= cur_p + def().succession_margin,
         _ => false,
     };

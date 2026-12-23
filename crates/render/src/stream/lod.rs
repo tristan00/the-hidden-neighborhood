@@ -20,7 +20,12 @@ pub fn cluster(m: &Mesh, sky: &[f32], cell: f64) -> (Mesh, Vec<f32>) {
         }
         let (e1, e2) = ([q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]], [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]]);
         let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
-        if n == [0.0; 3] {
+        let n2 = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+        if n2 <= 1e-12 {
+            continue;
+        }
+        let orig = m.normals[v[0]];
+        if n[0] * orig[0] + n[1] * orig[1] + n[2] * orig[2] <= 0.0 {
             continue;
         }
         for (k, &i) in v.iter().enumerate() {

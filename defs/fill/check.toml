@@ -3,4 +3,4 @@ door_depth = 1.5
 door_side = 0.455
 object_radius = 0.25
 cell = 10.0
-keep_clear = ["walk", "driveway"]
+keep_clear = ["walk", "driveway", "parking_bay", "parking_lane", "asphalt", "turning_head", "concrete_road", "concrete", "patio", "deck"]

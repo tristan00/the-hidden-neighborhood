@@ -84,9 +84,10 @@ pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result
             let path = cache.join("img").join(format!("{}.jpg", p.id));
             net::cached_bytes(&path, || net::get(&p.url))?;
             let out = cache.join("img").join(format!("{}_known_{}.jpg", p.id, net::hash8(&format!("{dy} {dp} {hf} {:?} {:?}", p.tilt, crop.size))));
-            if !out.exists() {
+            if !net::is_fresh(&out, net::Ttl::Derived) {
                 let pano = image::open(&path).with_context(|| p.id.clone())?.to_rgb8();
                 crop_pano(&pano, dy, p.tilt.unwrap_or_default(), dp, hf, crop.size[0], crop.size[1]).save(&out)?;
+                net::mark_refreshed(&out);
             }
             let rig = p.azimuth.unwrap_or(0.0);
             Ok(Case { id: p.id.clone(), truth_heading: (rig + dy).rem_euclid(map::units::DEG_TURN), truth_pitch: dp, truth_hfov: hf, rig, travel: *travel, across: *across, img: out })
@@ -108,11 +109,11 @@ pub fn measure(lat: f64, lon: f64, half: f64, out: &Path, label: &str) -> Result
             let rgb = image::open(&c.img).ok()?.to_rgb8();
             let (w, h) = (rgb.width() as usize, rgb.height() as usize);
             let raw = std::fs::read(seg).ok()?;
-            let g: Vec<u8> = raw.iter().map(|&x| *class_group.get(x as usize).unwrap_or(&crate::view::UNKNOWN)).collect();
+            let g: Vec<u8> = raw.iter().map(|&x| *class_group.get(x as usize).unwrap_or(&super::UNKNOWN)).collect();
             let ew = d.pose.edge_width as usize;
             let eh = (h * ew / w).max(1);
             let small = super::score::resize(&g, w, h, ew, eh);
-            let road: Vec<bool> = small.iter().map(|&x| x != crate::view::UNKNOWN && road_g[x as usize]).collect();
+            let road: Vec<bool> = small.iter().map(|&x| x != super::UNKNOWN && road_g[x as usize]).collect();
             let grey = image::imageops::grayscale(&image::imageops::resize(&rgb, ew as u32, eh as u32, image::imageops::FilterType::Triangle));
             let cues = |meta: Option<f64>| Cues { stated: None, travel: c.travel, meta_hfov: meta, level: false, road: &road, grey: &grey, w: ew, h: eh };
             let with = pose(&cues(Some(c.truth_hfov)), &d.pose);

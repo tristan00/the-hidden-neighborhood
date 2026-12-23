@@ -12,6 +12,8 @@ use bevy::prelude::*;
 use bevy::text::FontSource;
 use bevy::ui::UiGlobalTransform;
 use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -52,17 +54,6 @@ pub fn title_case(raw: &str) -> String {
     }
 }
 
-pub fn format_species_parens(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let (Some(open), Some(close)) = (trimmed.find('('), trimmed.find(')')) {
-        if close > open + 1 {
-            let inside = title_case(&trimmed[open + 1..close]);
-            return format!("{}({}){}", &trimmed[..open], inside, &trimmed[close + 1..]);
-        }
-    }
-    trimmed.to_string()
-}
-
 pub fn format_date(year: i64, day: u32) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let mut m = 0usize;
@@ -79,6 +70,8 @@ pub fn format_date(year: i64, day: u32) -> String {
 pub struct UiFonts {
     pub regular: Handle<Font>,
     pub bold: Handle<Font>,
+    pub mono: Handle<Font>,
+    pub icons: BTreeMap<String, Handle<Image>>,
 }
 
 impl UiFonts {
@@ -89,45 +82,67 @@ impl UiFonts {
     pub fn font_bold(&self, px: f32) -> TextFont {
         TextFont { font: FontSource::Handle(self.bold.clone()), font_size: FontSize::Px(px), ..default() }
     }
+
+    pub fn font_mono(&self, px: f32) -> TextFont {
+        TextFont { font: FontSource::Handle(self.mono.clone()), font_size: FontSize::Px(px), ..default() }
+    }
+
+    pub fn icon(&self, name: &str) -> Option<Handle<Image>> {
+        self.icons.get(name).cloned()
+    }
 }
 
-fn load_first_font(fonts: &mut Assets<Font>, candidates: &[&str]) -> Option<Handle<Font>> {
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            return Some(fonts.add(Font::from_bytes(bytes)));
+fn load_font_file(fonts: &mut Assets<Font>, path: &Path) -> Option<Handle<Font>> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(fonts.add(Font::from_bytes(bytes)))
+}
+
+pub fn load_png_image(path: &Path) -> Option<Image> {
+    let bytes = std::fs::read(path).ok()?;
+    let dyn_img = image::load_from_memory(&bytes).ok()?;
+    let rgba = dyn_img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some(Image::new(
+        bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        rgba.into_raw(),
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::default(),
+    ))
+}
+
+fn load_ui_icons(root: &Path, images: &mut Assets<Image>) -> BTreeMap<String, Handle<Image>> {
+    let mut out = BTreeMap::new();
+    let dir = root.join("assets/ui/icons");
+    let Ok(entries) = std::fs::read_dir(&dir) else { return out };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("png") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if let Some(img) = load_png_image(&path) {
+            out.insert(stem.to_string(), images.add(img));
         }
     }
-    None
+    out
 }
 
 pub fn init_fonts(app: &mut App) {
-    let regular_paths: &[&str] = &[
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-        "/System/Library/Fonts/SFNS.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    ];
-    let bold_paths: &[&str] = &[
-        r"C:\Windows\Fonts\segoeuib.ttf",
-        r"C:\Windows\Fonts\segoeuisl.ttf",
-        r"C:\Windows\Fonts\arialbd.ttf",
-        "/System/Library/Fonts/SFNSBold.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-    ];
-    let ui_fonts = if let Some(mut assets) = app.world_mut().get_resource_mut::<Assets<Font>>() {
-        let reg = load_first_font(&mut assets, regular_paths).unwrap_or_default();
-        let bold = load_first_font(&mut assets, bold_paths).unwrap_or_else(|| reg.clone());
-        UiFonts { regular: reg, bold }
+    let root = map::defs::root();
+    let fonts_dir = root.join("assets/fonts");
+    let icons = if let Some(mut imgs) = app.world_mut().get_resource_mut::<Assets<Image>>() {
+        load_ui_icons(root, &mut imgs)
     } else {
-        UiFonts::default()
+        BTreeMap::new()
+    };
+    let ui_fonts = if let Some(mut assets) = app.world_mut().get_resource_mut::<Assets<Font>>() {
+        let regular = load_font_file(&mut assets, &fonts_dir.join("ui_sans.ttf")).unwrap_or_default();
+        let bold = load_font_file(&mut assets, &fonts_dir.join("ui_bold.ttf")).unwrap_or_else(|| regular.clone());
+        let mono = load_font_file(&mut assets, &fonts_dir.join("mono.ttf")).unwrap_or_else(|| regular.clone());
+        UiFonts { regular, bold, mono, icons }
+    } else {
+        UiFonts { icons, ..default() }
     };
     app.insert_resource(ui_fonts);
 }
@@ -239,6 +254,18 @@ pub fn spawn_keycap(
     (pill_e, text_e)
 }
 
+pub fn spawn_icon(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, name: &str, px: f32, tint: Color) -> Option<Entity> {
+    let img = fonts.icon(name)?;
+    Some(
+        parent
+            .spawn((
+                ImageNode::new(img).with_color(tint),
+                Node { width: Val::Px(px), height: Val::Px(px), flex_shrink: 0.0, ..default() },
+            ))
+            .id(),
+    )
+}
+
 pub fn spawn_close_btn<M: Component>(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, fs: f32, marker: M) {
     parent
         .spawn((
@@ -256,7 +283,9 @@ pub fn spawn_close_btn<M: Component>(parent: &mut ChildSpawnerCommands, fonts: &
             marker,
         ))
         .with_children(|btn| {
-            btn.spawn((Text::new("×"), fonts.font_bold(fs + 1.0), TextColor(COL_MUTED)));
+            if spawn_icon(btn, fonts, "close", 14.0, COL_MUTED).is_none() {
+                btn.spawn((Text::new("×"), fonts.font_bold(fs + 1.0), TextColor(COL_MUTED)));
+            }
         });
 }
 
@@ -278,6 +307,30 @@ pub fn scroll_node(
     sp.y = (sp.y + dy).clamp(0.0, max_y);
 }
 
+pub fn vignette_image(size: u32) -> Image {
+    let n = size.max(16);
+    let nf = n as f32;
+    let mut data = vec![0u8; (n * n * 4) as usize];
+    for j in 0..n {
+        let v = ((j as f32 + 0.5) / nf) * 2.0 - 1.0;
+        for i in 0..n {
+            let u = ((i as f32 + 0.5) / nf) * 2.0 - 1.0;
+            let r = (u * u + v * v).sqrt();
+            let edge = ((r - 0.52) / 0.88).clamp(0.0, 1.0);
+            let a = (edge * edge * (3.0 - 2.0 * edge) * 255.0).round().clamp(0.0, 255.0) as u8;
+            let k = ((j * n + i) * 4) as usize;
+            data[k..k + 4].copy_from_slice(&[255, 255, 255, a]);
+        }
+    }
+    Image::new(
+        bevy::render::render_resource::Extent3d { width: n, height: n, depth_or_array_layers: 1 },
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::default(),
+    )
+}
+
 pub fn card_border(d: &UiDef) -> BorderColor {
     BorderColor::all(Color::srgba_u8(d.border[0], d.border[1], d.border[2], 96))
 }
@@ -287,11 +340,11 @@ pub fn panel_bg(d: &UiDef) -> BackgroundColor {
 }
 
 pub fn modal_bg(d: &UiDef) -> BackgroundColor {
-    BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 238))
+    BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 255))
 }
 
 pub fn scrim_bg() -> BackgroundColor {
-    BackgroundColor(Color::srgba_u8(6, 9, 14, 175))
+    BackgroundColor(Color::srgba_u8(6, 9, 14, 215))
 }
 
 pub fn text_color(d: &UiDef) -> Color {
@@ -315,13 +368,35 @@ pub fn hud_suppressed(
         || play.is_some_and(|p| p.blocking_overlay())
 }
 
-fn scale(settings: Res<settings::Settings>, mut ui: ResMut<UiScale>) {
-    if settings.is_changed() {
+fn scale(
+    mut settings: ResMut<settings::Settings>,
+    mut ui: ResMut<UiScale>,
+    mut quality: Option<ResMut<crate::quality::Graphics>>,
+    mut synced_cli: Local<bool>,
+) {
+    if !*synced_cli {
+        *synced_cli = true;
+        if let Some(q) = quality.as_deref_mut() {
+            if settings.quality_overridden {
+                if settings.quality != *q {
+                    settings.quality = *q;
+                }
+            } else if *q != settings.quality {
+                *q = settings.quality;
+            }
+        }
+    } else if settings.is_changed() {
+        if let Some(q) = quality.as_mut() {
+            q.set_if_neq(settings.quality);
+        }
+    }
+    if settings.is_changed() && ui.0 != settings.ui_scale as f32 {
         ui.0 = settings.ui_scale as f32;
     }
 }
 
 pub fn plugin(app: &mut App) {
+    let playing = in_state(crate::AppState::Playing);
     app.add_plugins(FrameTimeDiagnosticsPlugin::default())
         .init_resource::<hud::Notice>()
         .init_resource::<video::Recording>()
@@ -329,8 +404,17 @@ pub fn plugin(app: &mut App) {
         .init_resource::<hud::Help>()
         .init_resource::<hud::HudVisible>()
         .init_resource::<cutaway::Cutaway>()
-        .add_systems(Startup, (hud::spawn, minimap::spawn))
-        .add_systems(Update, (settings::keys, hud::toggle_help, hud::hint_clicks).chain().before(crate::camera::controls::steer))
+        .add_systems(Startup, hud::spawn_modals)
+        .add_systems(OnEnter(crate::AppState::Playing), (hud::spawn, minimap::spawn))
+        .add_systems(Update, (settings::keys, scale, hud::update_modals).chain())
+        .add_systems(
+            Update,
+            (hud::toggle_help, hud::hint_clicks)
+                .chain()
+                .after(settings::keys)
+                .before(crate::camera::controls::steer)
+                .run_if(playing.clone()),
+        )
         .add_systems(
             Update,
             (
@@ -339,12 +423,11 @@ pub fn plugin(app: &mut App) {
                 marks::keys,
                 video::keys,
                 minimap::settle,
-                cutaway::follow,
-                scale,
             )
-                .after(hud::hint_clicks),
+                .after(hud::hint_clicks)
+                .run_if(playing.clone()),
         )
-        .add_systems(Update, (minimap::follow, hud::update).after(crate::camera::controls::place));
+        .add_systems(Update, (minimap::follow, hud::update, cutaway::follow).after(crate::camera::controls::place).run_if(playing));
 }
 
 pub fn load_settings(d: &Defs) -> anyhow::Result<settings::Settings> {

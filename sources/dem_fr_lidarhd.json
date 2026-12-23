@@ -48,7 +48,8 @@
    "dtm"
   ],
   "pixel_m": 0.5,
-  "max_px": 2048,
+  "max_px": 1024,
+  "answer_s": 35,
   "nodata": -9999.0,
   "max_nodata_share": 0.5
  }

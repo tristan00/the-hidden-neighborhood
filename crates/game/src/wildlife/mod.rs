@@ -2,6 +2,7 @@ pub mod dens;
 pub mod kingdoms;
 pub mod population;
 pub mod presence;
+pub mod shelters;
 
 use crate::body::SpeciesBody;
 use crate::{def, Ctx};
@@ -111,8 +112,28 @@ pub const M2_PER_HA: f64 = 10_000.0;
 
 pub fn run(c: &mut Ctx) -> Result<()> {
     let w = wd()?;
-    presence::run(c, &w)?;
-    dens::run(c, &w)?;
+    let proj = map::proj::Proj::new(c.map.meta.lat, c.map.meta.lon);
+    let claims = sources::fetch_game(&map::defs::root().join("sources"), &proj, c.map.meta.half_size, c.ledger)?;
+    let mut records: BTreeMap<String, u64> = BTreeMap::new();
+    for cl in claims.iter().filter(|cl| cl.kind == "animal_records") {
+        let (Some(name), Some(n)) = (cl.attrs.get("name").and_then(|v| v.as_str()), cl.attrs.get("records").and_then(|v| v.as_u64())) else { continue };
+        *records.entry(name.to_string()).or_default() += n;
+    }
+    let food_kinds = crate::things::food_kinds()?;
+    let food: Vec<map::schema::Pt> = c.layer.things.iter().filter(|t| food_kinds.contains(&t.kind)).map(|t| t.p).collect();
+    let open_buildings = crate::grid::gd()?.open_buildings;
+    let route = c.layer.route.clone();
+    let g = c.grid()?;
+    let seed = c.layer.seed;
+    let ((species, notes), shelters) = rayon::join(
+        || presence::compute(c.map, g, &w, &records, food.len()),
+        || shelters::survey(c.map, g, &route, &w, &food, &open_buildings, seed),
+    );
+    c.layer.species = species;
+    for note in notes {
+        c.note("wildlife", "presence", note);
+    }
+    dens::assign(c, &w, &shelters)?;
     population::run(c, &w)?;
     kingdoms::run(c, &w)?;
     Ok(())

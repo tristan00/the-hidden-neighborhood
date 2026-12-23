@@ -1,0 +1,104 @@
+{
+ "id": "signs_dk_copenhagen",
+ "name": "City of Copenhagen street traffic signs",
+ "license": "Københavns Kommune open data (kk.dk/opendata)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.61,
+   12.44,
+   55.74,
+   12.74
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "sample": [
+  55.7085,
+  12.5687
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=k101:skilte_total&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "status": "Opstillet",
+    "hovedtavle_1": "B11*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "set": {
+    "type": "give_way"
+   },
+   "attrs": {
+    "inscription": "tekst_i_hovedtavle_1",
+    "register_id": "id"
+   }
+  },
+  {
+   "match": {
+    "status": "Opstillet",
+    "hovedtavle_1": "B13*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "set": {
+    "type": "stop"
+   },
+   "attrs": {
+    "inscription": "tekst_i_hovedtavle_1",
+    "register_id": "id"
+   }
+  },
+  {
+   "match": {
+    "status": "Opstillet",
+    "hovedtavle_1": "C55*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "set": {
+    "type": "speed_limit"
+   },
+   "attrs": {
+    "inscription": "tekst_i_hovedtavle_1",
+    "register_id": "id"
+   }
+  },
+  {
+   "match": {
+    "status": "Opstillet",
+    "hovedtavle_1": "E33*|E34*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "set": {
+    "type": "parking"
+   },
+   "attrs": {
+    "inscription": "tekst_i_hovedtavle_1",
+    "register_id": "id"
+   }
+  },
+  {
+   "match": {
+    "status": "Opstillet"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "inscription": "tekst_i_hovedtavle_1|skilte_kode",
+    "register_id": "id"
+   }
+  }
+ ]
+}

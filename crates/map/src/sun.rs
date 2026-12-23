@@ -18,6 +18,10 @@ static D: OnceLock<Def> = OnceLock::new();
 const MIN_PER_DAY: f64 = HOURS_PER_DAY * MIN_PER_HOUR;
 
 pub fn parse_utc(s: &str) -> Option<(i64, u32, f64)> {
+    parse_zoned(s).map(|(y, doy, minutes, _)| (y, doy, minutes))
+}
+
+pub fn parse_zoned(s: &str) -> Option<(i64, u32, f64, f64)> {
     let s = s.trim();
     let (date, time) = s.split_once([' ', 'T'])?;
     let mut d = date.split('-');
@@ -38,7 +42,7 @@ pub fn parse_utc(s: &str) -> Option<(i64, u32, f64)> {
         return None;
     }
     let doy = month_days[..m as usize - 1].iter().sum::<u32>() + day;
-    Some((y, doy, h * MIN_PER_HOUR + mi + sec / MIN_PER_HOUR - offset_min))
+    Some((y, doy, h * MIN_PER_HOUR + mi + sec / MIN_PER_HOUR - offset_min, offset_min))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

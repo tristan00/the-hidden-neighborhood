@@ -33,9 +33,9 @@ pub(crate) fn grid(n: usize, half: f64) -> Vec<P> {
 }
 
 fn kerbs(w: &World, n: usize) -> Vec<P> {
-    let sides: Vec<(Vec<P>, f64)> = w.map.streets.iter().flat_map(|s| {
+    let sides: Vec<(Vec<P>, f64)> = w.area.streets.iter().flat_map(|s| {
         let l: Vec<P> = s.line.iter().map(pt).collect();
-        [(l.clone(), s.half[0]), (l, -s.half[1])]
+        [(l.clone(), s.half[0].unwrap_or(0.0)), (l, -s.half[1].unwrap_or(0.0))]
     }).collect();
     let total: f64 = sides.iter().map(|(l, _)| gx::length(l)).sum();
     if n == 0 || total <= 0.0 {
@@ -57,10 +57,10 @@ fn kerbs(w: &World, n: usize) -> Vec<P> {
 }
 
 pub(crate) fn points(h: &Holdout, withheld: &[Claim], w: &World) -> Value {
-    let map = &w.map;
+    let area = &w.area;
     let ours: Vec<P> = match h.layer.as_str() {
-        "trees" => map.trees.iter().map(|t| pt(&t.p)).collect(),
-        "props" => map.props.iter().filter(|p| matches(Some(&p.kind), &h.kinds)).map(|p| pt(&p.p)).collect(),
+        "trees" => area.trees.iter().map(|t| pt(&t.p)).collect(),
+        "props" => area.props.iter().filter(|p| matches(Some(&p.kind), &h.kinds)).map(|p| pt(&p.p)).collect(),
         _ => vec![],
     };
     let ours: Vec<P> = ours.into_iter().filter(|p| inside(*p, w.half)).collect();
@@ -77,7 +77,7 @@ pub(crate) fn points(h: &Holdout, withheld: &[Claim], w: &World) -> Value {
 }
 
 pub(crate) fn businesses(h: &Holdout, withheld: &[Claim], w: &World) -> Value {
-    let polys = |all: bool| -> Vec<MultiPolygon> { w.map.buildings.iter().filter(|b| all || !b.business.is_empty()).map(|b| gx::poly_of(&b.rings)).collect() };
+    let polys = |all: bool| -> Vec<MultiPolygon> { w.area.buildings.iter().filter(|b| all || !b.business.is_empty()).map(|b| gx::poly_of(&b.rings)).collect() };
     let pts: Vec<P> = withheld.iter().filter_map(|c| c.point()).filter(|p| inside(*p, w.half)).collect();
     let found = |bs: &[MultiPolygon]| pts.iter().filter(|p| bs.iter().any(|b| Euclidean.distance(&geo::Point(**p), b) <= h.reach)).count();
     let (with, all) = (polys(false), polys(true));
@@ -113,7 +113,7 @@ pub(crate) fn lines(h: &Holdout, withheld: &[Claim], w: &World, step: f64) -> Va
     let half = w.half;
     let theirs: Vec<Vec<P>> = withheld.iter().filter_map(|c| c.line().cloned()).collect();
     let ours: Vec<(String, Vec<P>)> = match h.layer.as_str() {
-        "barriers" => w.map.barriers.iter().map(|b| (b.source.clone(), b.line.iter().map(pt).collect())).collect(),
+        "barriers" => w.area.barriers.iter().map(|b| (b.source.clone(), b.line.iter().map(pt).collect())).collect(),
         _ => vec![],
     };
     let all: Vec<Vec<P>> = ours.iter().map(|x| x.1.clone()).collect();
@@ -140,14 +140,14 @@ pub(crate) fn lines(h: &Holdout, withheld: &[Claim], w: &World, step: f64) -> Va
 }
 
 pub(crate) fn lines_on(h: &Holdout, withheld: &[Claim], w: &World, step: f64) -> Value {
-    let map = &w.map;
+    let area = &w.area;
     let half = w.half;
-    let on = gx::union_all(&map.surfaces.iter().filter(|s| matches(Some(&s.kind), &h.layer)).map(|s| gx::poly_of(&s.rings)).collect::<Vec<_>>());
+    let on = gx::union_all(&area.surfaces.iter().filter(|s| matches(Some(&s.kind), &h.layer)).map(|s| gx::poly_of(&s.rings)).collect::<Vec<_>>());
     let grown = if h.reach > 0.0 { geo::Buffer::buffer(&on, h.reach) } else { on };
     let theirs: Vec<Vec<P>> = withheld.iter().filter_map(|c| c.line().cloned()).collect();
     let s = samples(&theirs, step, half);
     let hit = s.iter().filter(|p| grown.contains(&geo::Point(**p))).count();
-    let polys: Vec<(String, MultiPolygon)> = map.surfaces.iter().map(|x| (x.kind.clone(), gx::poly_of(&x.rings))).collect();
+    let polys: Vec<(String, MultiPolygon)> = area.surfaces.iter().map(|x| (x.kind.clone(), gx::poly_of(&x.rings))).collect();
     let mut missed: BTreeMap<String, usize> = BTreeMap::new();
     for p in s.iter().filter(|p| !grown.contains(&geo::Point(**p))) {
         let k = polys.iter().rev().find(|(_, m)| m.contains(&geo::Point(*p))).map(|(k, _)| k.clone()).unwrap_or_else(|| "nothing".into());
@@ -182,7 +182,7 @@ pub(crate) fn buildings(d: &Def, withheld: &[Claim], w: &World) -> Value {
     let sq = square(w.half);
     let clip = |m: &MultiPolygon| gx::clean(m.intersection(&sq));
     let theirs: Vec<MultiPolygon> = withheld.iter().filter_map(|c| c.area().map(clip)).filter(|a| !a.0.is_empty()).collect();
-    let ours: Vec<MultiPolygon> = w.map.buildings.iter().map(|b| clip(&gx::poly_of(&b.rings))).filter(|a| !a.0.is_empty()).collect();
+    let ours: Vec<MultiPolygon> = w.area.buildings.iter().map(|b| clip(&gx::poly_of(&b.rings))).filter(|a| !a.0.is_empty()).collect();
     let blocks: Vec<MultiPolygon> = w.blocks.0.iter().map(|p| clip(&gx::mp(p.clone()))).filter(|a| !a.0.is_empty()).collect();
     let mut r = footprint_scores(d, &theirs, &ours);
     r["compare"] = json!("footprint area: withheld covered by map buildings (found); area of the map buildings on withheld footprints that lies on them (precise); objects matched one to one");
@@ -216,8 +216,8 @@ pub(crate) fn yard(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Resul
             .filter(|m| centred(m, t.min_area))
             .collect();
         let ours: Vec<MultiPolygon> = match t.layer.as_str() {
-            "surfaces" => w.map.surfaces.iter().filter(|s| matches(Some(&s.kind), &t.map_kinds)).map(|s| gx::poly_of(&s.rings)).collect(),
-            "buildings" => w.map.buildings.iter().filter(|b| matches(Some(&b.class), &t.map_kinds)).map(|b| gx::poly_of(&b.rings)).collect(),
+            "surfaces" => w.area.surfaces.iter().filter(|s| matches(Some(&s.kind), &t.map_kinds)).map(|s| gx::poly_of(&s.rings)).collect(),
+            "buildings" => w.area.buildings.iter().filter(|b| b.class.as_deref().is_some_and(|cl| matches(Some(cl), &t.map_kinds))).map(|b| gx::poly_of(&b.rings)).collect(),
             other => anyhow::bail!("defs/verify.toml: holdout {}: objects {}: layer {other} is not surfaces or buildings", h.name, t.name),
         };
         let ours: Vec<MultiPolygon> = ours.into_iter().filter(|m| centred(m, t.min_area)).collect();

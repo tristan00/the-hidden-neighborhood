@@ -1,7 +1,6 @@
 use crate::building::{self, Def as BDef};
-use crate::building_attach;
-use crate::touch;
 use map::claims::{matches, Claim, Geom};
+use map::grid::Mask;
 use map::gx;
 use observe::world::{Bld, World};
 use anyhow::Result;
@@ -10,7 +9,6 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Def {
     classes: String,
     parcel_kind: String,
@@ -18,7 +16,6 @@ struct Def {
     min_unit_width: f64,
     min_fill: f64,
     row_types: String,
-    min_samples: usize,
 }
 
 fn units(foot: &geo::MultiPolygon, cuts: &[geo::MultiPolygon], d: &Def) -> Option<Vec<geo::MultiPolygon>> {
@@ -61,13 +58,6 @@ fn strips_at(foot: &geo::MultiPolygon, cuts: &[f64]) -> Vec<geo::MultiPolygon> {
         .collect()
 }
 
-fn strips(foot: &geo::MultiPolygon, n: usize) -> Vec<geo::MultiPolygon> {
-    let Some((_, _, hl, _)) = gx::obb(foot) else { return vec![] };
-    let w = 2.0 * hl / n as f64;
-    let cuts: Vec<f64> = (1..n).map(|k| -hl + k as f64 * w).collect();
-    strips_at(foot, &cuts)
-}
-
 fn address_strips(foot: &geo::MultiPolygon, addrs: &[(gx::P, String)], min_w: f64) -> Option<Vec<geo::MultiPolygon>> {
     let (c, u, _, _) = gx::obb(foot)?;
     let mut seen: BTreeSet<&str> = BTreeSet::new();
@@ -91,75 +81,115 @@ fn address_strips(foot: &geo::MultiPolygon, addrs: &[(gx::P, String)], min_w: f6
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("building_units")?;
     let bd: BDef = w.def("building")?;
-    let ad: building_attach::Def = w.def("building_attach")?;
     let parcels: Vec<geo::MultiPolygon> = w.facts.get(&d.parcel_kind).iter().filter_map(|c| c.area().cloned()).collect();
     let addresses = w.addresses(false);
-    let t = touch::touching(&w.bld, &ad.touch);
-    let g = touch::groups(&t);
-    let is_house = |b: &Bld| matches(Some(&b.b.class), &ad.house_class) && !matches(b.claim.s("type"), &d.row_types);
-    let mut rows: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
-    for (i, b) in w.bld.iter().enumerate() {
-        if is_house(b) && t[i].keys().any(|&o| is_house(&w.bld[o])) {
-            rows.entry(g[i]).or_default().push(i);
+    let corridors: Vec<geo::MultiPolygon> = [("road", 2.0), ("path", 1.1), ("rail", 3.5)]
+        .into_iter()
+        .flat_map(|(kind, half_w)| {
+            w.facts.get(kind).iter().filter_map(move |c| {
+                if ["bridge", "tunnel", "indoor"].iter().any(|k| c.s(k).is_some_and(|v| !v.eq_ignore_ascii_case("no"))) {
+                    return None;
+                }
+                c.line().map(|l| gx::strip(l, half_w, half_w))
+            })
+        })
+        .collect();
+    let has_giant = w.bld.iter().any(|b| {
+        b.poly.unsigned_area() > 1000.0
+            && building::untyped(&b.claim)
+            && !matches(b.b.class.as_deref(), "commercial|industrial|civic|outbuilding")
+    });
+    let open_ground: Vec<geo::MultiPolygon> = if has_giant {
+        if let Some(cov) = &w.cover {
+            let m = cov.mask(&["grass", "lawn", "bare", "soil", "asphalt", "concrete", "paving", "sand"], &w.bounds, 0.0).shrink(0.5);
+            m.parts().into_iter().filter(|p| p.len() as f64 * m.cell * m.cell >= 12.0).map(|p| Mask::cells_polys(&m, &p, 0.5)).collect()
+        } else {
+            vec![]
         }
-    }
-    let mut widths: Vec<f64> = rows.values().filter(|v| v.len() >= ad.min_row).flatten().filter_map(|&i| gx::obb(&w.bld[i].poly).map(|(.., hs)| 2.0 * hs)).collect();
-    widths.sort_by(|a, b| a.total_cmp(b));
-    let unit_w = (widths.len() >= d.min_samples).then(|| widths[widths.len() / 2]);
-    match unit_w {
-        Some(u) => w.ledger.param("building_units.terrace_width", serde_json::json!(u), true, widths.len()),
-        None => w.ledger.gap("terraced house width", format!("{} houses mapped one by one in rows here, fewer than {}: rows stated whole are not split by width", widths.len(), d.min_samples)),
-    }
-    let (mut by_parcel, mut by_addr, mut by_width, mut made) = (0, 0, 0, 0);
+    } else {
+        vec![]
+    };
+    let (mut by_parcel, mut by_addr, mut made) = (0, 0, 0);
     let mut out: Vec<Bld> = vec![];
     for b in std::mem::take(&mut w.bld) {
         let row = matches(b.claim.s("type"), &d.row_types);
-        let mut split: Option<(Vec<geo::MultiPolygon>, &str)> = None;
-        if matches(Some(&b.b.class), &d.classes) || row {
-            let near: Vec<geo::MultiPolygon> = parcels.iter().filter(|p| p.intersects(&b.poly)).cloned().collect();
-            let fewest = if row { 2 } else { ad.min_row };
-            if near.len() >= fewest {
-                split = units(&b.poly, &near, &d).filter(|u| u.len() >= fewest).map(|u| (u, "split at the parcel lines"));
+        let non_split = matches(b.b.class.as_deref(), "commercial|industrial|civic|outbuilding") || b.claim.s("amenity").is_some() || b.claim.s("shop").is_some();
+        let area0 = b.poly.unsigned_area();
+        let can_carve = !non_split && (building::untyped(&b.claim) || row || matches(b.b.class.as_deref(), &d.classes));
+        let mut seed_polys = vec![b.poly.clone()];
+        if can_carve && area0 > 350.0 {
+            let mut carved = b.poly.clone();
+            let mut changed = false;
+            for cor in &corridors {
+                if carved.intersects(cor) {
+                    carved = gx::clean(gx::minus(&carved, cor));
+                    changed = true;
+                }
             }
-            if split.is_none() && !addresses.is_empty() {
-                if let Some(cuts) = address_strips(&b.poly, &addresses, d.min_unit_width) {
-                    let want = cuts.len();
-                    split = units(&b.poly, &cuts, &d).filter(|u| u.len() == want).map(|u| (u, "split between mapped addresses"));
+            if area0 > 1000.0 && building::untyped(&b.claim) {
+                for op in &open_ground {
+                    if carved.intersects(op) {
+                        carved = gx::clean(gx::minus(&carved, op));
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                let comps: Vec<geo::MultiPolygon> = carved.0.into_iter().map(gx::mp).filter(|p| p.unsigned_area() >= d.min_unit_area).collect();
+                if !comps.is_empty() {
+                    seed_polys = comps;
                 }
             }
         }
-        if split.is_none() && row {
-            if let (Some(u), Some((.., hl, _))) = (unit_w, gx::obb(&b.poly)) {
-                let n = (2.0 * hl / u).round() as usize;
-                if n >= 2 {
-                    split = units(&b.poly, &strips(&b.poly, n), &d).map(|v| (v, "split at the place's terraced house width"));
+        let carved_multi = seed_polys.len() > 1;
+        for (ci, poly) in seed_polys.into_iter().enumerate() {
+            let pa = poly.unsigned_area();
+            let untyped_res = !non_split && building::untyped(&b.claim) && pa > 300.0;
+            let mut split: Option<(Vec<geo::MultiPolygon>, &str)> = None;
+            if matches(b.b.class.as_deref(), &d.classes) || row || untyped_res {
+                let near: Vec<geo::MultiPolygon> = parcels.iter().filter(|p| p.intersects(&poly)).cloned().collect();
+                let fewest = if row || pa > 600.0 { 2 } else { 3 };
+                if near.len() >= fewest {
+                    split = units(&poly, &near, &d).filter(|u| u.len() >= fewest).map(|u| (u, "parcel"));
+                }
+                if split.is_none() && !addresses.is_empty() {
+                    if let Some(cuts) = address_strips(&poly, &addresses, d.min_unit_width) {
+                        let want = cuts.len();
+                        split = units(&poly, &cuts, &d).filter(|u| u.len() == want).map(|u| (u, "address"));
+                    }
                 }
             }
-        }
-        let Some((pieces, how)) = split else {
-            out.push(b);
-            continue;
-        };
-        if how.contains("parcel") {
-            by_parcel += 1;
-        } else if how.contains("address") {
-            by_addr += 1;
-        } else {
-            by_width += 1;
-        }
-        for (k, p) in pieces.into_iter().enumerate() {
-            let c = Claim { fid: format!("{}#{}", b.claim.fid, k), geom: Geom::Area(p), ..b.claim.clone() };
-            if let Some(mut u) = building::make(w, &bd, c) {
-                u.b.inferred.push(format!("footprint: a unit of a row, {how}"));
-                out.push(u);
-                made += 1;
+            let Some((pieces, how)) = split else {
+                if carved_multi {
+                    let c = Claim { fid: format!("{}#c{}", b.claim.fid, ci), geom: Geom::Area(poly), ..b.claim.clone() };
+                    if let Some(mut u) = building::make(w, &bd, c) {
+                        u.b.attr_sources.insert("footprint".into(), "carve".into());
+                        out.push(u);
+                        made += 1;
+                    }
+                } else {
+                    out.push(b.clone());
+                }
+                continue;
+            };
+            if how == "parcel" {
+                by_parcel += 1;
+            } else {
+                by_addr += 1;
+            }
+            for (k, p) in pieces.into_iter().enumerate() {
+                let c = Claim { fid: format!("{}#{}_{}", b.claim.fid, ci, k), geom: Geom::Area(p), ..b.claim.clone() };
+                if let Some(mut u) = building::make(w, &bd, c) {
+                    u.b.attr_sources.insert("footprint".into(), format!("unit_{how}"));
+                    out.push(u);
+                    made += 1;
+                }
             }
         }
     }
     w.bld = out;
-    w.ledger.infer("row footprints split into units at parcel lines", by_parcel);
-    w.ledger.infer("row footprints split into units between mapped addresses", by_addr);
-    w.ledger.infer("whole-terrace footprints split into units by the measured house width", by_width);
-    w.ledger.infer("units made from split rows", made);
+    w.ledger.observe("row footprints split into units at parcel lines", by_parcel);
+    w.ledger.observe("row footprints split into units between mapped addresses", by_addr);
+    w.ledger.observe("units made from split rows", made);
     Ok(())
 }

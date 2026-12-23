@@ -151,6 +151,13 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let nb = if rgb { 3 } else { p.bands.len() };
     let ask = Ask { requests: vec![(tpl, 0, nb)], rgb, bands: p.bands, pixel_m, max_px: p.max_px, nodata: p.nodata, max_nodata_share: p.max_nodata_share, fill_nearest: vec![], fill_max_m: 0.0, difference: None, legend: p.legend };
     let got = window::fetch(m, proj, half, &ask)?;
+    if rgb && m.raster_name() == "ortho" {
+        if let Got::Raster(ref r, _, _) = got {
+            if let Err(why) = map::raster::validate_rgb_ortho(r) {
+                return Ok(Got::Nothing(format!("invalid RGB ortho: {why}")));
+            }
+        }
+    }
     match dated {
         Some(d) => Ok(match got {
             Got::Raster(r, hit, note) => Got::Raster(r, hit, format!("{d}; {note}")),

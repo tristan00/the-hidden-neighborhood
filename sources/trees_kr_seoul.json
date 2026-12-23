@@ -1,0 +1,53 @@
+{
+ "id": "trees_kr_seoul",
+ "name": "Seoul Street Trees (South Korea, 서울시 가로수)",
+ "license": "Korea Open Government License (Seoul Metropolitan Government / Esri Korea)",
+ "notes": [
+  "Hosted/seoul_street_tree/FeatureServer/0 with species (wdpt_nm), DBH cm (bht_dm), height m (tht_hg), crown width m (cb_hg), and asset id."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   37.41,
+   126.76,
+   37.71,
+   127.19
+  ]
+ ],
+ "countries": [
+  "KOR"
+ ],
+ "sample": [
+  37.5831,
+  127.05274
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.esrikr.com/arcgis/rest/services/Hosted/seoul_street_tree/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=sttree_id,wdpt_nm,bht_dm,tht_hg,cb_hg&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "sttree_id": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "register_id": "sttree_id",
+    "species": "wdpt_nm",
+    "dbh": "bht_dm",
+    "height": "tht_hg",
+    "crown": "cb_hg"
+   },
+   "set": {
+    "located_in": "Street"
+   }
+  }
+ ]
+}

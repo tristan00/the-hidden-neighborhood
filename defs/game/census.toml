@@ -1,5 +1,92 @@
 tilt_max = 8.0
 
+[global]
+size = [0.340, 0.330, 0.145, 0.120, 0.065]
+size5 = 5.5
+children = 0.190
+seniors = 0.195
+dogs = 0.25
+cats = 0.24
+cars = [0.22, 0.30]
+roles = { commuter = 0.50, home_worker = 0.12, shift = 0.10, at_home = 0.28 }
+students = 0.48
+student_age = 25
+school = [8.5, 15.0]
+weekend = [6, 7]
+apartment_m2 = 74.0
+names = [
+  { from = 1900, male = ["Alex", "Daniel", "David", "Martin", "Michael", "Peter", "Robert", "Thomas"], female = ["Anna", "Elena", "Laura", "Maria", "Marta", "Patricia", "Sandra", "Sofia"] },
+  { from = 1980, male = ["Adam", "Daniel", "David", "Lucas", "Mark", "Oliver", "Sam", "Thomas"], female = ["Anna", "Clara", "Emma", "Hannah", "Julia", "Laura", "Nora", "Sofia"] },
+  { from = 2010, male = ["Leo", "Liam", "Lucas", "Mateo", "Noah", "Oliver", "Oscar", "Theo"], female = ["Alice", "Aria", "Emma", "Maya", "Mia", "Nora", "Olivia", "Sofia"] },
+]
+dog_names = ["Luna", "Max", "Bella", "Milo", "Charlie", "Rocky", "Coco", "Daisy"]
+cat_names = ["Luna", "Milo", "Simba", "Nala", "Leo", "Cleo", "Felix", "Mimi"]
+
+[regime.dense_urban_singles]
+size = [0.500, 0.300, 0.110, 0.065, 0.025]
+size5 = 5.2
+children = 0.110
+seniors = 0.175
+dogs = 0.15
+cats = 0.24
+cars = [0.50, 0.10]
+roles = { commuter = 0.55, home_worker = 0.16, shift = 0.10, at_home = 0.19 }
+students = 0.58
+student_age = 26
+apartment_m2 = 58.0
+
+[regime.aging_town]
+size = [0.420, 0.360, 0.115, 0.075, 0.030]
+size5 = 5.2
+children = 0.130
+seniors = 0.285
+dogs = 0.22
+cats = 0.25
+cars = [0.24, 0.25]
+roles = { commuter = 0.44, home_worker = 0.10, shift = 0.10, at_home = 0.36 }
+students = 0.40
+student_age = 25
+apartment_m2 = 76.0
+
+[regime.family_suburban]
+size = [0.235, 0.330, 0.195, 0.165, 0.075]
+size5 = 5.5
+children = 0.245
+seniors = 0.150
+dogs = 0.35
+cats = 0.26
+cars = [0.10, 0.50]
+roles = { commuter = 0.54, home_worker = 0.13, shift = 0.09, at_home = 0.24 }
+students = 0.48
+student_age = 25
+apartment_m2 = 96.0
+
+[regime.multi_gen_dense]
+size = [0.210, 0.270, 0.220, 0.180, 0.120]
+size5 = 5.8
+children = 0.230
+seniors = 0.185
+dogs = 0.20
+cats = 0.20
+cars = [0.25, 0.28]
+roles = { commuter = 0.48, home_worker = 0.10, shift = 0.12, at_home = 0.30 }
+students = 0.46
+student_age = 25
+apartment_m2 = 82.0
+
+[regime.mixed_residential]
+size = [0.340, 0.330, 0.145, 0.120, 0.065]
+size5 = 5.5
+children = 0.190
+seniors = 0.195
+dogs = 0.25
+cats = 0.24
+cars = [0.22, 0.30]
+roles = { commuter = 0.50, home_worker = 0.12, shift = 0.10, at_home = 0.28 }
+students = 0.48
+student_age = 25
+apartment_m2 = 74.0
+
 [country.USA]
 size = [0.289, 0.349, 0.150, 0.126, 0.086]
 size5 = 5.6
@@ -176,6 +263,28 @@ names = [
 ]
 dog_names = ["Max", "Bella", "Luna", "Milo", "Pip", "Sam", "Bram", "Guus"]
 cat_names = ["Simba", "Luna", "Milo", "Puk", "Nala", "Tijger", "Loki", "Minoes"]
+
+[country.GBR]
+size = [0.301, 0.340, 0.160, 0.135, 0.064]
+size5 = 5.5
+children = 0.208
+seniors = 0.186
+dogs = 0.31
+cats = 0.26
+cars = [0.235, 0.352]
+roles = { commuter = 0.46, home_worker = 0.18, shift = 0.10, at_home = 0.26 }
+students = 0.48
+student_age = 25
+school = [8.75, 15.25]
+weekend = [6, 7]
+apartment_m2 = 62.0
+names = [
+  { from = 1900, male = ["David", "John", "Michael", "Paul", "Andrew", "Peter", "Stephen", "Mark"], female = ["Susan", "Margaret", "Patricia", "Christine", "Linda", "Julie", "Karen", "Helen"] },
+  { from = 1980, male = ["Christopher", "James", "David", "Daniel", "Michael", "Matthew", "Andrew", "Richard"], female = ["Sarah", "Claire", "Laura", "Emma", "Gemma", "Kelly", "Rebecca", "Nicola"] },
+  { from = 2010, male = ["Oliver", "George", "Noah", "Arthur", "Harry", "Leo", "Jack", "Charlie"], female = ["Olivia", "Amelia", "Isla", "Ava", "Mia", "Ivy", "Lily", "Freya"] },
+]
+dog_names = ["Bella", "Poppy", "Luna", "Teddy", "Milo", "Alfie", "Max", "Daisy"]
+cat_names = ["Luna", "Bella", "Milo", "Willow", "Poppy", "Leo", "Simba", "Nala"]
 
 [ages]
 adult = [18, 64]

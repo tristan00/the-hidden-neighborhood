@@ -1,0 +1,41 @@
+{
+ "id": "lights_us_fl_street_light_inventory",
+ "name": "Street Light Inventory (light, FL)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   25.4349,
+   -80.485,
+   25.975,
+   -80.1194
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/8Pc9XBTAsYuxx9Ny/arcgis/rest/services/StreetLightInventory_gdb/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {}
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  25.74969,
+  -80.26612
+ ]
+}

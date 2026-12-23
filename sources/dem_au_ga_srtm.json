@@ -1,0 +1,61 @@
+{
+ "id": "dem_au_ga_srtm",
+ "name": "Geoscience Australia SRTM 1-second DEM-H (30 m national hydrologically enforced DEM)",
+ "license": "CC BY 4.0 (Geoscience Australia / Digital Earth Australia)",
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": 8,
+ "coverage": [
+  [
+   -44.0,
+   112.9,
+   -10.0,
+   154.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.8451,
+  151.0837
+ ],
+ "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "grid",
+     "crs": 4326,
+     "size": 100.0,
+     "url": "https://dea-public-data.s3.ap-southeast-2.amazonaws.com/projects/elevation/ga_srtm_dem1sv1_0/demh1sv1_0.tif"
+    },
+    "bands": [
+     "dtm"
+    ],
+    "resampling": "bilinear",
+    "nodata": -3.4028234663852886e+38,
+    "max_files": 1
+   }
+  ],
+  "pixel_m": 30.0,
+  "max_px": 1000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ]
+ }
+}

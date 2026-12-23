@@ -1,0 +1,44 @@
+{
+ "id": "street_lights_pl_warsaw",
+ "name": "Warsaw Public Street Lights Latarnie (Poland)",
+ "license": "public open data (Miasto Stoleczne Warszawa)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   52.1,
+   20.85,
+   52.37,
+   21.26
+  ]
+ ],
+ "countries": [
+  "POL"
+ ],
+ "sample": [
+  52.25467,
+  21.05006
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services7.arcgis.com/gpQ1tnydOYYnGpcS/arcgis/rest/services/Latarnie/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ID_LATARNI,NUMER&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "register_id": "ID_LATARNI|OBJECTID",
+    "ref": "NUMER"
+   }
+  }
+ ]
+}

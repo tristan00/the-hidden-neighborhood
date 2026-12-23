@@ -70,12 +70,17 @@ pub fn seg_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<(f64, f64)> {
     Some((tn * inv, un * inv))
 }
 
+#[inline]
+pub(crate) fn crosses_ray(p: Pt, a: Pt, b: Pt) -> bool {
+    (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+}
+
 pub fn inside(p: Pt, ring: &[Pt]) -> bool {
     let mut c = false;
     let n = ring.len();
     for i in 0..n {
         let (a, b) = (ring[i], ring[(i + 1) % n]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+        if crosses_ray(p, a, b) {
             c = !c;
         }
     }

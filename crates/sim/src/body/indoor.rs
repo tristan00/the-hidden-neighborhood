@@ -21,6 +21,8 @@ pub struct Floor {
     cell: f64,
     free: Vec<bool>,
     tight: Vec<bool>,
+    comp: Vec<u16>,
+    pub stairs: Vec<(Pt, Pt, usize)>,
 }
 
 #[derive(PartialEq)]
@@ -43,7 +45,8 @@ impl Floor {
         let rings: Vec<Vec<Pt>> = level.outline.iter().map(|r| geom::open_ring(r)).filter(|r| r.len() >= 3).collect();
         let outer = rings.first()?;
         let (lo, hi) = geom::bbox(outer.iter());
-        let cell = d.cell_m;
+        let area = (hi[0] - lo[0]).max(0.0) * (hi[1] - lo[1]).max(0.0);
+        let cell = d.cell_m.max((area / 16_384.0).sqrt());
         let nx = ((hi[0] - lo[0]) / cell).ceil() as usize + 1;
         let ny = ((hi[1] - lo[1]) / cell).ceil() as usize + 1;
         let len = nx * ny;
@@ -153,27 +156,23 @@ impl Floor {
                 }
             }
         }
+        let mut stairs = Vec::with_capacity(level.stairs.len());
         for s in &level.stairs {
-            let r_free = radius + s.width * 0.5;
-            let r_tight = radius + cell + s.width * 0.5;
-            let i0 = clamp_i(s.from[0].min(s.to[0]) - r_tight);
-            let i1 = clamp_i_hi(s.from[0].max(s.to[0]) + r_tight);
-            let j0 = clamp_j(s.from[1].min(s.to[1]) - r_tight);
-            let j1 = clamp_j_hi(s.from[1].max(s.to[1]) + r_tight);
+            stairs.push((s.from, s.to, s.to_level));
+            let r_free = (s.width * 0.5).max(0.4);
+            let i0 = clamp_i(s.from[0].min(s.to[0]) - r_free);
+            let i1 = clamp_i_hi(s.from[0].max(s.to[0]) + r_free);
+            let j0 = clamp_j(s.from[1].min(s.to[1]) - r_free);
+            let j1 = clamp_j_hi(s.from[1].max(s.to[1]) + r_free);
             for j in j0..=j1 {
                 let y = lo[1] + j as f64 * cell;
                 let row = j * nx;
                 for i in i0..=i1 {
-                    let c = row + i;
-                    if !free[c] {
-                        continue;
-                    }
                     let p = [lo[0] + i as f64 * cell, y];
                     let dist = geom::dist(p, geom::seg_closest(p, s.from, s.to).0);
                     if dist <= r_free {
-                        free[c] = false;
-                    } else if dist <= r_tight {
-                        tight[c] = true;
+                        free[row + i] = true;
+                        tight[row + i] = false;
                     }
                 }
             }
@@ -183,7 +182,45 @@ impl Floor {
                 tight[c] = false;
             }
         }
-        Some(Floor { origin: lo, n: [nx, ny], cell, free, tight })
+        let mut comp = vec![0u16; len];
+        let mut queue: Vec<u32> = Vec::new();
+        let mut next_id = 1u16;
+        for start in 0..len {
+            if !free[start] || comp[start] != 0 {
+                continue;
+            }
+            let id = next_id;
+            if next_id < u16::MAX {
+                next_id += 1;
+            }
+            comp[start] = id;
+            queue.clear();
+            queue.push(start as u32);
+            let mut head = 0usize;
+            while head < queue.len() {
+                let c = queue[head] as usize;
+                head += 1;
+                let j = c / nx;
+                let i = c - j * nx;
+                if i + 1 < nx && free[c + 1] && comp[c + 1] == 0 {
+                    comp[c + 1] = id;
+                    queue.push((c + 1) as u32);
+                }
+                if i > 0 && free[c - 1] && comp[c - 1] == 0 {
+                    comp[c - 1] = id;
+                    queue.push((c - 1) as u32);
+                }
+                if j + 1 < ny && free[c + nx] && comp[c + nx] == 0 {
+                    comp[c + nx] = id;
+                    queue.push((c + nx) as u32);
+                }
+                if j > 0 && free[c - nx] && comp[c - nx] == 0 {
+                    comp[c - nx] = id;
+                    queue.push((c - nx) as u32);
+                }
+            }
+        }
+        Some(Floor { origin: lo, n: [nx, ny], cell, free, tight, comp, stairs })
     }
 
     fn centre(&self, c: usize) -> Pt {
@@ -200,7 +237,23 @@ impl Floor {
         self.cell_at(p).is_some_and(|c| self.free[c])
     }
 
+    pub fn connected(&self, a: Pt, b: Pt) -> bool {
+        let (Some(sa), Some(sb)) = (self.cell_at(a), self.cell_at(b)) else { return false };
+        let ca = self.comp[sa];
+        ca != 0 && ca == self.comp[sb]
+    }
+
     pub fn snap(&self, p: Pt, reach: f64) -> Option<Pt> {
+        if let Some(c) = self.cell_at(p) {
+            if self.free[c] {
+                let q = self.centre(c);
+                let dx = q[0] - p[0];
+                let dy = q[1] - p[1];
+                if dx * dx + dy * dy <= reach * reach {
+                    return Some(q);
+                }
+            }
+        }
         let (i0, i1, j0, j1) = if reach.is_finite() {
             (
                 ((p[0] - reach - self.origin[0]) / self.cell).floor().max(0.0).min((self.n[0] - 1) as f64) as usize,

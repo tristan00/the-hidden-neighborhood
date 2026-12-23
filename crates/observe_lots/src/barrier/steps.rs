@@ -157,5 +157,59 @@ pub(super) fn retaining_walls(w: &World, d: &Steps, blocked: &(dyn Fn(P) -> bool
     };
     let centre = |i: usize, j: usize| P { x: xs[i], y: ys[j] };
     let g = Ground { nx: r.w, ny: r.h, cell: pm, z: &z, centre: &centre };
-    Ok(find(d, &g).into_iter().filter(|s| s.line.iter().all(|p| w.in_bounds(*p))).collect())
+    let built_lots: Vec<&geo::MultiPolygon> = w.lots.iter().filter(|l| !l.rec.buildings.is_empty()).map(|l| &l.poly).collect();
+    let mut built_edges = gx::SegIndex::new();
+    for poly in &built_lots {
+        built_edges.add_mp(poly, 0);
+    }
+    for b in &w.bld {
+        built_edges.add_mp(&b.poly, 0);
+    }
+    let park_polys: Vec<geo::MultiPolygon> = ["landuse", "leisure", "natural"]
+        .into_iter()
+        .flat_map(|k| w.facts.get(k).iter())
+        .filter(|c| {
+            let v = c.s("use").or_else(|| c.s("type")).or_else(|| c.s("leisure")).or_else(|| c.s("natural")).unwrap_or("");
+            matches!(v, "park" | "forest" | "wood" | "woods" | "meadow" | "grass" | "recreation_ground" | "village_green" | "nature_reserve" | "scrub" | "heath" | "wetland" | "garden")
+        })
+        .filter_map(|c| c.area().cloned())
+        .collect();
+    let park_u = gx::union_all(&park_polys);
+    let park_boxes = gx::PolyBoxes::of(&park_u);
+    let built_u = gx::union_all(&built_lots.iter().map(|m| (*m).clone()).collect::<Vec<_>>());
+    let built_boxes = gx::PolyBoxes::of(&built_u);
+    let keep = |s: &Step| -> bool {
+        if !s.line.iter().all(|p| w.in_bounds(*p)) {
+            return false;
+        }
+        let samples = super::own::samples(&s.line, 0.5);
+        if samples.is_empty() {
+            return false;
+        }
+        let near_built = samples.iter().any(|(p, _)| built_boxes.contains_pt(*p) || built_edges.near(*p, 6.0).is_some());
+        if !near_built {
+            return false;
+        }
+        let in_park = samples.iter().filter(|(p, _)| park_boxes.contains_pt(*p)).count();
+        if in_park * 2 >= samples.len() {
+            return false;
+        }
+        if let Some(cov) = w.cover.as_ref() {
+            let mut seen = 0usize;
+            let mut green = 0usize;
+            for (p, _) in &samples {
+                if let Some(cls) = cov.at(*p) {
+                    seen += 1;
+                    if matches!(cls, "grass" | "vegetation" | "tree" | "wood" | "scrub" | "park") {
+                        green += 1;
+                    }
+                }
+            }
+            if seen > 0 && (green as f64 / seen as f64) >= 0.65 {
+                return false;
+            }
+        }
+        true
+    };
+    Ok(find(d, &g).into_iter().filter(keep).collect())
 }

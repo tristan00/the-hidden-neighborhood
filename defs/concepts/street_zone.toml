@@ -8,15 +8,6 @@ node_snap = 0.05
 
 [wall]
 sample = 2.0
-barriers = "wall|retaining_wall|fence|city_wall|hedge|guard_rail|railing|barrier"
-untyped = "barrier"
-reach = 3.0
 
 [bounds]
-tree_kind = "tree"
-parcel_kind = "parcel"
-min_trunks = 3
-reach = 3.0
-min_verge = 0.6
-parcel_share = 0.5
 wall_reach = 45.0

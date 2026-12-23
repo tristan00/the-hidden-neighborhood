@@ -1,0 +1,56 @@
+{
+ "id": "census_ca_statcan_2021_dwellings",
+ "name": "Statistics Canada 2021 Census Private Dwellings by Dissemination Area",
+ "license": "Statistics Canada Open Licence",
+ "role": "evidence",
+ "adapter": "join",
+ "priority": 0,
+ "coverage": [
+  [
+   41.6,
+   -141.1,
+   83.2,
+   -52.6
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  43.68058,
+  -79.41323
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "joins": "census_ca_statcan_2021_da",
+  "key_attr": "area_id",
+  "key": {
+   "form": "text"
+  },
+  "table": {
+   "protocol": "arcgis",
+   "url": "https://services.arcgis.com/wjcPoefzjpzCgffS/arcgis/rest/services/Canadian_Population_and_Dwelling_Counts_2021/FeatureServer/3",
+   "key_field": "DAUID",
+   "batch": 50,
+   "quoted": true,
+   "page": 500,
+   "max_pages": 10
+  },
+  "combine": "first"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "census_area",
+   "geom": "row",
+   "attrs": {
+    "population": "Population2021",
+    "households": "PvtDwelUsualRes2021"
+   },
+   "words": {
+    "population": "@count",
+    "households": "@count"
+   }
+  }
+ ]
+}

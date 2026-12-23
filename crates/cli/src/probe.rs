@@ -24,17 +24,23 @@ pub fn all(args: &[String], root: &Path) -> Result<()> {
     std::fs::create_dir_all(&out)?;
     let mut tsv = String::from("id\tsample\toutcome\tcount\tseconds\tnote\n");
     let mut tally: std::collections::BTreeMap<&str, usize> = Default::default();
+    let mut slow = 0usize;
     for r in &rows {
         *tally.entry(r.outcome).or_default() += 1;
+        if r.secs >= 10.0 {
+            slow += 1;
+        }
         let sample = r.sample.map(|[a, b]| format!("{a},{b}")).unwrap_or_default();
         tsv += &format!("{}\t{sample}\t{}\t{}\t{:.1}\t{}\n", r.id, r.outcome, r.count, r.secs, r.note);
         if r.outcome != "answered" {
             println!("{:<16} {} {}", r.outcome, r.id, r.note);
+        } else if r.secs >= 10.0 {
+            println!("{:<16} {} ({:.1}s) {}", "slow", r.id, r.secs, r.note);
         }
     }
     let name = if blocked { "blocked.tsv" } else if only.is_empty() { "report.tsv" } else { "report_only.tsv" };
     std::fs::write(out.join(name), tsv)?;
-    println!("{} sources: {tally:?}; report in {}", rows.len(), out.join(name).display());
+    println!("{} sources: {tally:?}; slow(>=10s): {slow}; report in {}", rows.len(), out.join(name).display());
     Ok(())
 }
 

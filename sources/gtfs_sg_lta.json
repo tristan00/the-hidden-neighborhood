@@ -1,0 +1,50 @@
+{
+ "id": "gtfs_sg_lta",
+ "name": "Singapore Public Transport GTFS Schedule (LTA / SMRT / SBS)",
+ "license": "Singapore Open Data Licence (Land Transport Authority)",
+ "notes": [
+  "Singapore buses and rail GTFS feed (mdb-1076) across all of Singapore."
+ ],
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.1
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.29812,
+  103.84017
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "mdb-1076",
+    "provider": "LTA / SMRT / SBS Transit",
+    "url": "https://files.mobilitydatabase.org/mdb-1076/latest.zip",
+    "bbox": [
+     1.15,
+     103.6,
+     1.48,
+     104.1
+    ],
+    "countries": [
+     "SG"
+    ]
+   }
+  ],
+  "max_feeds": 1,
+  "max_feed_bytes": 157286400,
+  "max_table_bytes": 400000000,
+  "pad_m": 60.0
+ },
+ "rules_from": "transit_mobilitydatabase"
+}

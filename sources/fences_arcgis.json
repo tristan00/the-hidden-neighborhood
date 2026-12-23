@@ -20,7 +20,9 @@
     "fences",
     "fence",
     "planimetric lines",
-    "walls"
+    "walls",
+    "retaining walls",
+    "retaining wall"
    ],
    "types": [
     "Feature Service",
@@ -35,7 +37,8 @@
    "fence",
    "wall",
    "planimetric",
-   "misc"
+   "misc",
+   "retaining"
   ],
   "fields": {
    "type": [

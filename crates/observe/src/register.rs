@@ -22,6 +22,8 @@ pub(crate) struct RegDef {
     pub(crate) max_shift_m: f64,
     pub(crate) step_m: f64,
     pub(crate) min_gain: f64,
+    #[serde(default)]
+    pub(crate) min_corr: f64,
     pub(crate) coarse_sample_m: f64,
     pub(crate) refine_steps: i64,
 }

@@ -14,6 +14,11 @@ exclude = { raster = "land_cover_flair", band = "class", values = [0.0] }
 rims = "building"
 
 [[from]]
+raster = "vegetation_height"
+band = "height"
+sees_small_trees = true
+
+[[from]]
 raster = "meta_canopy"
 band = "height"
 mask = { raster = "tcd_trees", band = "class", value = 1.0 }

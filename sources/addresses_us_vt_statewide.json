@@ -1,0 +1,47 @@
+{
+ "id": "addresses_us_vt_statewide",
+ "name": "Vermont E911 Site and Structure Address Points (VCGI)",
+ "license": "Public Domain (Vermont Center for Geographic Information)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   42.72,
+   -73.44,
+   45.02,
+   -71.46
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  44.35619,
+  -72.3714
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/BkFxaEFNwHqX3tAw/arcgis/rest/services/FS_VCGI_OPENDATA_Emergency_SiteStructureAddressPoint_point_SP_v1_VIEW/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ESITEID,Add_Number,St_Name,Post_Code&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Add_Number": "*",
+    "St_Name": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "Add_Number",
+    "street": "St_Name",
+    "postcode": "Post_Code",
+    "register_id": "ESITEID"
+   }
+  }
+ ]
+}

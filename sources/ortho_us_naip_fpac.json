@@ -1,0 +1,52 @@
+{
+ "id": "ortho_us_naip_fpac",
+ "name": "USDA NAIP RGB orthophoto fallback (USDA FPAC geo-imagery service)",
+ "license": "public domain",
+ "role": "raster",
+ "provides": "ortho",
+ "adapter": "arcgis_image",
+ "priority": -6,
+ "coverage": [
+  [
+   18.0,
+   -180.0,
+   72.0,
+   -60.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "pixel_type": "U8",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.3,
+  "max_px": 2048,
+  "nodata": 0.0,
+  "max_nodata_share": 0.5,
+  "catalogue": {
+   "where": "Category = 1 AND year_ts IS NOT NULL",
+   "date_field": "QQDATE",
+   "year_field": "year_ts",
+   "pixel_in_name": [
+    "Name",
+    4,
+    0.01
+   ]
+  }
+ },
+ "radius_m": 260.0
+}

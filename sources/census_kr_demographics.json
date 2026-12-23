@@ -44,9 +44,11 @@
     "population": "t_all",
     "persons_0_9": "t0_9",
     "persons_10_19": "t10_19",
+    "persons_60_69": "t60_69",
     "persons_70_79": "t70_79",
     "persons_80_89": "t80_89",
-    "persons_90_99": "t90_99"
+    "persons_90_99": "t90_99",
+    "persons_100_plus": "t100"
    }
   }
  ]

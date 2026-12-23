@@ -1,0 +1,48 @@
+{
+ "id": "bicycle_parking_jp_setagaya",
+ "name": "Setagaya City Bicycle Parking (Tokyo, Japan)",
+ "license": "CC BY 4.0 (Setagaya City)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   35.59,
+   139.58,
+   35.69,
+   139.69
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  35.65774,
+  139.64836
+ ],
+ "radius_m": 800.0,
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services7.arcgis.com/HEXYbKoojU2pCBN0/arcgis/rest/services/14_bicycleParking/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,safield000&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bicycle_parking"
+   },
+   "attrs": {
+    "name": "safield000",
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

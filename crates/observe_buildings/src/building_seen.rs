@@ -74,12 +74,8 @@ struct Rect {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Small {
-    class: String,
     max_aspect: f64,
-    hut_height: [f64; 2],
-    hut_kind: String,
 }
 
 fn split(mask: &Mask, part: &[usize], erode: f64, min_core: f64) -> Vec<Vec<usize>> {
@@ -228,13 +224,29 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
     }
+    for deck in w.facts.get("bridge_area").iter().filter_map(|c| c.area()) {
+        roof.fill(deck, false);
+        corridors.push(deck.clone());
+    }
+    for c in w.facts.get("path") {
+        if ["bridge", "tunnel", "indoor"].iter().any(|k| c.s(k).is_some_and(|v| !v.eq_ignore_ascii_case("no"))) {
+            continue;
+        }
+        if let Some(l) = c.line() {
+            let s = gx::strip(l, 1.25, 1.25);
+            roof.fill(&s, false);
+            corridors.push(s);
+        }
+    }
     let roof = roof.open(d.open_m);
     let streets: Vec<Vec<P>> = w.facts.get(&d.rect.street_kind).iter().filter_map(|c| c.line().cloned()).collect();
     let n_mapped = w.bld.len();
-    let (mut n, mut not_planar, mut not_boxy, mut rect, mut sheds, mut splits) = (0, 0, 0, 0, 0, 0);
+    let (mut n, mut not_planar, mut not_boxy, mut rect, sheds, mut splits) = (0, 0, 0, 0, 0, 0);
     let mut k = 0;
     for part in roof.parts() {
-        let pieces = split(&roof, &part, d.split.erode, d.split.min_core);
+        let part_area = part.len() as f64 * roof.cell * roof.cell;
+        let erode = if part_area > 500.0 { d.split.erode.max(2.0) } else { d.split.erode };
+        let pieces = split(&roof, &part, erode, d.split.min_core);
         splits += pieces.len() - 1;
         for piece in pieces {
             k += 1;
@@ -289,20 +301,15 @@ pub fn run(w: &mut World) -> Result<()> {
                 _ => poly,
             };
             let c = Claim { source: d.source.clone(), unit: d.source.clone(), fid: format!("{k}"), kind: "building".into(), geom: Geom::Area(shape), attrs: Default::default(), priority: i64::MIN, attrs_only: false };
-            let Some(mut b) = building::make(w, &bd, c) else { continue };
-            if b.b.class == d.small.class {
+            let Some(b) = building::make(w, &bd, c) else { continue };
+            if b.poly.unsigned_area() <= 60.0 {
                 let boxy = gx::obb(&b.poly).is_some_and(|(_, _, hl, hs)| hs > 0.0 && hl / hs <= d.small.max_aspect && b.poly.unsigned_area() >= d.rect.min_fill * (2.0 * hl) * (2.0 * hs));
                 if !boxy {
                     not_boxy += 1;
                     continue;
                 }
-                if height.is_some_and(|h| h >= d.small.hut_height[0] && h <= d.small.hut_height[1]) && building::untyped(&b.claim) {
-                    b.b.kind = d.small.hut_kind.clone();
-                    b.b.inferred.push("kind".into());
-                    sheds += 1;
-                }
             }
-            b.b.inferred.push("footprint: seen in the imagery or lidar, no source maps it".into());
+            let _ = &height;
             w.bld.push(b);
             n += 1;
         }
@@ -312,7 +319,7 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("seen roofs left out: planes fitted to the lidar explain too little of them", not_planar);
     w.ledger.observe("seen small roofs left out: not boxy (a car, clutter)", not_boxy);
     w.ledger.observe("seen building outlines drawn as their minimum rectangle", rect);
-    w.ledger.infer("seen small buildings the lidar shows hut-high, typed shed", sheds);
+    let _ = sheds;
     w.ledger.observe("buildings seen in the imagery or lidar that no source maps", n);
     Ok(())
 }

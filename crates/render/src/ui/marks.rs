@@ -39,7 +39,7 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
     let out = dir.0.join(&defs.window.captures);
     let until = time.elapsed_secs_f64() + defs.ui.notice_s;
     if let Err(e) = std::fs::create_dir_all(&out) {
-        *notice = Notice { text: format!("cannot make {}: {e}", out.display()), until };
+        *notice = Notice::warn(format!("cannot make {}: {e}", out.display()), until);
         return;
     }
     let (stem, n) = if mark { ("mark", next(&out, "mark")) } else { ("shot", next(&out, "shot")) };
@@ -54,12 +54,12 @@ pub fn keys(keys: Res<ButtonInput<KeyCode>>, settings: Res<Settings>, help: Opti
         let file = out.join(&defs.ui.marks_file);
         let old = std::fs::read_to_string(&file).unwrap_or_default();
         if let Err(e) = std::fs::write(&file, old + &text) {
-            *notice = Notice { text: format!("mark not saved: {e}"), until };
+            *notice = Notice::warn(format!("mark not saved: {e}"), until);
             return;
         }
     }
     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(png.clone()));
     sound.write(crate::audio::Play::ui("shutter"));
     let short = png.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| png.display().to_string());
-    *notice = Notice { text: format!("Saved {short}"), until };
+    *notice = Notice::ok(format!("Saved {short}"), until);
 }

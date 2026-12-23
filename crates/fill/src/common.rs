@@ -16,6 +16,14 @@ pub fn line(l: &[Pt]) -> Vec<P> {
     l.iter().map(|a| p(*a)).collect()
 }
 
+pub fn carriageways(map: &Map) -> geo::MultiPolygon {
+    let roads: Vec<_> = map.streets.iter()
+        .filter(|s| !s.context && !s.bridge && s.half[0] + s.half[1] > 0.0)
+        .map(|s| gx::strip(&line(&s.line), s.half[0], s.half[1]))
+        .collect();
+    gx::union_all(&roads)
+}
+
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Cited {
@@ -25,31 +33,8 @@ pub struct Cited {
     pub coverage: Vec<String>,
 }
 
-impl Cited {
-    pub fn covers(&self, country: Option<&str>) -> bool {
-        self.coverage.is_empty()
-            || country.is_some_and(|c| {
-                self.coverage.iter().any(|x| match x.strip_prefix('@') {
-                    Some(g) => groups().get(g).is_some_and(|l| l.iter().any(|y| y == c)),
-                    None => x == c,
-                })
-            })
-    }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-struct Coverage {
-    group: BTreeMap<String, Vec<String>>,
-}
-
-fn groups() -> &'static BTreeMap<String, Vec<String>> {
-    static G: std::sync::OnceLock<BTreeMap<String, Vec<String>>> = std::sync::OnceLock::new();
-    G.get_or_init(|| map::defs::load::<Coverage>("fill/coverage").map(|c| c.group).unwrap_or_default())
-}
-
-pub fn cited<'a>(c: &Ctx, list: &'a [Cited]) -> Option<&'a Cited> {
-    list.iter().find(|d| d.covers(c.country.as_deref())).or(list.first())
+pub fn cited<'a>(_c: &Ctx, list: &'a [Cited]) -> Option<&'a Cited> {
+    list.iter().find(|d| d.coverage.is_empty())
 }
 
 pub fn num(v: &toml::Value) -> Option<f64> {
@@ -59,9 +44,12 @@ pub fn num(v: &toml::Value) -> Option<f64> {
 pub fn measured_or(c: &mut Ctx, path: &str, measured: Option<f64>, samples: usize, min_samples: usize, defaults: &[Cited]) -> Option<f64> {
     if let Some(v) = measured.filter(|_| samples >= min_samples) {
         c.ledger.param(path, serde_json::json!(v), true, samples);
+        c.ledger.record_path("fill", path, None);
         return Some(v);
     }
     let d = cited(c, defaults).and_then(|d| num(&d.value).map(|v| (v, d.source.clone())))?;
+    let reason = "global_default";
+    c.ledger.record_path("fill", path, Some(reason));
     c.ledger.param(path, serde_json::json!({ "value": d.0, "source": d.1 }), false, samples);
     Some(d.0)
 }
@@ -108,15 +96,6 @@ impl Dist {
         let i = self.q.pick(&w)?;
         Some(keys[i].clone())
     }
-}
-
-pub fn median(mut v: Vec<f64>) -> Option<f64> {
-    if v.is_empty() {
-        return None;
-    }
-    v.sort_by(f64::total_cmp);
-    let n = v.len();
-    Some(if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) * 0.5 })
 }
 
 pub fn outer(b: &Building) -> Vec<P> {
@@ -288,4 +267,66 @@ pub fn rect(c: P, dir: P, w: f64, d: f64) -> Vec<[f64; 2]> {
 
 pub fn yaw(d: P) -> f64 {
     d.x.atan2(d.y)
+}
+
+pub fn is_hard_surface(kind: &str) -> bool {
+    matches!(kind, "patio" | "deck" | "walk" | "driveway" | "apron" | "tree_pit" | "paving" | "concrete")
+}
+
+pub fn subtract_soft_surfaces(m: &mut Map, cut: &geo::MultiPolygon) {
+    use geo::{BoundingRect, Intersects};
+    if cut.0.is_empty() {
+        return;
+    }
+    let Some(cbb) = cut.bounding_rect() else { return };
+    for s in &mut m.surfaces {
+        if !matches!(s.kind.as_str(), "lawn" | "grass" | "verge") || s.rings.is_empty() {
+            continue;
+        }
+        let poly = gx::poly_of(&s.rings);
+        let Some(sbb) = poly.bounding_rect() else { continue };
+        if sbb.max().x < cbb.min().x || cbb.max().x < sbb.min().x || sbb.max().y < cbb.min().y || cbb.max().y < sbb.min().y {
+            continue;
+        }
+        if !poly.intersects(cut) {
+            continue;
+        }
+        let rem = gx::clean(gx::minus(&poly, cut));
+        s.rings = gx::rings_of(&rem);
+    }
+    m.surfaces.retain(|s| !s.rings.is_empty());
+}
+
+pub fn raised_lift_at(m: &Map, q: P) -> f64 {
+    let pt = geo::Point(q);
+    m.surfaces
+        .iter()
+        .filter(|s| s.lift > 0.0 && matches!(s.kind.as_str(), "walk" | "concrete" | "paving" | "sett" | "grass" | "verge"))
+        .filter(|s| geo::Contains::contains(&gx::poly_of(&s.rings), &pt))
+        .map(|s| s.lift)
+        .fold(0.0f64, f64::max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::ledger::Ledger;
+
+    #[test]
+    fn cited_never_falls_back_to_first_country_without_global_default() {
+        let mut map = Map::default();
+        let mut ledger = Ledger::default();
+        let c = Ctx { map: &mut map, area: None, ledger: &mut ledger, country: Some("EST".into()) };
+        let gated_only = vec![
+            Cited { value: toml::Value::Float(1.0), source: "USA rule".into(), coverage: vec!["USA".into()] },
+            Cited { value: toml::Value::Float(2.0), source: "FRA rule".into(), coverage: vec!["FRA".into()] },
+        ];
+        assert!(cited(&c, &gated_only).is_none());
+
+        let with_default = vec![
+            Cited { value: toml::Value::Float(1.0), source: "USA rule".into(), coverage: vec!["USA".into()] },
+            Cited { value: toml::Value::Float(3.0), source: "Global neutral".into(), coverage: vec![] },
+        ];
+        assert_eq!(cited(&c, &with_default).map(|d| d.source.as_str()), Some("Global neutral"));
+    }
 }

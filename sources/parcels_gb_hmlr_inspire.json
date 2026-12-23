@@ -51,7 +51,19 @@
   "areas": {
    "url": "https://use-land-property-data.service.gov.uk/datasets/inspire/download/{area}.zip",
    "space": "_",
-   "member": "Land_Registry_Cadastral_Parcels.gml"
+   "member": "Land_Registry_Cadastral_Parcels.gml",
+   "local_cache": true,
+   "lookup_url": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Local_Authority_Districts_December_2023_Boundaries_UK_BFC/FeatureServer/0/query?where=1%3D1&geometry={lon},{lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=LAD23NM&returnGeometry=false&f=json",
+   "lookup_field": "LAD23NM",
+   "variants": [
+    "London_Borough_of_{area}",
+    "Royal_Borough_of_{area}",
+    "City_of_{area}",
+    "City_and_County_of_{area}",
+    "{area}_Borough_Council",
+    "{area}_District_Council",
+    "{area}_Council"
+   ]
   }
  },
  "rules": [

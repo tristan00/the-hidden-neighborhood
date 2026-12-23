@@ -1,0 +1,45 @@
+{
+ "id": "traffic_ca_edmonton",
+ "name": "City of Edmonton Average Annual Weekday Traffic Volumes",
+ "license": "City of Edmonton Open Data Licence",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   53.39,
+   -113.72,
+   53.72,
+   -113.27
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  53.52535,
+  -113.42305
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.edmonton.ca/resource/b58q-nxjr.geojson?$where=intersects(geometry_point,'POLYGON(({w}%20{s},{e}%20{s},{e}%20{n},{w}%20{n},{w}%20{s}))')&$order=:id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "average_daily_volume": "*"
+   },
+   "kind": "traffic_count",
+   "geom": "point",
+   "attrs": {
+    "aadt": "average_daily_volume",
+    "road": "site_name",
+    "year": "year"
+   }
+  }
+ ]
+}

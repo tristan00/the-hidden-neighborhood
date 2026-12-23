@@ -10,7 +10,11 @@ use std::io::{BufRead, Write};
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
-    Stage { spec: Spec },
+    Stage {
+        spec: Spec,
+        #[serde(default)]
+        preset: Option<String>,
+    },
     Step {
         #[serde(default = "one")]
         ticks: usize,
@@ -51,7 +55,10 @@ pub fn due(presses: &[Press], start: f64, now: f64, next: &mut usize) -> Vec<Com
     out
 }
 
-fn stage(map: &Map, layer: &GameLayer, spec: Spec) -> Result<(Sim, Value)> {
+fn stage(map: &Map, layer: &GameLayer, mut spec: Spec, preset: Option<String>) -> Result<(Sim, Value)> {
+    if let Some(p) = preset {
+        spec.preset = Some(p);
+    }
     let s = Sim::new(map.clone(), layer.clone(), spec)?;
     let v = json!({"ok": true, "t": s.now(), "bodies": s.agents.len()});
     Ok((s, v))
@@ -84,6 +91,7 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
                         "ruler": crate::kingdom::ruler_of(sim, k).map(|r| format!("{} ({})", r.name, r.body.t.kind)),
                         "members": kg.members,
                         "stash": st.stash,
+                        "fortified": st.fortified,
                         "cred": crate::kingdom::cred_of(sim, k),
                         "standoffs": st.standoffs,
                         "skirmishes": st.skirmishes,
@@ -97,11 +105,25 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
             let turf = i.map(|i| crate::kingdom::turf_label(sim, sim.agents[i].body.p, sim.agents[i].kingdom));
             let chronicle: Vec<&crate::kingdom::ChronicleEntry> = sim.chronicle.iter().rev().take(super::def().journal_tail).collect();
             let sheltered = sim.agents.iter().filter(|a| a.den.is_some() && a.sheltered).count();
+            let vacant_dens = (0..sim.layer.dens.len()).filter(|&d| crate::kingdom::is_vacant_den(sim, d)).count();
+            let skills = i.map(|pi| {
+                let s = &sim.agents[pi].skills;
+                let mut m = serde_json::Map::new();
+                for sk in crate::skills::Skill::ALL {
+                    m.insert(sk.key().to_string(), json!({"value": s.get(sk), "cap": s.cap(sk)}));
+                }
+                Value::Object(m)
+            });
             json!({
                 "ok": true,
                 "t": sim.now(),
                 "player": i,
+                "gender": i.map(|i| sim.agents[i].gender.as_str()),
                 "rank": i.map(|i| sim.agents[i].rank.name()),
+                "party_group": i.map(|i| crate::kingdom::band_group_of(sim, i).name()),
+                "skills": skills,
+                "player_home_den": sim.player_home_den,
+                "vacant_dens": vacant_dens,
                 "place": i.map(|i| act::place(sim, i)),
                 "kingdom": i.and_then(|i| sim.agents[i].kingdom).map(|k| crate::kingdom::name_of(&sim.layer, k)),
                 "turf": turf,
@@ -109,7 +131,8 @@ fn on_run(sim: &mut Sim, r: Request) -> Result<Value> {
                 "slots": slots,
                 "kingdoms": kingdoms,
                 "campaigns": sim.campaigns,
-                "border_shifts": sim.border_shifts.len(),
+                "dens_captured": sim.dens_captured,
+                "territory_rev": sim.territory_rev,
                 "active_quest": sim.active_quest,
                 "water_sources": sim.water_things.len() + sim.solids.water.len(),
                 "active_tracks": sim.tracks.len(),
@@ -132,7 +155,7 @@ pub fn serve(map: &Map, layer: &GameLayer, input: impl BufRead, mut out: impl Wr
         }
         let reply = match serde_json::from_str::<Request>(&line) {
             Err(e) => json!({"ok": false, "error": format!("bad request: {e}")}),
-            Ok(Request::Stage { spec }) => match stage(map, layer, spec) {
+            Ok(Request::Stage { spec, preset }) => match stage(map, layer, spec, preset) {
                 Ok((s, v)) => {
                     sim = Some(s);
                     v

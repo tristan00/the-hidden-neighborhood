@@ -1,0 +1,56 @@
+{
+ "id": "buildings_ca_montreal",
+ "name": "Ville de Montreal Batiments 2D",
+ "license": "CC BY 4.0 (Ville de Montreal)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   45.4,
+   -73.98,
+   45.71,
+   -73.47
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  45.53792,
+  -73.63864
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "ogr",
+  "url": "https://donnees.montreal.ca/dataset/fab160ae-c81d-46f8-8f92-4a01c10d4390/resource/5e8e9981-8677-42a6-874b-7568b3384af1/download/batiments_2d_2016_arrondissements.zip",
+  "member": "CARTO_BAT_TOIT.gpkg",
+  "local_cache": true,
+  "axis": "lonlat",
+  "ogr": {
+   "script": "tools/ogr_features.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyogrio",
+     "pyogrio==0.13.0"
+    ],
+    [
+     "shapely",
+     "shapely>=2.0"
+    ],
+    [
+     "pyproj",
+     "pyproj>=3.6"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area"
+  }
+ ]
+}

@@ -1,0 +1,49 @@
+{
+ "id": "addresses_au_qld",
+ "name": "Queensland Property Address points (QSpatial)",
+ "license": "CC BY 4.0 (State of Queensland)",
+ "notes": [
+  "QSpatial PlanningCadastre/LandParcelPropertyFramework/MapServer/0 address points."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -29.2,
+   137.9,
+   -9.0,
+   153.6
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -27.48849,
+  152.99107
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=address_pid,street_number,unit_number,street_full&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "address_pid": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "register_id": "address_pid",
+    "housenumber": "street_number",
+    "unit": "unit_number",
+    "street": "street_full"
+   }
+  }
+ ]
+}

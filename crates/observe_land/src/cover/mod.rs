@@ -39,10 +39,11 @@ pub fn use_areas(w: &World, rules: &[UseRule]) -> Vec<(String, MultiPolygon)> {
     out.into_iter().map(|x| (x.1, x.2)).collect()
 }
 
-pub fn surface_of_use(w: &mut World, kind: &str, m: &MultiPolygon, lot: Option<usize>, inferred: bool, source: &str, area_use: &str) {
-    let n = w.map.surfaces.len();
-    w.surface(kind, m, lot, inferred, source);
-    for s in &mut w.map.surfaces[n..] {
-        s.area_use = area_use.to_string();
+pub fn surface_of_use(w: &mut World, kind: &str, m: &MultiPolygon, lot: Option<usize>, source: &str, area_use: &str) {
+    let n = w.area.surfaces.len();
+    w.surface(kind, m, lot, source);
+    let u = (!area_use.is_empty()).then(|| area_use.to_string());
+    for s in &mut w.area.surfaces[n..] {
+        s.area_use = u.clone();
     }
 }

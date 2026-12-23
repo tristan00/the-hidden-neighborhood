@@ -1,0 +1,49 @@
+{
+ "id": "buildings_tw_taipei",
+ "name": "Taipei City Building Footprints with Floors and Area (Taiwan)",
+ "license": "Taipei City Open Data (via ArcGIS FeatureServer)",
+ "notes": [
+  "Taipei City merged building footprints (building/FeatureServer/3) with total floor count (TotFloor -> levels) and gross floor area (SumArea -> floor_area)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   24.96,
+   121.45,
+   25.2,
+   121.68
+  ]
+ ],
+ "countries": [
+  "TWN"
+ ],
+ "sample": [
+  25.11066,
+  121.5289
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services6.arcgis.com/gDvgvk6tNkAnOdO4/arcgis/rest/services/building/FeatureServer/3/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,TaxNo,TotFloor,SumArea&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "TotFloor",
+    "floor_area": "SumArea",
+    "register_id": "TaxNo"
+   }
+  }
+ ]
+}

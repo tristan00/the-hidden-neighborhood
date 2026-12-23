@@ -1,100 +1,88 @@
 [material]
-ground = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
-curb = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, puddles = true }
-marking = { roughness = 0.78, metallic = 0.0, reflectance = 0.42, texture = "grain", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
-rail = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
-bridge = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true, puddles = true }
-wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
-roof = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
-door = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
-window = { roughness = 0.06, metallic = 0.0, reflectance = 0.72, wet = false, snow = false, solid = true }
-sign = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 12.0 }
-lamp = { roughness = 0.25, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 80.0 }
-signal = { roughness = 0.1, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 30.0 }
-bark = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "bark", wet = true, snow = false, solid = true }
-foliage = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaves", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/oval" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_oval", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/lobed" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_lobed", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/heart" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_heart", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/palmate" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_palmate", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/wedge" = { roughness = 0.82, metallic = 0.0, reflectance = 0.26, texture = "leaf_wedge", wet = false, snow = true, solid = false, look = "foliage" }
-"foliage/needle" = { roughness = 0.78, metallic = 0.0, reflectance = 0.28, texture = "leaf_needle", wet = false, snow = true, solid = false, look = "foliage" }
-barrier = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
-gate = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+ground = { roughness = 0.92, metallic = 0.0, reflectance = 0.45, texture = "grass", wet = true, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false }
+curb = { roughness = 0.86, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, anti_tile = true, puddles = true }
+marking = { roughness = 0.78, metallic = 0.0, reflectance = 0.42, wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
+rail = { roughness = 0.32, metallic = 0.92, reflectance = 0.5, wet = false, snow = false, solid = true }
+bridge = { roughness = 0.86, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true, anti_tile = true, puddles = true }
+wall = { roughness = 0.88, metallic = 0.0, reflectance = 0.5, texture = "plaster", wet = true, snow = false, solid = true, anti_tile = true }
+roof = { roughness = 0.84, metallic = 0.0, reflectance = 0.5, texture = "roof_shingle", wet = true, snow = true, solid = true, anti_tile = true }
+door = { roughness = 0.48, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+window = { roughness = 0.05, metallic = 0.0, reflectance = 0.80, wet = false, snow = false, solid = true, cast_shadows = false }
+sign = { roughness = 0.38, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 4.0 }
+lamp = { roughness = 0.25, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 24.0 }
+signal = { roughness = 0.1, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true, glow = 12.0 }
+bark = { roughness = 0.92, metallic = 0.0, reflectance = 0.45, texture = "bark", wet = true, snow = false, solid = true, anti_tile = true }
+sward = { roughness = 0.87, metallic = 0.0, reflectance = 0.19, wet = true, snow = true, solid = false, look = "foliage" }
+foliage = { roughness = 0.78, metallic = 0.0, reflectance = 0.26, wet = false, snow = true, solid = false, look = "foliage" }
+"foliage/oval" = { roughness = 0.78, metallic = 0.0, reflectance = 0.26, wet = false, snow = true, solid = false, look = "foliage" }
+barrier = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true, anti_tile = true }
+gate = { roughness = 0.48, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
 prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
-wire = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false }
-plinth = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
-frame = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
-trim = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
-glass = { roughness = 0.05, metallic = 0.0, reflectance = 0.72, wet = false, snow = false, solid = true, look = "rooms" }
-"glass/clear" = { roughness = 0.04, metallic = 0.0, reflectance = 0.80, wet = false, snow = false, solid = true, alpha = 0.26 }
-asphalt = { roughness = 0.92, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false, puddles = true }
-paving = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "flags", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
-concrete = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
-sett = { roughness = 0.75, metallic = 0.0, reflectance = 0.5, texture = "setts", wet = true, snow = true, solid = false, cast_shadows = false, puddles = true }
-gravel = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
-soil = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
-mulch = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "chips", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
-litter = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "litter", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
-grass = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grass", wet = false, snow = true, solid = false, triplanar = true, cast_shadows = false }
+wire = { roughness = 0.45, metallic = 0.2, reflectance = 0.5, wet = false, snow = false, solid = false, cast_shadows = false }
+plinth = { roughness = 0.86, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = false, solid = true, anti_tile = true }
+frame = { roughness = 0.42, metallic = 0.10, reflectance = 0.52, wet = false, snow = false, solid = true, cast_shadows = false }
+trim = { roughness = 0.52, metallic = 0.0, reflectance = 0.48, wet = false, snow = false, solid = true, cast_shadows = false }
+glass = { roughness = 0.04, metallic = 0.0, reflectance = 0.80, wet = false, snow = false, solid = true, look = "rooms", cast_shadows = false }
+"glass/clear" = { roughness = 0.03, metallic = 0.0, reflectance = 0.88, wet = false, snow = false, solid = true, alpha = 0.14, cast_shadows = false }
+asphalt = { roughness = 0.84, metallic = 0.0, reflectance = 0.5, texture = "asphalt", wet = true, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false, puddles = true }
+paving = { roughness = 0.80, metallic = 0.0, reflectance = 0.5, texture = "paving", wet = true, snow = true, solid = false, anti_tile = true, cast_shadows = false, puddles = true }
+concrete = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false, puddles = true }
+sidewalk = { roughness = 0.84, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false, puddles = true }
+sett = { roughness = 0.78, metallic = 0.0, reflectance = 0.5, texture = "paving", wet = true, snow = true, solid = false, anti_tile = true, cast_shadows = false, puddles = true }
+gravel = { roughness = 0.94, metallic = 0.0, reflectance = 0.45, texture = "soil", wet = true, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false }
+soil = { roughness = 0.95, metallic = 0.0, reflectance = 0.45, texture = "soil", wet = true, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false }
+mulch = { roughness = 0.94, metallic = 0.0, reflectance = 0.45, texture = "soil", wet = true, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false }
+litter = { roughness = 0.90, metallic = 0.0, reflectance = 0.45, texture = "soil", wet = true, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false }
+moss = { roughness = 0.92, metallic = 0.0, reflectance = 0.35, texture = "grass", wet = false, snow = false, solid = false, cast_shadows = false }
+grass = { roughness = 0.84, metallic = 0.0, reflectance = 0.42, texture = "grass", wet = false, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false }
 water = { roughness = 0.05, metallic = 0.0, reflectance = 0.353, wet = false, snow = false, solid = false, look = "water", cast_shadows = false }
 "water/pool" = { roughness = 0.05, metallic = 0.0, reflectance = 0.353, wet = false, snow = false, solid = false, look = "clear_water", cast_shadows = false }
-deck = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = true, solid = true }
-track = { roughness = 0.35, metallic = 1.0, reflectance = 0.5, wet = false, snow = false, solid = false }
-sleeper = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false }
-ballast = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = false, triplanar = true, cast_shadows = false }
-vehicle = { roughness = 0.22, metallic = 0.2, reflectance = 0.6, wet = true, snow = true, solid = true }
-fabric = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, wet = true, snow = false, solid = true }
-floor = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
-"floor/wood" = { roughness = 0.45, metallic = 0.0, reflectance = 0.5, texture = "floorboards", wet = false, snow = false, solid = true }
-"floor/boards" = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "floorboards", wet = false, snow = false, solid = true }
-"floor/tile" = { roughness = 0.3, metallic = 0.0, reflectance = 0.5, texture = "floor_tile", wet = false, snow = false, solid = true }
-"floor/carpet" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "carpet", wet = false, snow = false, solid = true }
-"floor/vinyl" = { roughness = 0.4, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = false, snow = false, solid = true }
-"floor/concrete" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = false, snow = false, solid = true }
-"floor/earth" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "soil", wet = false, snow = false, solid = true }
-"floor/unknown" = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = false, snow = false, solid = true }
-"inner_wall/tile" = { roughness = 0.2, metallic = 0.0, reflectance = 0.5, texture = "wall_tile", wet = false, snow = false, solid = true }
-inner_wall = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "render", wet = false, snow = false, solid = true }
-stair = { roughness = 0.6, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
+"water/stream" = { roughness = 0.06, metallic = 0.0, reflectance = 0.44, wet = false, snow = false, solid = false, alpha = 0.54, look = "stream_water", cast_shadows = false }
+deck = { roughness = 0.70, metallic = 0.0, reflectance = 0.5, texture = "siding", wet = true, snow = true, solid = true, anti_tile = true }
+track = { roughness = 0.35, metallic = 0.92, reflectance = 0.5, wet = false, snow = false, solid = false }
+sleeper = { roughness = 0.90, metallic = 0.0, reflectance = 0.45, texture = "wood_floor", wet = true, snow = true, solid = false, anti_tile = true }
+ballast = { roughness = 0.95, metallic = 0.0, reflectance = 0.45, texture = "soil", wet = true, snow = true, solid = false, triplanar = true, anti_tile = true, cast_shadows = false }
+fabric = { roughness = 0.88, metallic = 0.0, reflectance = 0.45, texture = "carpet", wet = true, snow = false, solid = true }
+floor = { roughness = 0.68, metallic = 0.0, reflectance = 0.5, texture = "wood_floor", wet = false, snow = false, solid = true, cast_shadows = false }
+"floor/wood" = { roughness = 0.62, metallic = 0.0, reflectance = 0.5, texture = "wood_floor", wet = false, snow = false, solid = true, cast_shadows = false }
+"floor/boards" = { roughness = 0.68, metallic = 0.0, reflectance = 0.5, texture = "wood_floor", wet = false, snow = false, solid = true, cast_shadows = false }
+"floor/tile" = { roughness = 0.32, metallic = 0.0, reflectance = 0.5, texture = "paving", wet = false, snow = false, solid = true, cast_shadows = false }
+"floor/carpet" = { roughness = 0.95, metallic = 0.0, reflectance = 0.45, texture = "carpet", wet = false, snow = false, solid = true, cast_shadows = false }
+"floor/vinyl" = { roughness = 0.40, metallic = 0.0, reflectance = 0.5, texture = "plaster", wet = false, snow = false, solid = true, cast_shadows = false }
+"floor/concrete" = { roughness = 0.82, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = false, snow = false, solid = true, cast_shadows = false }
+"floor/earth" = { roughness = 0.95, metallic = 0.0, reflectance = 0.45, texture = "soil", wet = false, snow = false, solid = true, cast_shadows = false }
+"floor/unknown" = { roughness = 0.66, metallic = 0.0, reflectance = 0.5, texture = "wood_floor", wet = false, snow = false, solid = true, cast_shadows = false }
+"inner_wall/tile" = { roughness = 0.24, metallic = 0.0, reflectance = 0.5, texture = "paving", wet = false, snow = false, solid = true, cast_shadows = false }
+inner_wall = { roughness = 0.88, metallic = 0.0, reflectance = 0.5, texture = "paint", wet = false, snow = false, solid = true, cast_shadows = false }
+stair = { roughness = 0.66, metallic = 0.0, reflectance = 0.5, texture = "wood_floor", wet = false, snow = false, solid = true, cast_shadows = false }
 "wall/brick" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "brick", wet = true, snow = false, solid = true }
-"wall/stone" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "ashlar", wet = true, snow = false, solid = true }
-"wall/brick/english" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "brick_english", wet = true, snow = false, solid = true }
-"wall/stone/rubble" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "rubble", wet = true, snow = false, solid = true }
-"wall/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = false, solid = true }
-"wall/plaster" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "render", wet = true, snow = false, solid = true }
-"wall/wood" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = false, solid = true }
-"wall/siding" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "weatherboard", wet = true, snow = false, solid = true }
-"wall/glass" = { roughness = 0.05, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = true }
-"wall/metal" = { roughness = 0.44, metallic = 0.25, reflectance = 0.55, texture = "standing_seam", wet = true, snow = false, solid = true }
-"wall/unknown" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = false, solid = true }
-"roof/tile" = { roughness = 0.7, metallic = 0.0, reflectance = 0.5, texture = "roof_tile", wet = true, snow = true, solid = true }
-"roof/slate" = { roughness = 0.55, metallic = 0.0, reflectance = 0.5, texture = "slate", wet = true, snow = true, solid = true }
-"roof/asphalt" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "shingle", wet = true, snow = true, solid = true, puddles = true }
-"roof/metal" = { roughness = 0.46, metallic = 0.32, reflectance = 0.55, texture = "standing_seam", wet = true, snow = true, solid = true }
-"roof/concrete" = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true, puddles = true }
-"roof/gravel" = { roughness = 0.95, metallic = 0.0, reflectance = 0.5, texture = "gravel", wet = true, snow = true, solid = true }
-"roof/unknown" = { roughness = 0.8, metallic = 0.0, reflectance = 0.5, texture = "grain", wet = true, snow = true, solid = true }
-figure_skin = { roughness = 0.54, metallic = 0.0, reflectance = 0.36, texture = "skin", wet = false, snow = false, solid = false }
-figure_hair = { roughness = 0.62, metallic = 0.0, reflectance = 0.42, texture = "hair", wet = false, snow = false, solid = false }
-figure_eye = { roughness = 0.05, metallic = 0.0, reflectance = 0.45, texture = "iris", wet = false, snow = false, solid = false }
-figure_fur = { roughness = 0.84, metallic = 0.0, reflectance = 0.40, texture = "fur", wet = false, snow = false, solid = false }
-figure_feather = { roughness = 0.80, metallic = 0.0, reflectance = 0.42, texture = "feather", wet = false, snow = false, solid = false }
-figure_cloth = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "weave", wet = true, snow = false, solid = false }
-"figure_skin/aged" = { roughness = 0.5, metallic = 0.0, reflectance = 0.42, texture = "skin_aged", wet = false, snow = false, solid = false }
-"figure_cloth/stripes" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "stripes", wet = true, snow = false, solid = false }
-"figure_cloth/check" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "check", wet = true, snow = false, solid = false }
-"figure_cloth/dots" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "dots", wet = true, snow = false, solid = false }
-figure_knit = { roughness = 0.9, metallic = 0.0, reflectance = 0.5, texture = "knit", wet = true, snow = false, solid = false }
-figure_leather = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, texture = "crease", wet = true, snow = false, solid = false }
-figure_prop = { roughness = 0.5, metallic = 0.0, reflectance = 0.5, wet = false, snow = false, solid = false }
+"wall/stone" = { roughness = 0.82, metallic = 0.0, reflectance = 0.5, texture = "stone", wet = true, snow = false, solid = true, anti_tile = true }
+"wall/brick/english" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "brick", wet = true, snow = false, solid = true }
+"wall/stone/rubble" = { roughness = 0.85, metallic = 0.0, reflectance = 0.5, texture = "stone", wet = true, snow = false, solid = true, anti_tile = true }
+"wall/concrete" = { roughness = 0.88, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = false, solid = true, anti_tile = true }
+"wall/plaster" = { roughness = 0.88, metallic = 0.0, reflectance = 0.5, texture = "plaster", wet = true, snow = false, solid = true, anti_tile = true }
+"wall/wood" = { roughness = 0.72, metallic = 0.0, reflectance = 0.5, texture = "siding", wet = true, snow = false, solid = true, anti_tile = true }
+"wall/siding" = { roughness = 0.72, metallic = 0.0, reflectance = 0.5, texture = "siding", wet = true, snow = false, solid = true, anti_tile = true }
+"wall/glass" = { roughness = 0.05, metallic = 0.0, reflectance = 0.65, wet = false, snow = false, solid = true, look = "rooms", cast_shadows = false }
+"wall/metal" = { roughness = 0.36, metallic = 0.42, reflectance = 0.62, texture = "siding", wet = true, snow = false, solid = true, anti_tile = true }
+"wall/copper" = { roughness = 0.36, metallic = 0.55, reflectance = 0.62, texture = "siding", wet = true, snow = false, solid = true, anti_tile = true }
+"wall/porcelain_stoneware" = { roughness = 0.3, metallic = 0.0, reflectance = 0.5, texture = "paving", wet = true, snow = false, solid = true, anti_tile = true }
+"wall/unknown" = { roughness = 0.88, metallic = 0.0, reflectance = 0.5, texture = "plaster", wet = true, snow = false, solid = true, anti_tile = true }
+"roof/tile" = { roughness = 0.72, metallic = 0.0, reflectance = 0.5, texture = "roof_tile", wet = true, snow = true, solid = true, anti_tile = true }
+"roof/slate" = { roughness = 0.58, metallic = 0.0, reflectance = 0.5, texture = "roof_slate", wet = true, snow = true, solid = true, anti_tile = true }
+"roof/asphalt" = { roughness = 0.88, metallic = 0.0, reflectance = 0.5, texture = "roof_shingle", wet = true, snow = true, solid = true, anti_tile = true, puddles = true }
+"roof/metal" = { roughness = 0.44, metallic = 0.38, reflectance = 0.58, texture = "siding", wet = true, snow = true, solid = true, anti_tile = true }
+"roof/concrete" = { roughness = 0.88, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true, anti_tile = true, puddles = true }
+"roof/gravel" = { roughness = 0.94, metallic = 0.0, reflectance = 0.45, texture = "soil", wet = true, snow = true, solid = true, anti_tile = true }
+"roof/fibre_cement" = { roughness = 0.86, metallic = 0.0, reflectance = 0.5, texture = "concrete", wet = true, snow = true, solid = true, anti_tile = true }
+"roof/grass" = { roughness = 0.93, metallic = 0.0, reflectance = 0.3, texture = "grass", wet = true, snow = true, solid = true, anti_tile = true }
+"roof/plastic" = { roughness = 0.45, metallic = 0.0, reflectance = 0.5, wet = true, snow = true, solid = true }
+"roof/glass" = { roughness = 0.05, metallic = 0.0, reflectance = 0.65, wet = false, snow = true, solid = true, cast_shadows = false }
+"roof/unknown" = { roughness = 0.84, metallic = 0.0, reflectance = 0.5, texture = "roof_shingle", wet = true, snow = true, solid = true, anti_tile = true }
 unlit = { roughness = 1.0, metallic = 0.0, reflectance = 0.0, wet = false, snow = false, solid = false, look = "unlit", cast_shadows = false }
 
 [bake]
-hollow_reach = 0.03
-hollow_directions = 8
-hollow_steps = 6
-anisotropy = 16
+anisotropy = 8
 alpha_cutoff = 0.5
 
 [sheet]
@@ -104,297 +92,71 @@ patch = 2.0
 spacing = [3.0, 5.0]
 pitch = -30.0
 
-[texture.grain]
-tile = [2.4, 2.4]
-pixels = 512
-layer = [
-    { kind = "noise", size = 0.65, octaves = 4, tone = 0.14, relief = 0.0075, rough = 0.09 },
-    { kind = "noise", size = 0.07, octaves = 3, tone = 0.10, relief = 0.0030, rough = 0.07 },
-]
-
 [texture.brick]
-tile = [0.9, 0.9]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.225, 0.075], joint = [0.01, 0.01], offset = 0.5, spread = 0.15, joint_tone = 0.78, relief = 0.006, bevel = 0.002, rough = [0.85, 0.95] },
-    { kind = "noise", size = 0.05, octaves = 3, tone = 0.11, relief = 0.001, rough = 0.05 },
-]
+tile = [1.8, 1.8]
 
-[texture.brick_english]
-tile = [0.9, 0.9]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.225, 0.075], joint = [0.01, 0.01], offset = 0.0, odd = 0.1125, spread = 0.15, joint_tone = 0.78, relief = 0.006, bevel = 0.002, rough = [0.85, 0.95] },
-    { kind = "noise", size = 0.05, octaves = 3, tone = 0.11, relief = 0.001, rough = 0.05 },
-]
-
-[texture.rubble]
-tile = [1.5, 1.5]
-pixels = 512
-layer = [
-    { kind = "cells", per_m = 4.0, jitter = 0.9, joint = 0.025, share = 1.0, spread = 0.18, joint_tone = 0.75, relief = 0.012, rough = [0.8, 0.95] },
-    { kind = "noise", size = 0.1, octaves = 4, tone = 0.1, relief = 0.001, rough = 0.06 },
-]
-
-[texture.floorboards]
-tile = [2.4, 1.12]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [1.2, 0.14], joint = [0.001, 0.001], offset = 0.33, spread = 0.1, joint_tone = 0.7, relief = 0.0005, bevel = 0.0005, rough = [0.45, 0.7] },
-    { kind = "noise", size = 0.08, octaves = 4, tone = 0.06, relief = 0.0002, rough = 0.03 },
-]
-
-[texture.floor_tile]
-tile = [1.2, 1.2]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.3, 0.3], joint = [0.003, 0.003], offset = 0.0, spread = 0.03, joint_tone = 0.75, relief = 0.0008, bevel = 0.001, rough = [0.3, 0.8] },
-]
-
-[texture.wall_tile]
-tile = [0.6, 0.6]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.15, 0.15], joint = [0.002, 0.002], offset = 0.0, spread = 0.02, joint_tone = 0.8, relief = 0.0005, bevel = 0.0008, rough = [0.15, 0.8] },
-]
-
-[texture.carpet]
-tile = [0.5, 0.5]
-pixels = 256
-layer = [
-    { kind = "noise", size = 0.004, octaves = 3, tone = 0.12, relief = 0.0008, rough = 0.03 },
-]
-
-[texture.ashlar]
-tile = [1.2, 1.2]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.6, 0.3], joint = [0.006, 0.006], offset = 0.5, spread = 0.08, joint_tone = 0.85, relief = 0.003, bevel = 0.004, rough = [0.8, 0.9] },
-    { kind = "noise", size = 0.15, octaves = 4, tone = 0.1, relief = 0.0008, rough = 0.06 },
-]
-
-[texture.concrete]
+[texture.paint]
 tile = [2.4, 2.4]
-pixels = 512
-layer = [
-    { kind = "noise", size = 0.65, octaves = 5, tone = 0.14, relief = 0.0055, rough = 0.09 },
-    { kind = "noise", size = 0.09, octaves = 3, tone = 0.08, relief = 0.0020, rough = 0.06 },
-    { kind = "cells", per_m = 110.0, jitter = 0.9, joint = 0.0, share = 0.05, spread = 0.0, joint_tone = 1.0, relief = -0.003, rough = [0.9, 0.9] },
-]
 
-[texture.render]
+[texture.stone]
 tile = [2.0, 2.0]
-pixels = 512
-layer = [
-    { kind = "noise", size = 0.55, octaves = 4, tone = 0.13, relief = 0.0085, rough = 0.09 },
-    { kind = "noise", size = 0.045, octaves = 3, tone = 0.09, relief = 0.0025, rough = 0.06 },
-]
 
-[texture.weatherboard]
-tile = [2.4, 1.04]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [2.4, 0.13], joint = [0.003, 0.0], offset = 0.37, spread = 0.06, joint_tone = 0.6, relief = 0.012, bevel = 0.0, profile = "lap", rough = [0.7, 0.8] },
-    { kind = "noise", size = 0.3, octaves = 3, tone = 0.05, relief = 0.0003, rough = 0.05 },
-]
+[texture.plaster]
+tile = [2.4, 2.4]
+
+[texture.siding]
+tile = [2.2, 1.44]
 
 [texture.roof_tile]
-tile = [0.8, 1.4]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.2, 0.35], joint = [0.0, 0.01], offset = 0.0, spread = 0.15, joint_tone = 0.62, relief = 0.035, bevel = 0.0, profile = "barrel", rough = [0.7, 0.8] },
-    { kind = "noise", size = 0.2, octaves = 3, tone = 0.12, relief = 0.001, rough = 0.06 },
-]
+tile = [2.2, 2.2]
 
-[texture.slate]
-tile = [1.0, 0.88]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.25, 0.22], joint = [0.004, 0.006], offset = 0.5, spread = 0.11, joint_tone = 0.55, relief = 0.010, bevel = 0.0, profile = "lap", rough = [0.55, 0.7] },
-    { kind = "noise", size = 0.1, octaves = 3, tone = 0.08, relief = 0.0008, rough = 0.06 },
-]
+[texture.roof_slate]
+tile = [2.4, 2.2]
 
-[texture.shingle]
-tile = [1.22, 1.016]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.305, 0.127], joint = [0.006, 0.004], offset = 0.5, spread = 0.1, joint_tone = 0.55, relief = 0.004, bevel = 0.0, profile = "lap", rough = [0.9, 0.95] },
-    { kind = "cells", per_m = 150.0, jitter = 0.9, joint = 0.0, share = 1.0, spread = 0.2, joint_tone = 1.0, relief = 0.0005, rough = [0.9, 0.9] },
-]
-
-[texture.standing_seam]
-tile = [1.0, 1.0]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.5, 1.0], joint = [0.020, 0.0], offset = 0.0, spread = 0.05, joint_tone = 0.84, relief = -0.011, bevel = 0.008, rough = [0.44, 0.56] },
-    { kind = "noise", size = 0.45, octaves = 3, tone = 0.05, relief = 0.0006, rough = 0.07 },
-]
+[texture.roof_shingle]
+tile = [2.2, 2.1]
 
 [texture.asphalt]
 tile = [2.4, 2.4]
-pixels = 512
-layer = [
-    { kind = "noise", size = 1.0, octaves = 4, tone = 0.20, relief = 0.0050, rough = 0.11 },
-    { kind = "noise", size = 0.18, octaves = 3, tone = 0.13, relief = 0.0032, rough = 0.08 },
-    { kind = "cells", per_m = 82.0, jitter = 0.92, joint = 0.0016, share = 1.0, spread = 0.24, joint_tone = 0.72, relief = 0.0032, rough = [0.84, 0.96] },
-]
 
-[texture.sidewalk]
-tile = [1.5, 1.5]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [1.5, 1.5], joint = [0.008, 0.008], offset = 0.0, spread = 0.05, joint_tone = 0.75, relief = 0.006, bevel = 0.003, rough = [0.85, 0.95] },
-    { kind = "noise", size = 0.4, octaves = 4, tone = 0.07, relief = 0.0004, rough = 0.05 },
-]
+[texture.concrete]
+tile = [2.5, 2.5]
 
-[texture.flags]
-tile = [1.8, 1.8]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.45, 0.45], joint = [0.005, 0.005], offset = 0.0, spread = 0.13, joint_tone = 0.68, relief = 0.007, bevel = 0.002, rough = [0.8, 0.9] },
-    { kind = "noise", size = 0.3, octaves = 3, tone = 0.09, relief = 0.0012, rough = 0.06 },
-]
-
-[texture.setts]
-tile = [0.84, 0.88]
-pixels = 512
-layer = [
-    { kind = "courses", unit = [0.21, 0.11], joint = [0.01, 0.01], offset = 0.5, spread = 0.12, joint_tone = 0.6, relief = 0.008, bevel = 0.008, rough = [0.7, 0.95] },
-    { kind = "noise", size = 0.05, octaves = 3, tone = 0.08, relief = 0.0005, rough = 0.05 },
-]
+[texture.paving]
+tile = [2.0, 2.0]
 
 [texture.grass]
-tile = [2.4, 2.4]
-pixels = 512
-layer = [
-    { kind = "noise", size = 1.2, octaves = 3, tone = 0.27, relief = 0.007, rough = 0.06 },
-    { kind = "noise", size = 0.18, octaves = 3, tone = 0.23, relief = 0.015, rough = 0.08 },
-    { kind = "noise", size = 0.035, octaves = 2, tone = 0.22, relief = 0.008, rough = 0.07 },
-]
-
-[texture.gravel]
-tile = [1.0, 1.0]
-pixels = 512
-layer = [{ kind = "cells", per_m = 70.0, jitter = 0.9, joint = 0.003, share = 1.0, spread = 0.25, joint_tone = 0.6, relief = 0.006, rough = [0.85, 0.95] }]
+tile = [2.0, 2.0]
 
 [texture.soil]
-tile = [2.0, 2.0]
-pixels = 256
-layer = [{ kind = "noise", size = 0.4, octaves = 5, tone = 0.12, relief = 0.003, rough = 0.03 }]
+tile = [1.8, 1.8]
+
+[texture.wood_floor]
+tile = [1.8, 1.8]
+
+[texture.carpet]
+tile = [1.0, 1.0]
 
 [texture.bark]
-tile = [0.5, 1.0]
-pixels = 256
-layer = [
-    { kind = "courses", unit = [0.03, 1.0], joint = [0.008, 0.0], offset = 0.0, spread = 0.1, joint_tone = 0.6, relief = 0.006, bevel = 0.004, rough = [0.95, 0.95] },
-    { kind = "noise", size = 0.1, octaves = 3, tone = 0.12, relief = 0.002, rough = 0.0 },
-]
-
-[texture.leaves]
-tile = [2.0, 2.0]
-pixels = 256
-layer = [{ kind = "cells", per_m = 15.0, jitter = 0.9, joint = 0.01, share = 1.0, spread = 0.25, joint_tone = 0.6, relief = 0.01, rough = [0.7, 0.8] }]
-
-[texture.leaf_oval]
-tile = [0.5, 0.5]
-pixels = 256
-cut = true
-layer = [{ kind = "leaves", shape = "oval", per_m = 19.0, size = 0.11, spread = 0.24, vein = 0.14, curl = 0.3, teeth = 0.12, relief = 0.0035, rough = 0.82 }]
-
-[texture.leaf_lobed]
-tile = [0.5, 0.5]
-pixels = 256
-cut = true
-layer = [{ kind = "leaves", shape = "lobed", per_m = 15.0, size = 0.13, spread = 0.24, vein = 0.14, curl = 0.3, teeth = 0.0, relief = 0.0035, rough = 0.82 }]
-
-[texture.leaf_heart]
-tile = [0.5, 0.5]
-pixels = 256
-cut = true
-layer = [{ kind = "leaves", shape = "heart", per_m = 17.0, size = 0.105, spread = 0.24, vein = 0.12, curl = 0.3, teeth = 0.05, relief = 0.0035, rough = 0.82 }]
-
-[texture.leaf_palmate]
-tile = [0.5, 0.5]
-pixels = 256
-cut = true
-layer = [{ kind = "leaves", shape = "palmate", per_m = 13.0, size = 0.11, spread = 0.24, vein = 0.1, curl = 0.3, teeth = 0.0, relief = 0.0035, rough = 0.82 }]
-
-[texture.leaf_wedge]
-tile = [0.5, 0.5]
-pixels = 256
-cut = true
-layer = [{ kind = "leaves", shape = "wedge", per_m = 17.0, size = 0.09, spread = 0.24, vein = 0.0, curl = 0.25, teeth = 0.0, relief = 0.0035, rough = 0.82 }]
-
-[texture.leaf_needle]
-tile = [0.5, 0.5]
-pixels = 256
-cut = true
-layer = [{ kind = "leaves", shape = "needle", per_m = 24.0, size = 0.072, spread = 0.24, vein = 0.08, curl = 0.24, teeth = 0.0, relief = 0.0025, rough = 0.76 }]
-
-[texture.weave]
-tile = [0.03, 0.03]
-pixels = 128
-layer = [{ kind = "courses", unit = [0.0015, 0.0015], joint = [0.0003, 0.0003], offset = 0.5, spread = 0.05, joint_tone = 0.85, relief = 0.0002, bevel = 0.0002, rough = [0.85, 0.9] }]
-
-[texture.knit]
-tile = [0.06, 0.06]
-pixels = 128
-layer = [{ kind = "courses", unit = [0.004, 0.003], joint = [0.0005, 0.0005], offset = 0.5, spread = 0.05, joint_tone = 0.8, relief = 0.0006, bevel = 0.0005, profile = "barrel", rough = [0.9, 0.95] }]
-
-[texture.crease]
-tile = [0.2, 0.2]
-pixels = 128
-layer = [{ kind = "noise", size = 0.05, octaves = 3, tone = 0.06, relief = 0.001, rough = 0.05 }]
-
-[texture.hair]
-tile = [0.02, 0.1]
-pixels = 128
-layer = [{ kind = "courses", unit = [0.0008, 0.1], joint = [0.0002, 0.0], offset = 0.0, spread = 0.22, joint_tone = 0.72, relief = 0.0003, bevel = 0.0001, rough = [0.56, 0.72] }]
-
-[texture.fur]
-tile = [0.08, 0.12]
-pixels = 128
-layer = [
-    { kind = "courses", unit = [0.0022, 0.06], joint = [0.0004, 0.0], offset = 0.0, spread = 0.06, joint_tone = 0.95, relief = 0.00018, bevel = 0.00015, rough = [0.82, 0.90] },
-    { kind = "noise", size = 0.028, octaves = 4, tone = 0.14, relief = 0.00040, rough = 0.06 },
-    { kind = "noise", size = 0.008, octaves = 3, tone = 0.10, relief = 0.00025, rough = 0.05 },
-]
-
-[texture.feather]
-tile = [0.06, 0.08]
-pixels = 128
-layer = [
-    { kind = "courses", unit = [0.012, 0.02], joint = [0.001, 0.0015], offset = 0.5, spread = 0.12, joint_tone = 0.78, relief = 0.0006, bevel = 0.001, profile = "lap", rough = [0.74, 0.88] },
-    { kind = "noise", size = 0.015, octaves = 2, tone = 0.08, relief = 0.0002, rough = 0.05 },
-]
-
-[texture.iris]
-tile = [0.012, 0.012]
-pixels = 64
-layer = [{ kind = "cells", per_m = 600.0, jitter = 0.9, joint = 0.0001, share = 1.0, spread = 0.3, joint_tone = 0.7, relief = 0.00002, rough = [0.05, 0.1] }]
-
-[texture.skin]
-tile = [0.05, 0.05]
-pixels = 128
-layer = [{ kind = "noise", size = 0.004, octaves = 3, tone = 0.03, relief = 0.0001, rough = 0.05 }]
+tile = [1.2, 2.0]
 
 [look]
 anti_tile_m = 7.0
 macro_m = 11.0
-macro_tone = 0.17
-macro_rough = 0.14
+macro_tone = 0.14
+macro_rough = 0.12
 
 [look.rooms]
 room = [2.8, 4.5, 3.0]
-daylight_factor = 0.0045
+daylight_factor = 0.014
 floor_shade = 0.35
 ceiling_shade = 1.20
 side_shade = 0.78
-lamp_lux = 260.0
+lamp_lux = 95.0
 lit_radius = 1.0
-night_share = 0.54
-night_tint = [255, 206, 148]
-lamp = [0.15, 3000.0]
+night_share = 0.55
+night_tint = [255, 192, 118]
+lamp = [0.15, 900.0]
 transmittance = 0.9
 
 [look.water]
@@ -408,7 +170,7 @@ ripple_slope = 0.2
 ripple_width = 0.1
 
 [look.foliage]
-diffuse_transmission = 0.45
+diffuse_transmission = 0.34
 sway = 0.02
 gust_s = 3.0
 shiver = [0.001, 4.0]
@@ -416,41 +178,8 @@ fade_near = 1.0
 fade_edge = 0.06
 
 [look.wear]
-streak = [0.25, 0.4, 4.0]
-damp = [1.0, 0.3, 0.2]
-grime = [0.3, 0.35]
+streak = [0.22, 0.4, 4.0]
+damp = [1.0, 0.28, 0.2]
+grime = [0.3, 0.30]
 grime_colour = [60, 55, 50]
-chalk = 0.3
-
-[texture.chips]
-tile = [1.0, 1.0]
-pixels = 256
-layer = [{ kind = "cells", per_m = 40.0, jitter = 1.0, joint = 0.002, share = 1.0, spread = 0.3, joint_tone = 0.4, relief = 0.006, rough = [0.9, 0.95] }]
-
-[texture.litter]
-tile = [0.5, 0.5]
-pixels = 256
-layer = [{ kind = "noise", size = 0.2, octaves = 3, tone = 0.2, relief = 0.004, rough = 0.05 }, { kind = "leaves", shape = "oval", per_m = 12.0, size = 0.08, spread = 0.3, vein = 0.1, curl = 0.3, teeth = 0.1, relief = 0.003, rough = 0.9 }]
-
-[texture.skin_aged]
-tile = [0.05, 0.05]
-pixels = 128
-layer = [
-    { kind = "noise", size = 0.012, octaves = 3, tone = 0.05, relief = 0.00018, rough = 0.06 },
-    { kind = "noise", size = 0.0035, octaves = 3, tone = 0.04, relief = 0.00012, rough = 0.05 },
-]
-
-[texture.stripes]
-tile = [0.02, 0.02]
-pixels = 64
-layer = [{ kind = "courses", unit = [0.02, 0.02], joint = [0.0, 0.01], offset = 0.0, spread = 0.0, joint_tone = 0.35, relief = 0.0, bevel = 0.0, rough = [0.85, 0.9] }]
-
-[texture.check]
-tile = [0.04, 0.04]
-pixels = 64
-layer = [{ kind = "courses", unit = [0.02, 0.02], joint = [0.01, 0.01], offset = 0.0, spread = 0.0, joint_tone = 0.6, relief = 0.0, bevel = 0.0, rough = [0.85, 0.9] }]
-
-[texture.dots]
-tile = [0.02, 0.02]
-pixels = 64
-layer = [{ kind = "cells", per_m = 50.0, jitter = 0.0, joint = 0.007, share = 1.0, spread = 0.0, joint_tone = 1.6, relief = 0.0, rough = [0.85, 0.9] }]
+chalk = 0.25

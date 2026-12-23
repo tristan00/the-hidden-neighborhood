@@ -23,7 +23,6 @@ pub struct Storey {
 #[serde(deny_unknown_fields)]
 pub struct Floor {
     pub from: String,
-    pub piers_over: f64,
 }
 
 #[derive(Deserialize)]
@@ -106,6 +105,8 @@ pub struct Wall {
 pub struct Door {
     pub leaf: String,
     pub panels: [u32; 2],
+    #[serde(default)]
+    pub palette: Vec<Rgb>,
     pub colour: Rgb,
     #[serde(default)]
     pub sill: Option<f64>,
@@ -164,6 +165,16 @@ pub struct Share {
     pub kind: String,
     pub anchor: String,
     pub size: [f64; 3],
+    #[serde(default)]
+    pub when: When,
+    #[serde(default)]
+    pub default_share: f64,
+    #[serde(default)]
+    pub shop_only: bool,
+    #[serde(default)]
+    pub max_per_building: usize,
+    #[serde(default)]
+    pub z_offset: f64,
     #[serde(default)]
     pub attr: Option<String>,
     #[serde(default)]
@@ -246,6 +257,20 @@ pub struct Rooms {
     pub probe: f64,
     pub blank: Vec<String>,
     pub small: BTreeMap<String, Sash>,
+    #[serde(default)]
+    pub raised_sill: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub ajar_share: f64,
+    #[serde(default)]
+    pub open_share: f64,
+    #[serde(default)]
+    pub broken_share: f64,
+    #[serde(default)]
+    pub roof_vent_share: f64,
+    #[serde(default)]
+    pub soffit_vent_share: f64,
+    #[serde(default)]
+    pub open_door_share: f64,
 }
 
 #[derive(Deserialize)]
@@ -278,7 +303,7 @@ pub struct Spec {
     pub rooms: Rooms,
 }
 
-pub const ANCHORS: &[&str] = &["upper_windows", "windows", "doors", "street_run"];
+pub const ANCHORS: &[&str] = &["upper_windows", "ground_windows", "windows", "doors", "front_doors", "street_run", "ground_street_run"];
 
 impl Spec {
     pub fn load() -> Result<Spec> {

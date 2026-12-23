@@ -1,8 +1,10 @@
 stash_reach_m = 4.0
 max_stash = 24
-seat_alert_m = 8.0
+den_alert_m = 8.0
 drop_hours = 6.0
 max_drops = 64
+hedge_thick_m = 1.5
+shrub_clear_h = 0.4
 
 ha_per_kingdom = 5.0
 cluster_rounds = 40
@@ -21,17 +23,25 @@ call_cooldown_s = 45.0
 predator_m = 10.0
 flee_nerve = 0.45
 contact_nerve = 0.6
-contact_hurt = 0.08
-contact_cooldown_s = 4.0
+contact_hurt = 0.12
+contact_cooldown_s = 1.4
 greet_nerve = 0.25
-greet_cooldown_s = 240.0
+greet_cooldown_s = 40.0
 rally_m = 45.0
 rally_s = 45.0
 alarm_aware = 1.0
 
-defence_cooldown_s = 30.0
-spray_m = 5.0
+defence_cooldown_s = 12.0
+spray_m = 5.5
+spray_half_angle_deg = 32.0
 spray_nerve = 1.6
+spray_windup_s = 0.5
+spray_turn_s = 0.8
+spray_miss_cooldown_s = 1.5
+pet_flee_m = 10.0
+pet_flee_hold_s = 6.0
+pet_fence_m = 30.0
+pet_fence_beyond_m = 1.5
 curl_damage_mult = 0.2
 curl_recoil_hurt = 0.06
 curl_recoil_nerve = 0.9
@@ -54,15 +64,15 @@ cred_campaign_win = 8
 quest_trust_gain = 0.35
 exile_hours = 12.0
 
-diplomacy_tick_s = 120.0
-campaign_tick_s = 5.0
-campaign_min_band = 2
-campaign_max_band = 5
+diplomacy_tick_s = 300.0
+campaign_tick_s = 2.0
+campaign_min_party = 2
+campaign_max_party = 5
 campaign_duration_s = 420.0
-campaign_cooldown_s = 180.0
+campaign_cooldown_s = 480.0
 campaign_objective_m = 14.0
 skirmish_strip_m = 32.0
-skirmish_win_s = 20.0
+skirmish_win_s = 60.0
 
 ignore_trust = 0.15
 greet_trust = 0.55
@@ -92,26 +102,68 @@ max_chronicle = 64
 
 animal_smell_scale = 0.28
 animal_smell_rate = 1.6
+scent_ref_kg = 4.0
+scent_size = [0.7, 1.6]
 
-track_step_m = 6.0
-track_mins = 30.0
-max_tracks = 192
+track_step_m = 2.6
+track_mins = 45.0
+max_tracks = 960
 
 names = [
   "Bramble", "Cinder", "Moss", "Thistle", "Rowan", "Hazel", "Clover", "Pip",
-  "Sorrel", "Briar", "Wren", "Sedge", "Ash", "Fern", "Burdock", "Alder",
-  "Gorse", "Slate", "Birch", "Nettle", "Dusk", "Pebble", "Willow", "Reed",
-  "Chestnut", "Frost", "Amber", "Sage", "Pine", "Russet", "Meadow", "Flint",
-  "Ivy", "Heather", "Maple", "Oak", "Cedar", "Rook", "Juniper", "Sparrow",
-  "Lichen", "Mallow", "Bracken", "Teasel", "Yarrow", "Tansy", "Lark", "Acorn",
-  "Hawthorn", "Beech", "Elder", "Broom", "Fennel", "Dock", "Vetch", "Thyme",
-  "Laurel", "Poplar", "Aspen", "Elm", "Holly", "Spindle", "Hornbeam", "Dogwood",
-  "Buckthorn", "Sloe", "Bilberry", "Dewberry", "Crowfoot", "Speedwell", "Campion", "Stitchwort",
-  "Crane", "Pipit", "Linnet", "Finch", "Thrush", "Starling", "Magpie", "Jackdaw",
-  "Jay", "Kestrel", "Merlin", "Swift", "Martin", "Swallow", "Curlew", "Plover",
-  "Teal", "Heron", "Bittern", "Shale", "Chalk", "Marl", "Peat", "Loam",
-  "Drift", "Mist", "Dew", "Rime", "Gale", "Gust", "Brook", "Beck",
-  "Tarn", "Fen", "Marsh", "Moor", "Heath", "Copse", "Dell", "Glen",
-  "Crag", "Tor", "Ridge", "Cairn", "Hollow", "Warren", "Furze", "Knot",
-  "Sprig", "Burr", "Cone", "Husk", "Twig", "Bark", "Root", "Quince",
+  "Sorrel", "Briar", "Sedge", "Ash", "Fern", "Burdock", "Alder", "Gorse",
+  "Slate", "Birch", "Nettle", "Dusk", "Pebble", "Willow", "Reed", "Chestnut",
+  "Frost", "Amber", "Sage", "Pine", "Russet", "Meadow", "Flint", "Ivy",
+  "Heather", "Maple", "Oak", "Cedar", "Juniper", "Lichen", "Mallow", "Bracken",
+  "Teasel", "Yarrow", "Tansy", "Acorn", "Hawthorn", "Beech", "Elder", "Broom",
+  "Fennel", "Dock", "Vetch", "Thyme", "Laurel", "Poplar", "Aspen", "Elm",
+  "Holly", "Spindle", "Hornbeam", "Dogwood", "Buckthorn", "Sloe", "Bilberry", "Dewberry",
+  "Crowfoot", "Speedwell", "Campion", "Stitchwort", "Shale", "Chalk", "Marl", "Peat",
+  "Loam", "Drift", "Mist", "Dew", "Rime", "Gale", "Gust", "Brook",
+  "Beck", "Tarn", "Fen", "Marsh", "Moor", "Heath", "Copse", "Dell",
+  "Glen", "Crag", "Tor", "Ridge", "Cairn", "Hollow", "Warren", "Furze",
+  "Knot", "Sprig", "Burr", "Cone", "Husk", "Twig", "Bark", "Root",
+  "Quince", "Ochre", "Umber", "Silt", "Clay", "Gravel", "Creek", "Bough",
+  "Thorn", "Soot", "Smudge", "Spore", "Linden", "Sycamore", "Tamarack", "Sumac",
+  "Sassafras", "Mullein", "Chicory", "Vervain", "Pimpernel", "Agrimony", "Cinquefoil", "Woodruff",
 ]
+
+
+[gift]
+join = "hay"
+hand_m = 0.6
+far_m = 25.0
+near_m = 6.0
+bring_s = 25.0
+clear_m = 0.3
+species = { european_hedgehog = "leaf_litter" }
+quest = { clear_yard_threat = "brushwood", drive_off_trespasser = "brushwood" }
+
+[repair]
+kinds = ["earth", "sett", "burrow", "under", "nest"]
+ground_m = 0.3
+reach_m = 1.3
+steps = 2
+giver_wait_s = 150.0
+settle_s = 20.0
+
+[spawn]
+neighbour_min_m = 10.0
+neighbour_max_m = 35.0
+neighbour_bonus = 30.0
+neighbour_cap = 3
+neighbour_ground_m = 1.5
+neighbour_big_kg = 1.0
+arrival_reach_m = 90.0
+arrival_ahead_m = [10.0, 17.0]
+arrival_side_m = 9.0
+arrival_view_z_m = 1.0
+arrival_hiding_surfaces = ["grass", "forest_floor", "mulch"]
+neighbour_small_weight = 0.35
+vacant_radius_m = 30.0
+vacant_den_near_m = 20.0
+vacant_den_bonus = 40.0
+den_crowd_m = 12.0
+den_crowd_pen = 6.0
+shrub_pen = 18.0
+view_m = 3.0

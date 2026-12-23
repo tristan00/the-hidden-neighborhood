@@ -1,30 +1,51 @@
 unstated = [128, 128, 128]
 
 [kind]
+paved = { material = "asphalt" }
+paving_stones = { material = "paving" }
+fine_gravel = { material = "gravel" }
 asphalt = { material = "asphalt" }
 turning_head = { material = "asphalt" }
 parking_lane = { material = "asphalt" }
 parking_bay = { material = "asphalt" }
 cycle_track = { material = "asphalt" }
-concrete = { material = "concrete" }
-island = { material = "concrete" }
-driveway = { material = "concrete" }
+concrete = { material = "sidewalk" }
+concrete_road = { material = "concrete" }
+island = { material = "sidewalk" }
+driveway = { material = "sidewalk" }
+apron = { material = "sidewalk" }
 paving = { material = "paving" }
 walk = { material = "paving" }
 patio = { material = "paving" }
+pool_deck = { material = "paving" }
 sett = { material = "sett" }
 gravel = { material = "gravel" }
+rock = { material = "gravel" }
 bare = { material = "soil" }
+sand = { material = "soil" }
+clay = { material = "soil" }
+allotment = { material = "soil" }
+allotment_bed = { material = "soil" }
 mulch = { material = "mulch" }
+bed = { material = "mulch" }
+tree_pit = { material = "mulch" }
 forest_floor = { material = "litter" }
 grass = { material = "grass" }
 lawn = { material = "grass" }
+verge = { material = "grass" }
 vegetation = { material = "grass" }
+wetland = { material = "grass" }
+long_grass = { material = "grass" }
+scrub = { material = "grass" }
+pitch = { material = "grass" }
 turf = { material = "grass" }
 track = { material = "track" }
+rubber = { material = "asphalt" }
+acrylic = { material = "concrete" }
 deck = { material = "deck" }
 water = { material = "water" }
-pool = { material = "water/pool", sunk = 0.15, rim = [0.3, 0.03], rim_colour = [210, 205, 195] }
+pool = { material = "water/pool", sunk = 0.0, rim = [0.35, 0.06], rim_colour = [218, 213, 203] }
+hot_tub = { material = "water/pool", sunk = 0.0, rim = [0.22, 0.08], rim_colour = [135, 102, 72] }
 
 [wear]
 kinds = ["asphalt"]

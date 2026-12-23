@@ -36,14 +36,23 @@
   "layer_not_words": [
    "planting",
    "placement",
-   "priorit",
+   "priority",
+   "prioritization",
    "potential",
    "proposed",
-   "suitab",
-   "opportunit",
+   "suitable",
+   "suitability",
+   "opportunity",
+   "opportunities",
    "vacant",
    "removal",
-   "stump"
+   "stump",
+   "solar",
+   "stormwater",
+   "rain garden",
+   "wetland",
+   "marsh",
+   "greater"
   ],
   "fields": {
    "species": [
@@ -56,6 +65,7 @@
     "LATIN_NAME",
     "SPECIES_LAT",
     "SPECIES_LATIN",
+    "SPECIES_LA",
     "SPP_BOT",
     "SPECIES",
     "SPP"
@@ -67,6 +77,7 @@
     "COMMON_NAME",
     "COMMONNAME",
     "SPECIES_COMMON",
+    "SPECIES_CO",
     "COMMON",
     "SPP_COM",
     "SP_CODE",
@@ -80,7 +91,8 @@
    "status": [
     "STATUS",
     "CONDITION",
-    "COND"
+    "COND",
+    "VITALITY"
    ],
    "dbh": [
     "DBH",
@@ -92,8 +104,10 @@
    "height": [
     "HEIGHT",
     "TREE_HEIGHT",
+    "TREE_HEIGH",
     "HT",
-    "HEIGHT_FT"
+    "HEIGHT_FT",
+    "TREE_DEM"
    ],
    "crown": [
     "CROWN",

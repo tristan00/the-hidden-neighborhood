@@ -1,0 +1,46 @@
+{
+ "id": "waste_es_madrid",
+ "name": "Madrid Street Litter Bins (Spain)",
+ "license": "CC BY 4.0 (Ayuntamiento de Madrid)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   40.31,
+   -3.89,
+   40.65,
+   -3.51
+  ]
+ ],
+ "countries": [
+  "ESP"
+ ],
+ "sample": [
+  40.40394,
+  -3.70517
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://sigma.madrid.es/hosted/rest/services/GEOPORTAL/PAPELERAS/MapServer/2/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ESTADO&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "waste_basket"
+   },
+   "attrs": {
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

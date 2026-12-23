@@ -1,0 +1,52 @@
+{
+ "id": "transit_tw_taipei_mrt",
+ "name": "Taipei Metro (MRT) Stations & Lines (Taiwan)",
+ "license": "Taipei City Open Data (via ArcGIS FeatureServer)",
+ "notes": [
+  "Taipei MRT station points (Taipei_Subway/FeatureServer/0) mapped to transit_stop with mode=subway."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   24.94,
+   121.4,
+   25.2,
+   121.65
+  ]
+ ],
+ "countries": [
+  "TWN"
+ ],
+ "sample": [
+  25.11066,
+  121.5289
+ ],
+ "tile_zoom": 0,
+ "radius_m": 1200.0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services3.arcgis.com/J1Locv0GPOt6yBRR/arcgis/rest/services/Taipei_Subway/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,MARKID,MARKNAME1&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "set": {
+    "mode": "subway",
+    "operator": "Taipei Metro"
+   },
+   "attrs": {
+    "name": "MARKNAME1",
+    "stop_id": "MARKID"
+   }
+  }
+ ]
+}

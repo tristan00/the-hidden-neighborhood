@@ -1,4 +1,7 @@
 snap = 1.5
+walk_snap = 1.5
+street_reach = 45.0
+door_classes = "house|apartments|commercial|civic"
 touch = 1.0
 clearance = 1.525
 max_garage = 6.0

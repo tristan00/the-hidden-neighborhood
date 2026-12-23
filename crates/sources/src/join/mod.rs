@@ -1,4 +1,4 @@
-mod delimited;
+pub(crate) mod delimited;
 mod tables;
 
 use anyhow::{bail, Context, Result};
@@ -118,6 +118,45 @@ pub fn joined_id(m: &Manifest) -> Result<String> {
     Ok(params(m)?.joins)
 }
 
+fn match_spatial(parents: &[Claim], matched: &BTreeMap<usize, BTreeMap<String, Value>>, spatial_rows: Vec<(geo::Coord, Row)>) -> BTreeMap<usize, Vec<Row>> {
+    use geo::{Area, BoundingRect, Contains, Distance, Euclidean};
+    let areas: Vec<(usize, geo::Rect, f64)> = parents
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !matched.contains_key(i))
+        .filter_map(|(i, c)| {
+            let a = c.area()?;
+            Some((i, a.bounding_rect()?, a.unsigned_area()))
+        })
+        .collect();
+    let mut by_parent: BTreeMap<usize, Vec<Row>> = BTreeMap::new();
+    for (pt, r) in spatial_rows {
+        let gp = geo::Point(pt);
+        let inside = areas
+            .iter()
+            .filter(|(_, bb, _)| pt.x >= bb.min().x && pt.x <= bb.max().x && pt.y >= bb.min().y && pt.y <= bb.max().y)
+            .filter(|(i, _, _)| parents[*i].area().is_some_and(|a| a.contains(&gp)))
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(i, _, _)| *i);
+        let target = inside.or_else(|| {
+            let pad = 3.0;
+            areas
+                .iter()
+                .filter(|(_, bb, _)| pt.x >= bb.min().x - pad && pt.x <= bb.max().x + pad && pt.y >= bb.min().y - pad && pt.y <= bb.max().y + pad)
+                .filter_map(|(i, _, _)| {
+                    let d = Euclidean.distance(parents[*i].area()?, &gp);
+                    (d <= pad).then_some((*i, d))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i)
+        });
+        if let Some(i) = target {
+            by_parent.entry(i).or_default().push(r);
+        }
+    }
+    by_parent
+}
+
 pub fn join(m: &Manifest, parents: &[Claim], proj: &Proj, half: f64) -> Result<(BTreeMap<usize, BTreeMap<String, Value>>, bool, String)> {
     let p = params(m)?;
     let mut raw: BTreeSet<String> = BTreeSet::new();
@@ -135,9 +174,12 @@ pub fn join(m: &Manifest, parents: &[Claim], proj: &Proj, half: f64) -> Result<(
     let reach = parents.iter().filter_map(|c| extent(&c.geom)).fold(half, f64::max);
     let (rows, hit) = tables::rows(&m.id, &p.table, &raw.into_iter().collect::<Vec<_>>(), &wanted, &p.key, &read(m, &p), proj, reach)?;
     let mut grouped: BTreeMap<String, Vec<Row>> = BTreeMap::new();
-    for (k, r) in rows {
-        if wanted.contains(&k) {
+    let mut spatial_rows: Vec<(geo::Coord, Row)> = vec![];
+    for (k, pt, r) in rows {
+        if let Some(k) = k.filter(|k| wanted.contains(k)) {
             grouped.entry(k).or_default().push(r);
+        } else if let Some(pt) = pt {
+            spatial_rows.push((pt, r));
         }
     }
     let mut out = BTreeMap::new();
@@ -152,7 +194,21 @@ pub fn join(m: &Manifest, parents: &[Claim], proj: &Proj, half: f64) -> Result<(
             out.insert(i, a.clone());
         }
     }
-    let note = format!("{found} of {} keys of {} found in the table with attributes; {} claims enriched", by_norm.len(), p.joins, out.len());
+    let mut spatial = 0;
+    if !spatial_rows.is_empty() {
+        for (i, mut rs) in match_spatial(parents, &out, spatial_rows) {
+            let a = attrs_of(m, &p, &mut rs);
+            if !a.is_empty() {
+                out.insert(i, a);
+                spatial += 1;
+            }
+        }
+    }
+    let note = if spatial > 0 {
+        format!("{found} of {} keys of {} found in the table and {spatial} matched spatially; {} claims enriched", by_norm.len(), p.joins, out.len())
+    } else {
+        format!("{found} of {} keys of {} found in the table with attributes; {} claims enriched", by_norm.len(), p.joins, out.len())
+    };
     Ok((out, hit, note))
 }
 
@@ -216,4 +272,43 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         return Ok(Got::Nothing(note));
     }
     Ok(Got::Claims(out, hit, note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::Geom;
+
+    fn rect_claim(x0: f64, y0: f64, x1: f64, y1: f64) -> Claim {
+        let poly = geo::Polygon::new(geo::LineString::from(vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]), vec![]);
+        Claim {
+            source: "parent".into(),
+            unit: "parent".into(),
+            fid: "1".into(),
+            kind: "building".into(),
+            geom: Geom::Area(geo::MultiPolygon::new(vec![poly])),
+            attrs: BTreeMap::new(),
+            priority: 40,
+            attrs_only: false,
+        }
+    }
+
+    #[test]
+    fn spatial_fallback_prefers_containing_then_nearest_within_pad() {
+        let parents = vec![rect_claim(0.0, 0.0, 10.0, 10.0), rect_claim(20.0, 0.0, 30.0, 10.0)];
+        let matched = BTreeMap::new();
+        let row = |id: &str| BTreeMap::from([("id".into(), Value::from(id))]);
+        let res = match_spatial(
+            &parents,
+            &matched,
+            vec![
+                (geo::Coord { x: 5.0, y: 5.0 }, row("inside")),
+                (geo::Coord { x: 18.0, y: 5.0 }, row("near")),
+                (geo::Coord { x: 50.0, y: 50.0 }, row("far")),
+            ],
+        );
+        assert_eq!(res.len(), 2);
+        assert_eq!(res[&0][0]["id"], "inside");
+        assert_eq!(res[&1][0]["id"], "near");
+    }
 }

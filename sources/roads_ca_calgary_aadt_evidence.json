@@ -1,0 +1,44 @@
+{
+ "id": "roads_ca_calgary_aadt_evidence",
+ "name": "City of Calgary Traffic Volumes 2023",
+ "license": "Open Government Licence - City of Calgary",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   50.84,
+   -114.32,
+   51.21,
+   -113.86
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  51.11277,
+  -113.96761
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.calgary.ca/resource/bjag-w7zi.geojson?$where=intersects(multilinestring,'POLYGON(({w}%20{s},{e}%20{s},{e}%20{n},{w}%20{n},{w}%20{s}))')&$order=:id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "volume": "*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "aadt": "volume",
+    "name": "section_name"
+   }
+  }
+ ]
+}

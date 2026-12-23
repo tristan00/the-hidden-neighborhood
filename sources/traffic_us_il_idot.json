@@ -1,0 +1,46 @@
+{
+ "id": "traffic_us_il_idot",
+ "name": "Illinois DOT Annual Average Daily Traffic (AADT)",
+ "license": "public domain (Illinois Department of Transportation)",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   36.97,
+   -91.52,
+   42.51,
+   -87.02
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  41.8781,
+  -87.6298
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/aIrBD8yn1TDTEXoz/arcgis/rest/services/ADT_COMP_2020Dissolved/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=MARKED_NAM,ROAD_NAME,AADT,AADT_YR&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 10,
+  "axis": "lonlat",
+  "centroid": true
+ },
+ "rules": [
+  {
+   "match": {
+    "AADT": "*"
+   },
+   "kind": "traffic_count",
+   "geom": "point",
+   "attrs": {
+    "aadt": "AADT",
+    "road": "ROAD_NAME|MARKED_NAM",
+    "year": "AADT_YR"
+   }
+  }
+ ]
+}

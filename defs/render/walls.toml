@@ -1,30 +1,34 @@
 finishes = ["brick/english", "stone/rubble"]
 
 [colour]
-brick = [155, 115, 97]
-siding = [215, 210, 195]
-wood = [175, 140, 100]
-plaster = [225, 215, 190]
-stone = [143, 140, 133]
-concrete = [149, 149, 147]
-glass = [120, 150, 170]
-metal = [170, 175, 180]
-unknown = [200, 195, 185]
+brick = [142, 104, 88]
+siding = [178, 174, 162]
+wood = [152, 120, 86]
+plaster = [176, 167, 149]
+stone = [132, 129, 122]
+concrete = [136, 136, 134]
+glass = [110, 138, 156]
+metal = [150, 155, 160]
+copper = [152, 114, 92]
+porcelain_stoneware = [168, 164, 158]
+unknown = [156, 151, 142]
 
 [wear]
 full_years = 60.0
 rain_mm = 760.0
 
 [plinth]
-brick = [120, 70, 55]
-siding = [150, 150, 145]
-wood = [150, 150, 145]
-plaster = [175, 170, 155]
-stone = [135, 130, 120]
-concrete = [150, 150, 145]
-glass = [90, 95, 100]
-metal = [150, 150, 145]
-unknown = [165, 160, 152]
+brick = [112, 66, 52]
+siding = [135, 135, 130]
+wood = [132, 128, 120]
+plaster = [148, 143, 131]
+stone = [122, 118, 110]
+concrete = [135, 135, 131]
+glass = [84, 89, 94]
+metal = [135, 137, 140]
+copper = [122, 92, 74]
+porcelain_stoneware = [140, 136, 130]
+unknown = [138, 134, 127]
 
 [structure]
 post = 0.15
@@ -36,10 +40,10 @@ glass_types = ["greenhouse", "glasshouse"]
 dwarf = 0.75
 bay = 0.6
 bar = 0.04
-dwarf_colour = [155, 115, 97]
-bar_colour = [190, 192, 195]
+dwarf_colour = [142, 104, 88]
+bar_colour = [165, 168, 172]
 parking_types = ["parking", "multistorey", "multi-storey"]
 spandrel = 1.07
 column = 0.6
 column_spacing = 16.0
-deck_colour = [149, 149, 147]
+deck_colour = [136, 136, 134]

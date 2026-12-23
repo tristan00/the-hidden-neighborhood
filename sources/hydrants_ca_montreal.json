@@ -1,0 +1,58 @@
+{
+ "id": "hydrants_ca_montreal",
+ "name": "Ville de Montreal Bornes-fontaines (Fire Hydrants)",
+ "license": "CC BY 4.0 (Ville de Montreal)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   45.4,
+   -73.98,
+   45.71,
+   -73.47
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  45.53792,
+  -73.63864
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "ogr",
+  "url": "https://donnees.montreal.ca/dataset/cb4de65e-138b-4936-9d5c-2d9a0bc9b4ce/resource/434e80ca-4fec-4b38-a6b5-070a06757233/download/aqu_borneincendie_p.json",
+  "local_cache": true,
+  "axis": "lonlat",
+  "ogr": {
+   "script": "tools/ogr_features.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyogrio",
+     "pyogrio==0.13.0"
+    ],
+    [
+     "shapely",
+     "shapely>=2.0"
+    ],
+    [
+     "pyproj",
+     "pyproj>=3.6"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "fire_hydrant"
+   }
+  }
+ ]
+}

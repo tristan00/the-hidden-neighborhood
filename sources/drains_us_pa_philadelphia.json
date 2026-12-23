@@ -1,0 +1,42 @@
+{
+ "id": "drains_us_pa_philadelphia",
+ "name": "Philadelphia Stormwater Inlets (PWD)",
+ "license": "Public Domain (City of Philadelphia Open Data)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   39.86,
+   -75.29,
+   40.14,
+   -74.95
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.0188,
+  -75.04738
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/INLETS/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,inlettype,gratetype&f=geojson&orderByFields=objectid&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "storm_inlet",
+   "geom": "point",
+   "attrs": {
+    "register_id": "objectid",
+    "type": "inlettype"
+   }
+  }
+ ]
+}

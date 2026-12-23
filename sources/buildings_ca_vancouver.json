@@ -1,0 +1,41 @@
+{
+ "id": "buildings_ca_vancouver",
+ "name": "City of Vancouver Building Footprints 2015",
+ "license": "Open Government Licence - Vancouver",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   49.198,
+   -123.225,
+   49.315,
+   -123.023
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  49.25753,
+  -123.16052
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/building-footprints-2015/exports/geojson?where=in_bbox(geom,{s},{w},{n},{e})&limit={count}&offset={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "set": {
+    "type": "yes"
+   }
+  }
+ ]
+}

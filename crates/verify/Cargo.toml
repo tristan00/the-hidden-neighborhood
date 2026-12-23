@@ -6,8 +6,10 @@ edition.workspace = true
 [dependencies]
 map.workspace = true
 sources.workspace = true
+sources_core.workspace = true
 observe.workspace = true
 concepts.workspace = true
+fill.workspace = true
 game.workspace = true
 anyhow.workspace = true
 geo.workspace = true
@@ -16,3 +18,7 @@ rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+render_kit.workspace = true
+render_ground = { path = "../render_ground" }
+render_buildings = { path = "../render_buildings" }
+render_things = { path = "../render_things" }

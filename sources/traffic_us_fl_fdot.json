@@ -30,7 +30,8 @@
   "url": "https://services1.arcgis.com/O1JpcwDW8sjYuddV/arcgis/rest/services/Annual_Average_Daily_Traffic_TDA/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ROADWAY,DESC_FRM,AADT,YEAR_,TFCTR&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
   "page": 500,
   "max_pages": 10,
-  "axis": "lonlat"
+  "axis": "lonlat",
+  "centroid": true
  },
  "rules": [
   {
@@ -50,7 +51,7 @@
     ]
    },
    "kind": "traffic_count",
-   "geom": "line"
+   "geom": "point"
   }
  ]
 }

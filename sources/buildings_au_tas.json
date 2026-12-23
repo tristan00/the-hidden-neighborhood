@@ -1,0 +1,78 @@
+{
+ "id": "buildings_au_tas",
+ "name": "LIST 2D Building Polygons (Tasmania, Australia)",
+ "license": "CC BY 4.0 (State of Tasmania, Land Tasmania)",
+ "notes": [
+  "LIST Public_OpenDataWFS:LIST_Building_Polygons_2D WFS GeoJSON with building type and mean height."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -43.7,
+   143.8,
+   -39.5,
+   148.5
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -42.76905,
+  147.26411
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.thelist.tas.gov.au/arcgis/services/Public/OpenDataWFS/MapServer/WFSServer?service=WFS&version=2.0.0&request=GetFeature&typeNames=Public_OpenDataWFS:LIST_Building_Polygons_2D&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&srsName=EPSG:4326&outputFormat=GEOJSON&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "BUILD_ID": "*"
+   },
+   "missing": "null",
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "BUILD_ID",
+    "name": "BUILD_NAME",
+    "height": "MEAN_HGT",
+    "type": "BUILD_TY"
+   },
+   "codes": {
+    "type": [
+     [
+      "Residential*",
+      "residential"
+     ],
+     [
+      "Commercial*",
+      "commercial"
+     ],
+     [
+      "Industrial*",
+      "industrial"
+     ],
+     [
+      "Public*|Education*|Medical*",
+      "civic"
+     ],
+     [
+      "Outbuilding*|Shed*",
+      "shed"
+     ],
+     [
+      "*",
+      "yes"
+     ]
+    ]
+   }
+  }
+ ]
+}

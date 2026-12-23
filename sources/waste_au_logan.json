@@ -1,0 +1,48 @@
+{
+ "id": "waste_au_logan",
+ "name": "Logan City Bin Collection Schedule (Queensland, Australia)",
+ "license": "CC BY 4.0 (Logan City Council)",
+ "notes": [
+  "Logan City Council Logan_City_Bin_Collection/FeatureServer/0 point schedule per property with collection day and recycling week."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -27.95,
+   152.85,
+   -27.55,
+   153.35
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -27.62171,
+  153.12731
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/ZUCWDRj8F77Xo351/arcgis/rest/services/Logan_City_Bin_Collection/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,Property_Key,Collection_Day,Recycling_Week&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "waste_zone",
+   "geom": "point",
+   "attrs": {
+    "waste_days": "Collection_Day",
+    "recycling_days": "Recycling_Week",
+    "register_id": "Property_Key"
+   }
+  }
+ ]
+}

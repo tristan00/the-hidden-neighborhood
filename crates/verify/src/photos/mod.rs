@@ -1,4 +1,3 @@
-use super::view::SceneDef;
 use map::defs;
 use map::schema::Map;
 use anyhow::{Context, Result};
@@ -7,7 +6,31 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub const UNKNOWN: u8 = u8::MAX;
 pub const LISTING_WIDEN: f64 = std::f64::consts::SQRT_2;
+
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct SceneDef {
+    pub cell: f64,
+    pub reach: f64,
+    pub surface: BTreeMap<String, String>,
+    pub barrier: BTreeMap<String, String>,
+    pub barrier_form: BTreeMap<String, String>,
+    pub building: String,
+    pub tree: String,
+    pub shrub: String,
+    pub marking: String,
+    pub sky: String,
+    pub trunk_radius: f64,
+    pub barrier_width: BTreeMap<String, f64>,
+    pub hipped: String,
+    pub prop: BTreeMap<String, (String, f64)>,
+}
+
+pub fn barrier_group<'a>(d: &'a SceneDef, b: &map::schema::Barrier) -> Option<&'a str> {
+    d.barrier_form.get(&b.form).or_else(|| d.barrier.get(&b.kind)).map(String::as_str)
+}
 
 pub mod accuracy;
 mod check;
@@ -19,6 +42,7 @@ mod fetch;
 mod pose;
 pub mod probe;
 mod quality;
+mod scene3d;
 mod score;
 pub mod sheet;
 pub mod views;
@@ -28,9 +52,8 @@ pub mod views;
 struct Service {
     id: String,
     kind: String,
-    #[serde(default)]
-    #[allow(dead_code)]
-    notes: Vec<String>,
+    #[serde(default, rename = "notes")]
+    _notes: serde::de::IgnoredAny,
     camera_height: f64,
     #[serde(default)]
     near: String,
@@ -76,7 +99,6 @@ struct Model {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Def {
     services: Vec<String>,
     model: Model,
@@ -126,7 +148,6 @@ pub(crate) struct PoseDef {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Measured {
     yaw_median_deg: f64,
     pitch_median_deg: f64,
@@ -145,7 +166,6 @@ pub(crate) struct Track {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Ground {
     groups: Vec<String>,
     cell: f64,
@@ -177,13 +197,36 @@ struct Photo {
 }
 
 fn quantile(v: &[f64], q: f64) -> Option<f64> {
-    let mut v = v.to_vec();
-    v.sort_by(f64::total_cmp);
-    (!v.is_empty()).then(|| v[((v.len() - 1) as f64 * q).round() as usize])
+    map::quantile(&mut v.to_vec(), q)
 }
 
 fn load_services(d: &Def) -> Result<Vec<Service>> {
     d.services.iter().map(|path| Ok(serde_json::from_slice(&std::fs::read(defs::root().join(path)).with_context(|| path.clone())?)?)).collect()
+}
+
+fn summarize_service_results(svcs: &[Service], results: Vec<Result<Option<String>>>) -> Result<()> {
+    let mut first_err = None;
+    let mut ok_count = 0usize;
+    for (svc, r) in svcs.iter().zip(results) {
+        match r {
+            Ok(Some(line)) => {
+                ok_count += 1;
+                println!("{line}");
+            }
+            Ok(None) => {
+                ok_count += 1;
+                println!("{}: no daylight photos inside this square fetched in this run", svc.id);
+            }
+            Err(e) => {
+                eprintln!("{}: warning: {e:#}", svc.id);
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    if ok_count > 0 {
+        return Ok(());
+    }
+    first_err.map_or(Ok(()), Err)
 }
 
 pub fn run(map_dir: &Path) -> Result<()> {
@@ -194,16 +237,118 @@ pub fn run(map_dir: &Path) -> Result<()> {
         let hs: Vec<_> = svcs.iter().map(|svc| sc.spawn(|| check::run_service(map_dir, &d, svc, &map))).collect();
         hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("photo service thread panicked")))).collect()
     });
-    let mut first_err = None;
-    for (svc, r) in svcs.iter().zip(results) {
-        match r {
-            Ok(Some(line)) => println!("{line}"),
-            Ok(None) => println!("{}: no daylight photos inside this square fetched in this run", svc.id),
-            Err(e) => {
-                println!("{}: {e:#}", svc.id);
-                first_err.get_or_insert(e);
+    summarize_service_results(&svcs, results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn photos_toml_covers_all_prop_kinds() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        defs::init(&root);
+        let def: Def = defs::load("photos").expect("defs/photos.toml loads");
+        let mapped: BTreeSet<&str> = def.scene.prop.keys().map(String::as_str).collect();
+        let mut required: BTreeSet<String> = BTreeSet::new();
+
+        let place: Value = defs::load("fill/place").expect("defs/fill/place.toml");
+        if let Some(rows) = place.get("row").and_then(Value::as_array) {
+            for r in rows {
+                if r.get("emit").and_then(Value::as_str) == Some("prop") {
+                    if let Some(ks) = r.get("kinds").and_then(Value::as_array) {
+                        for k in ks.iter().filter_map(Value::as_str) {
+                            required.insert(k.to_string());
+                        }
+                    } else if let Some(n) = r.get("name").and_then(Value::as_str) {
+                        required.insert(n.to_string());
+                    }
+                }
             }
         }
+
+        let prop_def: Value = defs::load("concepts/prop").expect("defs/concepts/prop.toml");
+        fn collect_props(v: &Value, out: &mut BTreeSet<String>) {
+            match v {
+                Value::Object(m) => {
+                    if let Some(p) = m.get("prop").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        out.insert(p.to_string());
+                    }
+                    for val in m.values() {
+                        collect_props(val, out);
+                    }
+                }
+                Value::Array(a) => a.iter().for_each(|x| collect_props(x, out)),
+                _ => {}
+            }
+        }
+        collect_props(&prop_def, &mut required);
+
+        let path_def: Value = defs::load("concepts/path").expect("defs/concepts/path.toml");
+        if let Some(pitch) = path_def.get("pitch") {
+            if let Some(ks) = pitch.get("mapped").and_then(Value::as_array) {
+                for k in ks.iter().filter_map(Value::as_str) {
+                    required.insert(k.to_string());
+                }
+            }
+            if let Some(sports) = pitch.get("sport").and_then(Value::as_object) {
+                for s in sports.values() {
+                    if let Some(eq) = s.get("equipment").and_then(Value::as_str).filter(|e| !e.is_empty()) {
+                        required.insert(eq.to_string());
+                    }
+                }
+            }
+        }
+
+        let struct_def: Value = defs::load("concepts/structure").expect("defs/concepts/structure.toml");
+        if let Some(mp) = struct_def.get("catenary").and_then(|c| c.get("mast_prop")).and_then(Value::as_str) {
+            required.insert(mp.to_string());
+        }
+
+        let det_def: Value = defs::load("concepts/detected").expect("defs/concepts/detected.toml");
+        if let Some(emits) = det_def.get("emit").and_then(Value::as_object) {
+            for (k, v) in emits {
+                if v.as_str() == Some("prop") {
+                    required.insert(k.clone());
+                }
+            }
+        }
+
+        let things_def: Value = defs::load("game/things").expect("defs/game/things.toml");
+        if let Some(kinds) = things_def.get("kind").and_then(Value::as_object) {
+            for k in kinds.values() {
+                if let Some(ps) = k.get("props").and_then(Value::as_array) {
+                    for p in ps.iter().filter_map(Value::as_str) {
+                        required.insert(p.to_string());
+                    }
+                }
+            }
+        }
+
+        let missing: Vec<String> = required.into_iter().filter(|k| !mapped.contains(k.as_str())).collect();
+        assert!(missing.is_empty(), "missing prop kinds in defs/photos.toml [scene.prop]: {missing:?}");
     }
-    first_err.map_or(Ok(()), Err)
+
+    #[test]
+    fn summarize_service_results_succeeds_if_any_service_succeeds() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        defs::init(&root);
+        let d: Def = defs::load("photos").unwrap();
+        let svcs = load_services(&d).unwrap();
+        assert!(svcs.len() >= 2);
+        let partial_ok = vec![
+            Ok(None),
+            Ok(Some("panoramax: 2 posed".into())),
+            Err(anyhow::anyhow!("GET commons.wikimedia.org: status 429")),
+        ];
+        assert!(summarize_service_results(&svcs[..3], partial_ok).is_ok());
+
+        let all_err = vec![
+            Err(anyhow::anyhow!("fail 1")),
+            Err(anyhow::anyhow!("fail 2")),
+            Err(anyhow::anyhow!("fail 3")),
+        ];
+        assert!(summarize_service_results(&svcs[..3], all_err).is_err());
+    }
 }

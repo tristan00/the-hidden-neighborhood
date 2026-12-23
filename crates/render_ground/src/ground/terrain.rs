@@ -47,12 +47,13 @@ fn beyond_colour(map: &Map, pal: &Palette, fallback: Rgb) -> Rgb {
 pub fn draw(b: &mut Builder, map: &Map, pal: &Palette) -> Result<()> {
     let d: Def = map::defs::load("render/terrain")?;
     let half = map.meta.half_size;
-    let outside = beyond_colour(map, pal, d.outside);
+    let outside = super::surface::soil_earth_colour(beyond_colour(map, pal, d.outside), map, 0.25);
+    let unstated = super::surface::soil_earth_colour(d.unstated, map, 0.22);
     b.stand(None);
-    b.ground_square(half, &Paint::new("ground", d.unstated));
+    b.ground_square(half, &Paint::new("ground", unstated));
     b.stand(Some(0.0));
     let back = map.backdrop.as_ref();
-    let covered = back.and_then(|k| beyond::draw(b, k, pal, &d.beyond, outside, half, d.outside_drop)).unwrap_or(half);
+    let covered = back.and_then(|k| beyond::draw(b, map, k, pal, &d.beyond, outside, half, d.outside_drop)).unwrap_or(half);
     if back.is_some_and(|k| k.horizon.is_some()) {
         b.stand(None);
         return Ok(());
@@ -69,4 +70,18 @@ pub fn draw(b: &mut Builder, map: &Map, pal: &Palette) -> Result<()> {
     }
     b.stand(None);
     Ok(())
+}
+
+pub fn backdrop_ground(map: &Map) -> Result<Option<beyond::BackdropGround<'_>>> {
+    let Some(back) = &map.backdrop else { return Ok(None) };
+    let d: Def = map::defs::load("render/terrain")?;
+    let base = map.terrain.as_ref().and_then(|t| t.z.iter().copied().reduce(f32::min)).unwrap_or(0.0) as f64 - d.outside_drop;
+    Ok(Some(beyond::BackdropGround {
+        back,
+        inner: if back.terrain.is_some() { back.reach } else { map.meta.half_size },
+        base,
+        drop: d.outside_drop,
+        def: d.beyond,
+        water: beyond::BorderWater::from_map(map, &|p| map.terrain.as_ref().map_or(base, |g| g.at(p)), map.meta.half_size),
+    }))
 }

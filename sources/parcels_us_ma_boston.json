@@ -1,0 +1,113 @@
+{
+ "id": "parcels_us_ma_boston",
+ "name": "City of Boston Assessing Property Parcels FY26",
+ "license": "Public Records (City of Boston Assessing Department)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   42.22,
+   -71.19,
+   42.4,
+   -70.92
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  42.3333,
+  -71.03186
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gisportal.boston.gov/arcgis/rest/services/Assessing/PROPERTY_ASSESSMENT_PARCEL_JOIN_FY26/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=pid,lu,lu_desc,bldg_type,res_floor,cd_floor,res_units,com_units,living_area,yr_built,roof_structure,roof_cover,ext_fnished,bed_rms,tt_rms,num_parking&outSR=4326&f=geojson&orderByFields=objectid&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "pid",
+    "use": "lu_desc",
+    "building_levels": "res_floor|cd_floor",
+    "building_units": "res_units|com_units",
+    "building_start_date": "yr_built",
+    "building_roof_shape": "roof_structure",
+    "building_roof_material": "roof_cover",
+    "building_wall_material": "ext_fnished",
+    "building_bedrooms": "bed_rms",
+    "building_rooms": "tt_rms",
+    "building_garage_spaces": "num_parking",
+    "building_style": "bldg_type"
+   },
+   "derive": {
+    "building_living_area": [
+     "*",
+     "living_area",
+     0.09290304
+    ]
+   },
+   "words": {
+    "building_levels": "@count",
+    "building_units": "@count",
+    "building_start_date": "@count",
+    "building_bedrooms": "@count",
+    "building_rooms": "@count",
+    "building_garage_spaces": "@count",
+    "building_living_area": "@count",
+    "building_roof_shape": "@roof_shape_us_assessor",
+    "building_roof_material": "@roof_material_us_assessor",
+    "building_wall_material": "@wall_material_us_assessor",
+    "building_style": "@style_us_assessor",
+    "use": [
+     [
+      "residential",
+      [
+       "dwelling",
+       "condo",
+       "apt",
+       "resid",
+       "family",
+       "fam"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "comm",
+       "retail",
+       "office",
+       "hotel",
+       "store"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "ind",
+       "wareh",
+       "manuf"
+      ]
+     ],
+     [
+      "exempt",
+      [
+       "exempt",
+       "tax exempt"
+      ]
+     ]
+    ]
+   }
+  }
+ ],
+ "complete": [
+  "parcel"
+ ]
+}

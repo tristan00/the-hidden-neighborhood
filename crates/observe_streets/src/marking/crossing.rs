@@ -1,7 +1,6 @@
-use super::Def as MDef;
+use map::area::ObservedMarking;
 use map::claims::{matches, Claim};
 use map::gx::{self, P};
-use map::schema::Marking;
 use observe::world::World;
 use geo::Contains;
 use serde::Deserialize;
@@ -54,7 +53,7 @@ struct Cand {
     record: BTreeMap<String, String>,
 }
 
-pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync), out: &mut Vec<Marking>) {
+pub fn run(w: &mut World, md: &super::Def, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync), out: &mut Vec<ObservedMarking>) {
     let d = &md.crossing;
     let any = |c: &Claim, m: &BTreeMap<String, String>| m.iter().any(|(k, pat)| matches(c.s(k), pat));
     let style_of = |c: &Claim| c.s("markings").and_then(|v| d.styles.iter().find(|(pat, _)| matches(Some(v), pat)).map(|(_, s)| s.clone()));
@@ -82,8 +81,14 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
     }
     let mut arms: Vec<(usize, Vec<f64>)> = vec![];
     for es in ends.values().filter(|v| v.len() >= d.junction_ends) {
-        let reach = es.iter().map(|(i, _)| edges[*i].hw[0].max(edges[*i].hw[1])).fold(0.0, f64::max);
+        let reach = es.iter().filter_map(|(i, _)| Some(edges[*i].hw[0]?.max(edges[*i].hw[1]?))).fold(0.0, f64::max);
+        if reach <= 0.0 {
+            continue;
+        }
         for &(ei, at_start) in es {
+            if edges[ei].hw[0].is_none() || edges[ei].hw[1].is_none() {
+                continue;
+            }
             let len = gx::length(&edges[ei].pts);
             let n = (d.search / d.search_step).ceil() as usize;
             let ss: Vec<f64> = (0..=n).map(|k| reach + d.width / 2.0 + k as f64 * d.search_step).filter(|s| *s < len / 2.0).map(|s| if at_start { s } else { len - s }).collect();
@@ -92,18 +97,21 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
     }
     let mut centre = gx::SegIndex::new();
     for (i, e) in edges.iter().enumerate() {
-        centre.add_line(&e.pts, i);
+        if e.hw[0].is_some() && e.hw[1].is_some() {
+            centre.add_line(&e.pts, i);
+        }
     }
-    let reach = edges.iter().map(|e| e.hw[0].max(e.hw[1])).fold(0.0, f64::max);
+    let reach = edges.iter().filter_map(|e| Some(e.hw[0]?.max(e.hw[1]?))).fold(0.0, f64::max);
     let lum = |q: P| rgb(q).map(|c| super::luma(&c));
     let read = |ei: usize, s: f64| -> (bool, bool, bool, P, P, P) {
         let e = &edges[ei];
+        let (hw0, hw1) = (e.hw[0].unwrap_or(0.0), e.hw[1].unwrap_or(0.0));
         let (c0, t) = gx::along(&e.pts, s);
         let n = gx::perp(t);
-        let a = gx::add(c0, gx::mul(n, -e.hw[1]));
-        let b = gx::add(c0, gx::mul(n, e.hw[0]));
+        let a = gx::add(c0, gx::mul(n, -hw1));
+        let b = gx::add(c0, gx::mul(n, hw0));
         let edge_len = gx::length(&e.pts);
-        let k = ((e.hw[0] + e.hw[1]) / md.lines.across).ceil() as usize;
+        let k = ((hw0 + hw1) / md.lines.across).ceil() as usize;
         let sample = |off: f64| -> Vec<[f64; 3]> {
             let mut v = vec![];
             for jj in 0..=(d.width / md.lines.across) as usize {
@@ -111,7 +119,7 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
                 let (cc, tt) = gx::along(&e.pts, (s + along).clamp(0.0, edge_len));
                 let nn = gx::perp(tt);
                 for i in 0..=k {
-                    if let Some(c) = rgb(gx::add(cc, gx::mul(nn, -e.hw[1] + i as f64 * md.lines.across))) {
+                    if let Some(c) = rgb(gx::add(cc, gx::mul(nn, -hw1 + i as f64 * md.lines.across))) {
                         v.push(c);
                     }
                 }
@@ -162,6 +170,41 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         cands.push(Cand { p: gx::along(&edges[*ei].pts, s).0, marked: Some(true), style: None, signals: false, tactile: false, tactile_colour: String::new(), source: false, record: BTreeMap::new() });
         found += 1;
     }
+    let mut walk_parts = vec![w.net.shared.clone()];
+    for e in edges {
+        for (side, sgn) in [(0, 1.0), (1, -1.0)] {
+            if let (Some(hw_s), Some(wk_s)) = (e.hw[side], e.walk[side]) {
+                if wk_s > 0.0 {
+                    let from = hw_s + e.verge[side].unwrap_or(0.0);
+                    let to = from + wk_s;
+                    if sgn > 0.0 {
+                        walk_parts.push(gx::strip(&e.pts, to, -from));
+                    } else {
+                        walk_parts.push(gx::strip(&e.pts, -from, to));
+                    }
+                }
+            }
+        }
+    }
+    for c in w.facts.get("path") {
+        if matches(c.s("class"), "footway|sidewalk|pedestrian|path|steps") {
+            if let Some(a) = c.area() {
+                walk_parts.push(a.clone());
+            } else if let Some(l) = c.line() {
+                walk_parts.push(gx::strip(l, 1.0, 1.0));
+            }
+        }
+    }
+    for kind in ["road", "area", "landuse", "leisure_area"] {
+        for c in w.facts.get(kind) {
+            if matches(c.s("class"), "pedestrian|footway|living_street") || matches(c.s("type"), "pedestrian|footway|plaza|square") || matches(c.s("use"), "pedestrian|plaza|square") || matches(c.s("place"), "square") {
+                if let Some(a) = c.area() {
+                    walk_parts.push(a.clone());
+                }
+            }
+        }
+    }
+    let walk_areas = gx::union_all(&walk_parts);
     let mut drawn: Vec<(P, P, P, bool, Option<String>, bool, bool, bool, bool, String, BTreeMap<String, String>)> = vec![];
     let mut placed: Vec<P> = vec![];
     let (mut cw_seen, mut from_paint, mut unstated) = (0, 0, 0);
@@ -169,9 +212,28 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         if !w.in_bounds(c.p) || c.marked == Some(false) || placed.iter().any(|q| gx::dist(*q, c.p) < d.merge) {
             continue;
         }
-        let Some(ei) = centre.tags_near(c.p, reach).into_iter().filter(|&j| gx::line_dist(c.p, &edges[j].pts) <= edges[j].hw[0].max(edges[j].hw[1])).min_by(|&a, &b| gx::line_dist(c.p, &edges[a].pts).total_cmp(&gx::line_dist(c.p, &edges[b].pts))) else { continue };
+        let Some(ei) = centre.tags_near(c.p, reach).into_iter().filter(|&j| edges[j].hw[0].zip(edges[j].hw[1]).is_some_and(|(a, b)| gx::line_dist(c.p, &edges[j].pts) <= a.max(b))).min_by(|&a, &b| gx::line_dist(c.p, &edges[a].pts).total_cmp(&gx::line_dist(c.p, &edges[b].pts))) else { continue };
         let s = gx::line_closest(c.p, &edges[ei].pts).1;
-        let (seen, striped, yellow, a, b, t) = read(ei, s);
+        let (seen, striped, yellow, _, _, t) = read(ei, s);
+        let (c0, _) = gx::along(&edges[ei].pts, s);
+        let n = gx::perp(t);
+        let landing = 0.915;
+        let extend = |start: f64, dir: P| -> P {
+            let mut off = start;
+            let mut steps = 0;
+            while steps < 24 && w.net.carriage.contains(&geo::Point(gx::add(c0, gx::mul(dir, off + landing)))) && w.net.carriage.contains(&geo::Point(gx::add(c0, gx::mul(dir, off + 0.25)))) {
+                off += 0.25;
+                steps += 1;
+            }
+            gx::add(c0, gx::mul(dir, off))
+        };
+        let a = extend(edges[ei].hw[1].unwrap_or(0.0), gx::mul(n, -1.0));
+        let b = extend(edges[ei].hw[0].unwrap_or(0.0), n);
+        let lands_on_walk = walk_areas.contains(&geo::Point(gx::sub(a, gx::mul(n, landing)))) && walk_areas.contains(&geo::Point(gx::add(b, gx::mul(n, landing))));
+        let stated = c.source && c.marked == Some(true);
+        if !stated && !lands_on_walk {
+            continue;
+        }
         if c.marked.is_none() {
             unstated += 1;
             if !seen {
@@ -182,53 +244,44 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         placed.push(c.p);
         cw_seen += seen as usize;
         let style = c.style.clone().or_else(|| seen.then(|| if striped { "zebra".to_string() } else { "lines".to_string() }));
-        drawn.push((a, b, t, seen, style, c.signals, yellow, c.source || seen, c.tactile, c.tactile_colour.clone(), c.record.clone()));
+        drawn.push((a, b, t, seen, style, c.signals, yellow, stated, c.tactile, c.tactile_colour.clone(), c.record.clone()));
     }
-    let mut votes: BTreeMap<(bool, String), usize> = BTreeMap::new();
-    for x in &drawn {
-        if let Some(s) = &x.4 {
-            *votes.entry((x.5, s.clone())).or_default() += 1;
+    let _ = &drawn;
+    for (a, b, t, seen, style, sig, yellow, stated, tactile, tactile_colour, record) in drawn {
+        if !seen && !stated {
+            continue;
         }
-    }
-    let usual = |sig: bool| votes.iter().filter(|((g, _), _)| *g == sig).max_by_key(|x| x.1).map(|((_, s), _)| s.clone()).or_else(|| votes.iter().max_by_key(|x| x.1).map(|((_, s), _)| s.clone())).unwrap_or_else(|| "zebra".into());
-    let mut by_usual = 0;
-    for (a, b, t, seen, style, sig, yellow, _, tactile, tactile_colour, record) in drawn {
-        let st = style.clone().unwrap_or_else(|| {
-            by_usual += 1;
-            usual(sig)
-        });
         let color = if yellow { "yellow" } else { "white" }.to_string();
         let mut attrs = record;
-        attrs.insert("style".to_string(), st.clone());
+        if let Some(st) = &style {
+            attrs.insert("style".to_string(), st.clone());
+        }
         attrs.insert("signals".to_string(), if sig { "yes" } else { "no" }.to_string());
         attrs.insert("tactile".to_string(), if tactile { "yes" } else { "no" }.to_string());
-        if style.is_none() {
-            attrs.insert("style_from".to_string(), "place".to_string());
-        }
-        let inferred = !seen;
         let line = |o: f64| vec![gx::round_pt(gx::add(a, gx::mul(t, o))), gx::round_pt(gx::add(b, gx::mul(t, o)))];
-        let two = |dash: [f64; 2], out: &mut Vec<Marking>| {
+        let two = |dash: Option<[f64; 2]>, out: &mut Vec<ObservedMarking>| {
             for side in [-1.0, 1.0] {
-                out.push(Marking { kind: "crosswalk".into(), line: line(side * (d.width - d.line_width) / 2.0), width: d.line_width, dash, color: color.clone(), inferred, filled_by: String::new(), attrs: attrs.clone() });
+                out.push(ObservedMarking { kind: "crosswalk".into(), line: line(side * (d.width - d.line_width) / 2.0), width: Some(d.line_width), dash, color: Some(color.clone()), source: if seen { "orthophoto" } else { "street" }.into(), attrs: attrs.clone() });
             }
         };
-        match st.as_str() {
-            "zebra" | "ladder" | "surface" => {
-                let dash = if st == "surface" { [0.0, 0.0] } else { d.stripe };
-                out.push(Marking { kind: "crosswalk".into(), line: line(0.0), width: d.width, dash, color: color.clone(), inferred, filled_by: String::new(), attrs: attrs.clone() });
+        match style.as_deref() {
+            Some("zebra" | "ladder" | "surface") => {
+                let st = style.as_deref().unwrap_or("");
+                let dash = (st != "surface").then_some(d.stripe);
+                out.push(ObservedMarking { kind: "crosswalk".into(), line: line(0.0), width: Some(d.width), dash, color: Some(color.clone()), source: if seen { "orthophoto" } else { "street" }.into(), attrs: attrs.clone() });
                 if st == "ladder" {
-                    two([0.0, 0.0], out);
+                    two(None, out);
                 }
             }
-            "dashes" => two(d.dashes, out),
-            "dots" => two(d.dots, out),
-            _ => two([0.0, 0.0], out),
+            Some("dashes") => two(Some(d.dashes), out),
+            Some("dots") => two(Some(d.dots), out),
+            _ => two(None, out),
         }
         if tactile {
             for (end, sgn) in [(a, -1.0), (b, 1.0)] {
                 let n = gx::mul(gx::perp(t), sgn * d.tactile_depth / 2.0);
                 let c = gx::add(end, n);
-                out.push(Marking { kind: "tactile".into(), line: vec![gx::round_pt(gx::sub(c, gx::mul(t, d.width / 2.0))), gx::round_pt(gx::add(c, gx::mul(t, d.width / 2.0)))], width: d.tactile_depth, dash: [0.0, 0.0], color: tactile_colour.clone(), inferred: false, filled_by: String::new(), attrs: BTreeMap::new() });
+                out.push(ObservedMarking { kind: "tactile".into(), line: vec![gx::round_pt(gx::sub(c, gx::mul(t, d.width / 2.0))), gx::round_pt(gx::add(c, gx::mul(t, d.width / 2.0)))], width: Some(d.tactile_depth), dash: None, color: Some(tactile_colour.clone()), source: "street".into(), attrs: BTreeMap::new() });
             }
         }
     }
@@ -240,7 +293,7 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
         }
         let Some((q, _, ei)) = centre.near(p, reach * 2.0) else { continue };
         let (_, t) = gx::along(&edges[ei].pts, gx::line_closest(q, &edges[ei].pts).1);
-        out.push(Marking { kind: "tactile".into(), line: vec![gx::round_pt(gx::sub(p, gx::mul(t, d.width / 2.0))), gx::round_pt(gx::add(p, gx::mul(t, d.width / 2.0)))], width: d.tactile_depth, dash: [0.0, 0.0], color: c.s("tactile_paving_colour").unwrap_or("").to_string(), inferred: false, filled_by: String::new(), attrs: BTreeMap::new() });
+        out.push(ObservedMarking { kind: "tactile".into(), line: vec![gx::round_pt(gx::sub(p, gx::mul(t, d.width / 2.0))), gx::round_pt(gx::add(p, gx::mul(t, d.width / 2.0)))], width: Some(d.tactile_depth), dash: None, color: c.s("tactile_paving_colour").map(str::to_string), source: c.source.clone(), attrs: BTreeMap::new() });
         kerb_pads += 1;
     }
     w.ledger.observe("crosswalks drawn", placed.len());
@@ -248,6 +301,5 @@ pub fn run(w: &mut World, md: &MDef, rgb: &(dyn Fn(P) -> Option<[f64; 3]> + Sync
     w.ledger.observe("crossings stating nothing about paint, drawn where the orthophoto shows it", from_paint);
     w.ledger.observe("crossings stating nothing about paint", unstated);
     w.ledger.observe("crosswalks no source maps, found in the orthophoto on junction arms", found);
-    w.ledger.infer("crosswalk styles taken from this place's crossings of their kind", by_usual);
     w.ledger.observe("tactile pads at mapped kerbs stating them", kerb_pads);
 }

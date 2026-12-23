@@ -1,0 +1,43 @@
+{
+ "id": "roads_ie_dublin_speed_evidence",
+ "name": "Dublin City Council speed limit zones (Smart Dublin, evidence)",
+ "license": "CC BY 4.0 (Dublin City Council, via Smart Dublin)",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   53.29,
+   -6.4,
+   53.42,
+   -6.13
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "sample": [
+  53.332,
+  -6.358
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/PyGgzM45TvWtSBsM/arcgis/rest/services/Speed_Limit_Zones_-_Public_View/FeatureServer/0/query?where=Speed_Limi%3E0&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=FID,Speed_Limi&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Speed_Limi": "*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "maxspeed": "Speed_Limi"
+   }
+  }
+ ]
+}

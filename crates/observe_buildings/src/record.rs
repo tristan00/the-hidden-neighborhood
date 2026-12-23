@@ -1,4 +1,4 @@
-use crate::building::{self, apply_class, year_of};
+use crate::building::{self, year_of};
 use map::claims::Claim;
 use observe::world::World;
 use anyhow::Result;
@@ -39,12 +39,40 @@ fn claim_year(c: &Claim, keys: &[&str], valid: [i32; 2]) -> Option<i32> {
     })
 }
 
-fn own(b: &mut map::schema::Building, c: &Claim, d: &Def, bd: &building::Def) {
+fn estimated_use_contradicts(class: &str, use_: &str) -> bool {
+    match class {
+        "industrial" | "commercial" | "civic" | "outbuilding" => use_ == "residential",
+        "house" | "apartments" => use_ == "non_residential",
+        _ => false,
+    }
+}
+
+fn own(b: &mut map::area::ObservedBuilding, c: &Claim, d: &Def, bd: &building::Def, conflicts: &mut Vec<String>) {
     b.year = claim_year(c, &["start_date"], bd.year_valid);
-    b.use_ = c.s("use").map(|s| s.to_lowercase()).unwrap_or_default();
+    if b.year.is_some() {
+        b.attr_sources.insert("year".into(), c.source.clone());
+    }
+    let raw_use = c.s("use").map(|s| s.to_lowercase()).unwrap_or_default();
+    b.use_ = if !raw_use.is_empty() && is_estimated(c, "use") && estimated_use_contradicts(b.class.as_deref().unwrap_or(""), &raw_use) {
+        conflicts.push(format!("building {}: estimated use {:?} ignored for class {:?}", c.key(), raw_use, b.class));
+        None
+    } else if raw_use.is_empty() {
+        None
+    } else {
+        b.attr_sources.insert("use".into(), c.source.clone());
+        Some(raw_use)
+    };
     b.units = c.f("units").filter(|u| *u >= 0.0 && u.fract() == 0.0).map(|u| u as u32);
+    if b.units.is_some() {
+        b.attr_sources.insert("units".into(), c.source.clone());
+    }
     b.levels_underground = c.f("levels_underground").filter(|l| *l >= 0.0);
     b.roof_levels = c.f("roof_levels").filter(|l| *l >= 0.0);
+    for k in ["built_form", "gsi_class", "storeys_total"] {
+        if let Some(v) = c.attrs.get(k).and_then(val_str) {
+            b.record.insert(k.into(), v);
+        }
+    }
     for k in &d.record_attrs {
         if let Some(v) = c.attrs.get(k).and_then(val_str) {
             b.record.insert(k.clone(), v);
@@ -64,14 +92,20 @@ fn parcel_val(p: &Claim, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|k| p.attrs.get(*k).and_then(val_str))
 }
 
+fn is_estimated(c: &Claim, key: &str) -> bool {
+    c.attrs.get("estimated").and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(key)))
+}
+
 const PARCEL_DIRECT_KEYS: &[&str] = &[
     "year_built", "building_start_date",
     "stories", "building_levels",
     "units", "building_units",
-    "wall_material", "building_wall_material",
+    "wall_material", "building_wall_material", "exterior_wall", "ext_wall", "wall_type", "cladding",
     "roof_material", "building_roof_material",
     "roof_shape", "building_roof_shape",
     "building_garage_spaces", "building_living_area",
+    "garages_detached", "carports",
+    "foundation",
 ];
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -79,7 +113,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let bd: building::Def = w.def("building")?;
     for b in w.bld.iter_mut() {
         let c = b.claim.clone();
-        own(&mut b.b, &c, &d, &bd);
+        own(&mut b.b, &c, &d, &bd, &mut w.ledger.conflicts);
     }
     let unread: Vec<String> = w.bld.iter().filter(|b| b.b.year.is_none()).filter_map(|b| b.claim.attrs.get("start_date").and_then(val_str)).collect();
     if !unread.is_empty() {
@@ -103,27 +137,27 @@ pub fn run(w: &mut World) -> Result<()> {
         let Some(pb) = a.bounding_rect() else { continue };
         let main = (0..w.bld.len())
             .filter(|&i| boxes[i].is_some_and(|r| r.intersects(&pb)))
-            .filter(|&i| bd.class.get(&w.bld[i].b.class).is_some_and(|k| k.main))
+            .filter(|&i| w.bld[i].b.class.as_deref().is_none_or(|cl| bd.class.get(cl).is_some_and(|k| k.main)))
             .filter(|&i| map::gx::inter(&w.bld[i].poly, a).unsigned_area() >= d.on_parcel * areas[i])
             .max_by(|&x, &y| areas[x].total_cmp(&areas[y]));
         let Some(i) = main else { continue };
         joined += 1;
         let b = &mut w.bld[i];
         b.b.record.insert("parcel".into(), p.key());
-        if b.b.year.is_none() {
+        if b.b.year.is_none() || is_estimated(&b.claim, "start_date") {
             if let Some(y) = claim_year(p, &["year_built", "building_start_date"], bd.year_valid) {
                 b.b.year = Some(y);
                 years += 1;
             }
         }
-        if b.b.units.is_none() {
+        if b.b.units.is_none() || is_estimated(&b.claim, "units") {
             if let Some(u) = parcel_num(p, &["units", "building_units"]).filter(|u| *u > 0.0 && u.fract() == 0.0) {
                 b.b.units = Some(u as u32);
                 units += 1;
             }
         }
         for k in &d.record_attrs {
-            if b.b.record.contains_key(k) {
+            if b.b.record.contains_key(k) && !is_estimated(&b.claim, k) {
                 continue;
             }
             let prefixed = format!("building_{k}");
@@ -141,8 +175,18 @@ pub fn run(w: &mut World) -> Result<()> {
                 facts += 1;
             }
         }
+        if !b.b.record.contains_key("garage") {
+            if let Some(gd) = parcel_num(p, &["garages_detached"]).filter(|n| *n > 0.0) {
+                b.b.record.insert("garage".into(), "detached".into());
+                b.b.record.entry("garage_cars".into()).or_insert_with(|| (gd.round() as u32).to_string());
+                facts += 1;
+            } else if parcel_num(p, &["carports"]).is_some_and(|n| n > 0.0) {
+                b.b.record.insert("garage".into(), "carport".into());
+                facts += 1;
+            }
+        }
         let mut again = false;
-        if b.claim.f("levels").is_none() {
+        if b.claim.f("levels").is_none() || is_estimated(&b.claim, "levels") {
             if let Some(l) = parcel_num(p, &["stories", "building_levels"]).filter(|l| *l >= bd.levels_valid[0] && *l <= bd.levels_valid[1]) {
                 b.claim.attrs.insert("levels".into(), json!(l));
                 storeys += 1;
@@ -150,8 +194,8 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
         if b.claim.s("wall_material").is_none() {
-            if let Some(t) = parcel_str(p, &["wall_material", "building_wall_material"]) {
-                match coded(t, &d.wall_words) {
+            if let Some(t) = parcel_str(p, &["wall_material", "building_wall_material", "exterior_wall", "ext_wall", "wall_type", "cladding"]) {
+                match coded(t, &d.wall_words).or_else(|| crate::walls::normalize_wall_tag(t)) {
                     Some(m) => {
                         b.claim.attrs.insert("wall_material".into(), json!(m));
                         walls += 1;
@@ -162,7 +206,7 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
         if b.claim.s("roof_material").is_none() {
-            if let Some(m) = parcel_str(p, &["roof_material", "building_roof_material"]).and_then(|t| coded(t, &d.roof_words)) {
+            if let Some(m) = parcel_str(p, &["roof_material", "building_roof_material"]).and_then(|t| coded(t, &d.roof_words).or_else(|| crate::walls::normalize_roof_tag(t))) {
                 b.claim.attrs.insert("roof_material".into(), json!(m));
                 roofs += 1;
             }
@@ -173,14 +217,7 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
         if again {
-            let class = b.b.class.clone();
-            let keep: Vec<String> = b.b.inferred.iter().filter(|x| x.starts_with("class")).cloned().collect();
-            apply_class(b, &bd, &class, "");
-            for k in keep {
-                if !b.b.inferred.contains(&k) {
-                    b.b.inferred.push(k);
-                }
-            }
+            building::apply_observed(b, &bd, None);
         }
     }
     if parcels.is_empty() {
@@ -220,7 +257,7 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe("building dwelling counts from distinct mapped addresses inside the footprint", addr_units);
     w.ledger.observe("buildings with a stated year built", w.bld.iter().filter(|b| b.b.year.is_some()).count());
-    w.ledger.observe("buildings with a stated use", w.bld.iter().filter(|b| !b.b.use_.is_empty()).count());
+    w.ledger.observe("buildings with a stated use", w.bld.iter().filter(|b| b.b.use_.is_some()).count());
     w.ledger.observe("buildings with a stated dwelling count", w.bld.iter().filter(|b| b.b.units.is_some()).count());
     w.ledger.observe("buildings with stated storeys below ground", w.bld.iter().filter(|b| b.b.levels_underground.is_some()).count());
     w.ledger.observe("buildings with stated storeys in the roof", w.bld.iter().filter(|b| b.b.roof_levels.is_some()).count());
@@ -272,5 +309,33 @@ mod tests {
         assert_eq!(claim_year(&mk(json!(1939.0)), &["start_date"], [1600, 2030]), Some(1939));
         assert_eq!(claim_year(&mk(json!("1964-05")), &["start_date"], [1600, 2030]), Some(1964));
         assert_eq!(claim_year(&mk(json!(0)), &["start_date"], [1600, 2030]), None);
+    }
+
+    #[test]
+    fn is_estimated_flags_only_listed_keys() {
+        let c = Claim {
+            source: "nsi".into(),
+            unit: "nsi".into(),
+            fid: "1".into(),
+            kind: "building".into(),
+            geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }),
+            attrs: [("estimated".into(), json!(["start_date", "floor_area"]))].into(),
+            priority: 40,
+            attrs_only: false,
+        };
+        assert!(is_estimated(&c, "start_date"));
+        assert!(is_estimated(&c, "floor_area"));
+        assert!(!is_estimated(&c, "levels"));
+    }
+
+    #[test]
+    fn estimated_use_contradicting_class_is_rejected() {
+        assert!(estimated_use_contradicts("industrial", "residential"));
+        assert!(estimated_use_contradicts("commercial", "residential"));
+        assert!(estimated_use_contradicts("outbuilding", "residential"));
+        assert!(estimated_use_contradicts("house", "non_residential"));
+        assert!(!estimated_use_contradicts("house", "residential"));
+        assert!(!estimated_use_contradicts("commercial", "non_residential"));
+        assert!(!estimated_use_contradicts("other", "residential"));
     }
 }

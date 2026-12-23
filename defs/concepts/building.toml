@@ -6,7 +6,7 @@ year_valid = [1000, 2100]
 
 not_building = [{ bridge = "yes" }, { man_made = "bridge" }, { location = "underground" }]
 
-open_types = "roof|carport|porch"
+open_types = "roof|carport|porch|canopy"
 
 [[type_fact]]
 when = "bungalow"
@@ -40,7 +40,7 @@ class = "house"
 when = { type = "residential" }
 class = "apartments"
 [[rule]]
-when = { type = "garage|garages|carport|shed|hut|greenhouse|outbuilding|barn|roof" }
+when = { type = "garage|garages|carport|shed|hut|greenhouse|outbuilding|barn|roof|canopy" }
 class = "outbuilding"
 [[rule]]
 when = { type = "commercial|retail|office|supermarket|kiosk|hotel" }
@@ -58,31 +58,6 @@ class = "outbuilding"
 when = { role = "home" }
 class = "house"
 [[rule]]
-zone = "allotments"
-area = [0.0, { measure = "quantile", q = 0.9, kind = "building", attr = "@area", where = { type = "shed|hut" }, valid = [2.0, 200.0], min_samples = 10, default = 60.0 }]
-class = "outbuilding"
-kind = "shed"
-[[rule]]
-zone = "residential"
-area = [0.0, { measure = "quantile", q = 0.1, kind = "building", attr = "@area", where = { type = "house|detached" }, valid = [10.0, 80.0], min_samples = 10, default = 40.0 }]
-class = "outbuilding"
-[[rule]]
-zone = "residential"
-area = [0.0, 600.0]
-class = "house"
-[[rule]]
-zone = "residential"
-class = "apartments"
-[[rule]]
-zone = "commercial|retail"
-class = "commercial"
-[[rule]]
-zone = "industrial"
-class = "industrial"
-[[rule]]
-area = [0.0, 40.0]
-class = "outbuilding"
-[[rule]]
 holds = "civic_place"
 class = "civic"
 [[rule]]
@@ -90,13 +65,18 @@ holds = "shop"
 class = "commercial"
 
 [class]
-house = { levels = { measure = "median", kind = "building", attr = "levels", where = { type = "house|detached|residential" }, valid = [1.0, 4.0], min_samples = 10, default = 2.0 }, floor_height = 3.0, plinth = 0.5, wall_material = { measure = "mode", kind = "building", attr = "wall_material", where = { type = "house|detached|semidetached_house|terrace|residential" }, min_samples = 10, default = "unknown" }, main = true }
+house = { levels = { measure = "median", kind = "building", attr = "levels", where = { type = "house|detached|residential" }, valid = [1.0, 4.0], min_samples = 10, default = 1.0 }, floor_height = 2.8, plinth = 0.35, wall_material = { measure = "mode", kind = "building", attr = "wall_material", where = { type = "house|detached|semidetached_house|terrace|residential" }, min_samples = 10, default = "unknown" }, main = true }
 apartments = { levels = { measure = "median", kind = "building", attr = "levels", where = { type = "apartments" }, valid = [2.0, 40.0], min_samples = 5, default = 3.0 }, floor_height = 3.0, plinth = 0.5, wall_material = { measure = "mode", kind = "building", attr = "wall_material", where = { type = "apartments|residential" }, min_samples = 10, default = "unknown" }, main = true }
-outbuilding = { levels = 1.0, floor_height = 2.7, plinth = 0.0, wall_material = "unknown", main = false }
+outbuilding = { levels = 1.0, floor_height = 2.5, plinth = 0.0, wall_material = "unknown", main = false }
 commercial = { levels = { measure = "median", kind = "building", attr = "levels", where = { type = "commercial|retail|office" }, valid = [1.0, 60.0], min_samples = 5, default = 2.0 }, floor_height = 4.0, plinth = 0.0, wall_material = "unknown", main = true }
-industrial = { levels = 1.0, floor_height = 6.0, plinth = 0.0, wall_material = "metal", main = true }
+industrial = { levels = 1.0, floor_height = 6.0, plinth = 0.0, wall_material = "unknown", main = true }
 civic = { levels = 2.0, floor_height = 4.0, plinth = 0.5, wall_material = "unknown", main = true }
 other = { levels = 1.0, floor_height = 3.0, plinth = 0.0, wall_material = "unknown", main = true }
+
+[attached]
+touch_m = 0.2
+shared_min = 3.0
+min_area = 40.0
 
 [bridge]
 overlap = 0.5

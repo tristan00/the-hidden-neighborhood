@@ -1,10 +1,9 @@
 use super::matching::overlap;
 use super::stats::{commonest, share, Cat, Num};
-use super::{def_num, def_range, Def, Holdout};
-use anyhow::{bail, Context, Result};
+use super::{def_range, Def, Holdout};
+use anyhow::{bail, Result};
 use geo::{Area, BooleanOps, BoundingRect, MultiPolygon, Rect};
 use map::claims::{matches, Claim};
-use map::gx;
 use observe::world::{Bld, World};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -36,22 +35,12 @@ impl<'a> Blds<'a> {
     pub(crate) fn stated(&self, b: &Bld, attrs: &str) -> bool {
         self.facts.get(&b.claim.key()).is_some_and(|c| attrs.split('|').any(|k| c.attrs.get(k).is_some_and(|v| !v.is_null())))
     }
-    pub(crate) fn guessed(b: &Bld, name: &str) -> bool {
-        b.b.inferred.iter().any(|x| x == name)
-    }
-    pub(crate) fn class_value(&self, param: &str) -> String {
-        match self.w.ledger.params.get(param).map(|p| p.how) {
-            Some("measured") => "inferred: its class's value measured around the place".into(),
-            _ => "inferred: its class's value in defs".into(),
-        }
+    pub(crate) fn has_source(b: &Bld, name: &str) -> bool {
+        b.b.attr_sources.contains_key(name)
     }
     pub(crate) fn height_how(&self, b: &Bld) -> String {
-        if Self::guessed(b, "height") {
-            if Self::guessed(b, "levels") {
-                "inferred: its class's storeys times the storey height".into()
-            } else {
-                "inferred: stated storeys times the storey height".into()
-            }
+        if let Some(src) = b.b.attr_sources.get("eave").or_else(|| b.b.attr_sources.get("ridge")).or_else(|| b.b.attr_sources.get("height")) {
+            src.clone()
         } else if self.stated(b, "height|eave_height") {
             "stated by another source".into()
         } else {
@@ -59,12 +48,12 @@ impl<'a> Blds<'a> {
         }
     }
     fn levels_how(&self, b: &Bld) -> String {
-        if Self::guessed(b, "levels") {
-            self.class_value(&format!("building.class.{}.levels", b.b.class))
+        if let Some(src) = b.b.attr_sources.get("levels") {
+            src.clone()
         } else if self.stated(b, "levels") {
             "stated by another source".into()
         } else {
-            "counted from the wall height".into()
+            "observed".into()
         }
     }
 }
@@ -79,27 +68,40 @@ pub(crate) fn heights(d: &Def, withheld: &[Claim], w: &World) -> Result<Value> {
     let mut within: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut stated_levels: Vec<f64> = vec![];
     let mut levels = Num::default();
-    let mut unmatched = 0;
+    let (mut unmatched, mut top_unobs, mut eave_unobs, mut lv_unobs) = (0, 0, 0, 0);
     for c in withheld {
         let Some(a) = c.area() else { continue };
         let Some(b) = bs.on(a) else {
             unmatched += 1;
             continue;
         };
+        let base = b.b.base.unwrap_or(0.0);
         if let Some(h) = c.f("height").filter(|h| *h >= h0 && *h <= h1) {
-            top.add(h, b.b.ridge - b.b.base, &bs.height_how(b));
+            if let Some(r) = b.b.ridge {
+                top.add(h, r - base, &bs.height_how(b));
+            } else {
+                top_unobs += 1;
+            }
         }
         if let Some(h) = c.f("eave_height").filter(|h| *h >= h0 && *h <= h1) {
-            eave.add(h, b.b.eave - b.b.base, &bs.height_how(b));
+            if let Some(ev) = b.b.eave {
+                eave.add(h, ev - base, &bs.height_how(b));
+            } else {
+                eave_unobs += 1;
+            }
         }
         if let Some(l) = c.f("levels").filter(|l| *l >= lv0 && *l <= lv1) {
-            let how = bs.levels_how(b);
-            storeys.add(&format!("{l}"), &format!("{}", b.b.levels), &how);
-            let e = within.entry(how.clone()).or_default();
-            e.0 += 1;
-            e.1 += ((b.b.levels - l).abs() < within_one) as usize;
-            stated_levels.push(l);
-            levels.add(l, b.b.levels, &how);
+            if let Some(lv) = b.b.levels {
+                let how = bs.levels_how(b);
+                storeys.add(&format!("{l}"), &format!("{lv}"), &how);
+                let e = within.entry(how.clone()).or_default();
+                e.0 += 1;
+                e.1 += ((lv - l).abs() < within_one) as usize;
+                stated_levels.push(l);
+                levels.add(l, lv, &how);
+            } else {
+                lv_unobs += 1;
+            }
         }
     }
     let mut s = storeys.out();
@@ -113,8 +115,11 @@ pub(crate) fn heights(d: &Def, withheld: &[Claim], w: &World) -> Result<Value> {
         s["by_how"][how]["within_one"] = share(*r, *k);
     }
     Ok(json!({
-        "compare": "stated heights and storeys against the map building covering most of the footprint: total height against the roof top above the base, eave height against the walls' top, storeys exactly, within one, and their error (map minus stated)",
+        "compare": "stated heights and storeys against Stage 1 observed building covering most of the footprint",
         "no_map_building": unmatched,
+        "height_coverage": share(top.out()["n"].as_u64().unwrap_or(0) as usize, top.out()["n"].as_u64().unwrap_or(0) as usize + top_unobs),
+        "eave_coverage": share(eave.out()["n"].as_u64().unwrap_or(0) as usize, eave.out()["n"].as_u64().unwrap_or(0) as usize + eave_unobs),
+        "levels_coverage": share(n, n + lv_unobs),
         "height": top.out(),
         "eave_height": eave.out(),
         "storeys": s,
@@ -124,38 +129,30 @@ pub(crate) fn heights(d: &Def, withheld: &[Claim], w: &World) -> Result<Value> {
 
 pub(crate) fn roofs(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
     let bs = Blds::new(w, d.building_match);
-    let wide = def_num("roof", &["max_pitched_width"])?.as_float().context("defs/concepts/roof.toml: max_pitched_width")?;
-    let how = |b: &Bld| -> String {
-        if Blds::guessed(b, "roof") {
-            let short = gx::obb(&b.poly).map_or(0.0, |o| 2.0 * o.3);
-            if short > wide {
-                "inferred: footprint too wide for a pitched roof".into()
-            } else {
-                bs.class_value(&format!("roof.class.{}.shape", b.b.class))
-            }
-        } else if bs.stated(b, "roof_shape") {
-            "stated by another source".into()
-        } else {
-            "measured in the lidar".into()
-        }
-    };
     let kind = |s: &str| if matches(Some(s), &h.kinds) { "sloped" } else { "flat" };
     let (mut shape, mut sloped) = (Cat::default(), Cat::default());
-    let mut unmatched = 0;
+    let (mut unmatched, mut unobs) = (0, 0);
     for c in withheld {
         let (Some(a), Some(stated)) = (c.area(), c.s("roof_shape")) else { continue };
         let Some(b) = bs.on(a) else {
             unmatched += 1;
             continue;
         };
+        let Some(roof) = b.b.roof.as_deref() else {
+            unobs += 1;
+            continue;
+        };
         let stated = stated.to_lowercase();
-        let hw = how(b);
-        shape.add(&stated, &b.b.roof, &hw);
-        sloped.add(kind(&stated), kind(&b.b.roof), &hw);
+        let hw = b.b.attr_sources.get("roof").cloned().unwrap_or_else(|| "observed".into());
+        shape.add(&stated, roof, &hw);
+        sloped.add(kind(&stated), kind(roof), &hw);
     }
+    let obs = shape.n();
     Ok(json!({
-        "compare": "stated roof shape against the map roof on the same footprint: the same shape, and the same kind (sloped or flat)",
+        "compare": "stated roof shape against Stage 1 observed roof on the same footprint",
         "no_map_building": unmatched,
+        "unobserved": unobs,
+        "coverage": share(obs, obs + unobs),
         "shape": shape.out(),
         "kind": sloped.out(),
     }))
@@ -163,29 +160,32 @@ pub(crate) fn roofs(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Resu
 
 pub(crate) fn materials(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
     let bs = Blds::new(w, d.building_match);
-    let (get, param): (fn(&Bld) -> &str, &str) = match h.attrs.as_str() {
-        "wall_material" => (|b| b.b.wall_material.as_str(), "building.class.{}.wall_material"),
-        "roof_material" => (|b| b.b.roof_material.as_str(), "roof.class.{}.material"),
+    let get: fn(&Bld) -> Option<&str> = match h.attrs.as_str() {
+        "wall_material" => |b| b.b.wall_material.as_deref(),
+        "roof_material" => |b| b.b.roof_material.as_deref(),
         other => bail!("defs/verify.toml: holdout {}: materials compares wall_material or roof_material, not {other}", h.name),
     };
     let mut cat = Cat::default();
-    let mut unmatched = 0;
+    let (mut unmatched, mut unobs) = (0, 0);
     for c in withheld {
         let (Some(a), Some(stated)) = (c.area(), c.s(&h.attrs)) else { continue };
         let Some(b) = bs.on(a) else {
             unmatched += 1;
             continue;
         };
-        let how = if Blds::guessed(b, &h.attrs) {
-            bs.class_value(&param.replace("{}", &b.b.class))
-        } else {
-            "stated by another source".into()
+        let Some(got) = get(b) else {
+            unobs += 1;
+            continue;
         };
-        cat.add(&stated.to_lowercase(), get(b), &how);
+        let how = b.b.attr_sources.get(&h.attrs).cloned().unwrap_or_else(|| "stated by another source".into());
+        cat.add(&stated.to_lowercase(), got, &how);
     }
+    let obs = cat.n();
     Ok(json!({
-        "compare": format!("stated {} against the map building's on the same footprint", h.attrs),
+        "compare": format!("stated {} against Stage 1 observed value on the same footprint", h.attrs),
         "no_map_building": unmatched,
+        "unobserved": unobs,
+        "coverage": share(obs, obs + unobs),
         "material": cat.out(),
     }))
 }

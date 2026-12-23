@@ -1,0 +1,231 @@
+{
+ "id": "transit_gb_direct",
+ "name": "Great Britain Regional GTFS Transit Feeds (DfT Bus Open Data Service)",
+ "license": "Open Government Licence v3.0 (Department for Transport BODS)",
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   49.8,
+   -8.7,
+   60.9,
+   1.8
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  51.52766,
+  -0.1946
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "gb_london",
+    "provider": "TfL / BODS London",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/london/",
+    "bbox": [
+     51.25,
+     -0.55,
+     51.72,
+     0.36
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_south_east",
+    "provider": "BODS South East",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/south_east/",
+    "bbox": [
+     50.55,
+     -1.95,
+     52.2,
+     1.5
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_south_west",
+    "provider": "BODS South West",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/south_west/",
+    "bbox": [
+     49.8,
+     -6.4,
+     52.15,
+     -1.5
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_east_anglia",
+    "provider": "BODS East of England",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/east_anglia/",
+    "bbox": [
+     51.4,
+     -0.75,
+     53.05,
+     1.8
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_west_midlands",
+    "provider": "BODS West Midlands",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/west_midlands/",
+    "bbox": [
+     51.8,
+     -3.25,
+     53.25,
+     -1.2
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_east_midlands",
+    "provider": "BODS East Midlands",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/east_midlands/",
+    "bbox": [
+     52.0,
+     -2.05,
+     53.65,
+     0.35
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_yorkshire",
+    "provider": "BODS Yorkshire and Humber",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/yorkshire/",
+    "bbox": [
+     53.3,
+     -2.55,
+     54.6,
+     0.2
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_north_west",
+    "provider": "BODS North West",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/north_west/",
+    "bbox": [
+     52.95,
+     -3.7,
+     55.2,
+     -1.85
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_north_east",
+    "provider": "BODS North East",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/north_east/",
+    "bbox": [
+     54.4,
+     -2.7,
+     55.85,
+     -0.75
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_wales",
+    "provider": "BODS Wales",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/wales/",
+    "bbox": [
+     51.35,
+     -5.4,
+     53.45,
+     -2.65
+    ],
+    "countries": [
+     "GB"
+    ]
+   },
+   {
+    "id": "gb_scotland",
+    "provider": "BODS Scotland",
+    "url": "https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/scotland/",
+    "bbox": [
+     54.6,
+     -8.7,
+     60.9,
+     -0.7
+    ],
+    "countries": [
+     "GB"
+    ]
+   }
+  ],
+  "max_span_deg": 12.0,
+  "max_feeds": 3,
+  "max_feed_bytes": 419430400,
+  "max_table_bytes": 1073741824,
+  "pad_m": 60.0
+ },
+ "rules": [
+  {
+   "match": {
+    "stop_id": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "stop_name",
+    "stop_id": "stop_id",
+    "routes": "routes",
+    "mode": "route_type",
+    "departures_per_day": "departures",
+    "headway_s": "headway_s",
+    "service_date": "service_date",
+    "feed": "feed",
+    "operator": "provider"
+   },
+   "codes": {
+    "mode": [
+     [
+      "0|9*",
+      "tram"
+     ],
+     [
+      "1|4*",
+      "subway"
+     ],
+     [
+      "2|1*",
+      "rail"
+     ],
+     [
+      "3|7*|11|8*",
+      "bus"
+     ],
+     [
+      "4",
+      "ferry"
+     ]
+    ]
+   }
+  }
+ ]
+}

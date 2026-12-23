@@ -1,0 +1,53 @@
+{
+ "id": "census_jp_municipal_stock",
+ "name": "Japan municipal demographics and housing stock priors (統計でみる市区町村のすがた)",
+ "license": "CC BY 4.0 compatible (Statistics Bureau of Japan / e-Stat / Esri Japan)",
+ "notes": [
+  "Nationwide Japan municipality-level census and Housing and Land Survey priors: population, seniors (65+), occupied dwellings by tenure (owned vs rented), and mean dwelling floor area (m2)."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": -10,
+ "coverage": [
+  [
+   24.0,
+   122.9,
+   45.6,
+   146.0
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  35.72776,
+  139.793
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/wlVTGRSYTzAbjjiC/arcgis/rest/services/SUGATA2019_CITY2_Gomi/FeatureServer/5/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&maxAllowableOffset=0.001&outFields=KEY_CODE,SHI_NAME,TOTPOP_R2,POP_65UP_R2,HH_R2,LIF_RESOWN_H30,LIF_RESRENT_H30,LIF_AREA_PER_RES_H30&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 50,
+  "max_pages": 2,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "TOTPOP_R2": "*"
+   },
+   "kind": "census_area",
+   "geom": "area",
+   "attrs": {
+    "area_id": "KEY_CODE",
+    "name": "SHI_NAME",
+    "population": "TOTPOP_R2",
+    "persons_65_plus": "POP_65UP_R2",
+    "households": "HH_R2",
+    "households_owner": "LIF_RESOWN_H30",
+    "households_rented": "LIF_RESRENT_H30",
+    "dwelling_m2": "LIF_AREA_PER_RES_H30"
+   }
+  }
+ ]
+}

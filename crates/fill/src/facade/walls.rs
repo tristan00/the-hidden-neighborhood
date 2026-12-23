@@ -133,6 +133,29 @@ impl Run<'_> {
         }
         (self.r[0], [0.0, 0.0], [0.0, 0.0], 0, 0.0)
     }
+    pub fn straight_span(&self, along: f64, tolerance: f64) -> (f64, f64) {
+        let (origin, axis, _, edge, offset) = self.at(along);
+        let i = self.edges.iter().position(|e| e % self.r.len() == edge).unwrap();
+        let mut lo = along - offset;
+        let mut hi = lo + self.edge(edge).2;
+        let aligned = |p| cross(axis, sub(p, origin)).abs() <= tolerance;
+        for &e in self.edges[..i].iter().rev() {
+            let (a, dir, length) = self.edge(e);
+            if dot(axis, dir) <= 0.0 || !aligned(a) {
+                break;
+            }
+            lo -= length;
+        }
+        for &e in &self.edges[i + 1..] {
+            let (a, dir, length) = self.edge(e);
+            if dot(axis, dir) <= 0.0 || !aligned(add(a, mul(dir, length))) {
+                break;
+            }
+            hi += length;
+        }
+        (lo, hi)
+    }
+
     pub fn locate(&self, p: Pt) -> (f64, f64) {
         let mut best = (f64::INFINITY, 0.0);
         let mut before = 0.0;
@@ -361,6 +384,17 @@ pub fn ray(rings: &[Vec<Pt>], p: Pt, q: Pt, keep: &dyn Fn(Pt, Pt) -> bool) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_follows_straight_wall_across_ring_seam_but_stops_at_bends() {
+        let r = [[0.0, 0.0], [4.0, 0.0], [8.0, 1.0], [-8.0, 1.0], [-4.0, 0.0]];
+        let run = Run { ring: 0, r: &r, edges: vec![3, 4, 5, 6], out_sign: 1.0 };
+        let start = 4.0_f64.hypot(1.0);
+        for door in [start + 1.0, start + 7.0] {
+            let (lo, hi) = run.straight_span(door, 0.05);
+            assert!((lo - start).abs() < 1e-8 && (hi - start - 8.0).abs() < 1e-8);
+        }
+    }
 
     #[test]
     fn ring_is_hole_ignores_shared_vertex_and_detects_courtyard() {

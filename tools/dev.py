@@ -1,4 +1,4 @@
-import json, os, random, subprocess, sys, time, tomllib
+import collections, json, random, subprocess, sys, time, tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -76,6 +76,7 @@ def score(sid):
         sc["ledger.observed"] = sum(L.get("observed", {}).values())
         sc["ledger.gaps"] = len(L.get("gaps", {}))
         sc["sources.failed"] = sorted(k for k, v in L["sources"].items() if v.get("status") == "failed")
+        sc["sources.timed_out"] = sorted(k for k, v in L["sources"].items() if v.get("status") == "timed_out")
         sc["sources.used"] = sorted(k for k, v in L["sources"].items() if v.get("status") in ("cached", "fetched"))
         sc["build_s"] = round(sum(v for _, v in L.get("stages", [])), 1)
     c = load(d / "check.json")
@@ -96,8 +97,34 @@ def score(sid):
     v = load(d / "verify.json")
     if isinstance(v, list):
         for h in v:
-            if h.get("found") is not None and h.get("withheld"):
-                sc[f"holdout.{h['holdout']}"] = h["found"]
+            name = h.get("holdout")
+            if not name or not h.get("withheld"):
+                continue
+            for metric in ("found", "right", "precise", "exact", "matched_share", "median_iou", "boundary_f1", "panoptic_quality", "median_abs_error", "median_offset_m"):
+                val = h.get(metric)
+                if isinstance(val, (int, float)):
+                    sc[f"holdout.{name}.{metric}"] = round(val, 4) if isinstance(val, float) else val
+    s1 = load(d / "stage1_scorecard.json")
+    if isinstance(s1, dict):
+        if isinstance(s1.get("holdout"), dict):
+            for h in s1["holdout"].get("cases", []):
+                name = h.get("holdout")
+                if not name:
+                    continue
+                for metric in ("found", "right", "precise", "exact", "matched_share", "median_iou", "boundary_f1", "panoptic_quality", "median_abs_error", "median_offset_m", "coverage"):
+                    val = h.get(metric)
+                    if isinstance(val, (int, float)):
+                        sc[f"stage1.holdout.{name}.{metric}"] = round(val, 4) if isinstance(val, float) else val
+        if isinstance(s1.get("coverage"), dict):
+            for k, cov in s1["coverage"].items():
+                if isinstance(cov, dict) and isinstance(cov.get("share"), (int, float)):
+                    sc[f"stage1.coverage.{k}"] = round(cov["share"], 4)
+        if isinstance(s1.get("visual_gaps"), dict):
+            vg = s1["visual_gaps"]
+            if isinstance(vg.get("missing_datasets"), list):
+                sc["stage1.missing_datasets"] = len(vg["missing_datasets"])
+            if isinstance(vg.get("untracked_total_px"), (int, float)):
+                sc["stage1.untracked_px"] = vg["untracked_total_px"]
     return sc
 
 def run_site(sid, deadline):
@@ -115,7 +142,9 @@ def run_site(sid, deadline):
     return rec
 
 def lower_is_better(k):
-    return k.startswith(("check.", "ledger.inferred", "ledger.gaps", "build_s"))
+    return k.startswith(("check.", "ledger.gaps", "build_s", "stage1.missing", "stage1.untracked")) or any(
+        k.endswith(s) for s in (".median_abs_error", ".median_offset_m")
+    )
 
 def compare(prev, cur):
     lines = []
@@ -183,7 +212,70 @@ def run(ids, tag):
                 print(f"     worse  {x}")
             for x in better:
                 print(f"     better {x}")
+    fast_hygiene(ids)
     return cur
+
+def fast_hygiene(ids=None):
+    sites_dir = ROOT / "out/sites"
+    if not ids and sites_dir.is_dir():
+        ids = sorted(p.name for p in sites_dir.iterdir() if p.is_dir())
+    non_ooc_fb = 0
+    silent_sites = collections.defaultdict(set)
+    src_secs = collections.Counter()
+    loaded = 0
+    for sid in ids or []:
+        pr = load(sites_dir / sid / "path_report.json")
+        lg = load(sites_dir / sid / "ledger.json")
+        if not pr:
+            continue
+        loaded += 1
+        seen_norm = set()
+        for k, e in pr.get("paths", {}).items():
+            non_ooc_fb += e.get("fallback_count", 0)
+            if e.get("silent_default_count", 0) > 0:
+                norm = k.removeprefix("fill::")
+                if norm not in seen_norm:
+                    seen_norm.add(norm)
+                    silent_sites[norm].add(sid)
+        if lg:
+            for src_id, rec in lg.get("sources", {}).items():
+                if rec.get("status") != "out_of_coverage":
+                    src_secs[src_id] += float(rec.get("seconds", 0.0))
+
+    unused_deps = []
+    try:
+        pm = subprocess.run(["cargo", "machete", "--skip-target-dir"], check=False, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        cur_crate = None
+        for ln in pm.stdout.splitlines():
+            if " -- " in ln and ln.strip().endswith(":"):
+                cur_crate = ln.strip().split(" -- ", 1)[0]
+            elif ln.startswith("\t") and cur_crate and ln.strip():
+                unused_deps.append(f"{cur_crate}:{ln.strip()}")
+    except (OSError, subprocess.SubprocessError):
+        unused_deps = None
+
+    ruff_issues = []
+    try:
+        pr_r = subprocess.run([sys.executable, "-m", "ruff", "check", "--select", "F,E9,B", "--extend-exclude", "*_workflow.py", "tools", "--output-format=concise"], check=False, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        ruff_issues = [ln for ln in pr_r.stdout.splitlines() if ":" in ln and not ln.startswith("Found ")]
+    except (OSError, subprocess.SubprocessError):
+        ruff_issues = None
+
+    print("\nhygiene (advisory):")
+    if unused_deps is None:
+        print("  cargo machete: unavailable")
+    else:
+        print(f"  cargo machete: {len(unused_deps)} unused dep(s)" + (f" -> {', '.join(unused_deps[:8])}" if unused_deps else " (clean)"))
+    if ruff_issues is None:
+        print("  ruff tools/: unavailable")
+    else:
+        print(f"  ruff tools/: {len(ruff_issues)} issue(s)" + (f" (first: {ruff_issues[0]})" if ruff_issues else " (clean)"))
+    if loaded:
+        all_silent = [k for k, sids in sorted(silent_sites.items()) if len(sids) == loaded]
+        top_src = ", ".join(f"{s} {sec:.1f}s" for s, sec in src_secs.most_common(3))
+        print(f"  sites ({loaded}): non_ooc_fb={non_ooc_fb}, 100%-site_silent_defaults={len(all_silent)}" + (f" ({', '.join(all_silent[:4])})" if all_silent else ""))
+        if top_src:
+            print(f"  slowest sources: {top_src}")
 
 def pick(st, seed, reason):
     S = sites()
@@ -231,6 +323,9 @@ def main():
         print("quick-check sample (seed %d): %s" % (seed, " ".join(ids)))
         run(ids, tag or f"sample {seed}")
         keep(state(), seed)
+    elif cmd == "hygiene":
+        ids = [x for x in a[1:] if not x.startswith("--")]
+        fast_hygiene(ids or None)
     elif cmd == "show":
         print(json.dumps({"working_set": st["working_set"], "history": st["history"][-10:]}, indent=1))
 

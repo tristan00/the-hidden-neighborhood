@@ -1,0 +1,24 @@
+{
+ "id": "street_photos_wikimedia",
+ "name": "Wikimedia Commons geotagged street-level imagery",
+ "license": "CC BY-SA / CC0 / public domain (Wikimedia Commons contributors)",
+ "role": "evidence",
+ "adapter": "street_photos",
+ "priority": 0,
+ "coverage": "global",
+ "sample": [
+  30.286,
+  -97.744
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "wikimedia",
+  "search": "https://commons.wikimedia.org/w/api.php?action=query&generator=geosearch&ggscoord={lat}%7C{lon}&ggsradius={radius}&ggslimit={limit}&ggsnamespace=6&prop=coordinates%7Cimageinfo&iiprop=timestamp%7Curl%7Cextmetadata&iiurlwidth=1024&format=json",
+  "limit": 250,
+  "max_pages": 3,
+  "image": "thumburl",
+  "outer": 8.0,
+  "max_photos": 30,
+  "max_fetch_s": 30.0
+ }
+}

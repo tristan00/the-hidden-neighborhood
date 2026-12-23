@@ -1,0 +1,50 @@
+{
+ "id": "buildings_jp_setagaya",
+ "name": "Setagaya Building Attributes & Floor Area (Tokyo, Japan)",
+ "license": "Esri Japan Living Atlas Open Data (Setagaya Ward sample)",
+ "notes": [
+  "BuildingP_202204/FeatureServer/1 point attributes for buildings in Setagaya Ward (levels, units, floor_area, name)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   35.59,
+   139.58,
+   35.69,
+   139.69
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  35.65774,
+  139.64836
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/wlVTGRSYTzAbjjiC/arcgis/rest/services/BuildingP_202204/FeatureServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,建物名,階数,総部屋数,延床面積&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "building",
+   "geom": "point",
+   "attrs": {
+    "name": "建物名",
+    "levels": "階数",
+    "units": "総部屋数",
+    "floor_area": "延床面積",
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

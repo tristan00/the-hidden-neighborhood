@@ -1,0 +1,46 @@
+{
+ "id": "signals_au_brisbane",
+ "name": "Brisbane Traffic Management Signal Locations (Queensland, Australia)",
+ "license": "CC BY 4.0 (Brisbane City Council)",
+ "notes": [
+  "Brisbane City Council Open Data Traffic_Management_Signal_locations/FeatureServer/0 traffic signal points in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -27.7,
+   152.65,
+   -27.2,
+   153.55
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -27.48849,
+  152.99107
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/dEKgZETqwmDAh1rP/arcgis/rest/services/Traffic_Management_Signal_locations/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,AREANUM&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "traffic_signals",
+   "geom": "point",
+   "attrs": {
+    "register_id": "AREANUM"
+   }
+  }
+ ]
+}

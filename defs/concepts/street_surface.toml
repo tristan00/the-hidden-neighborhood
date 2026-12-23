@@ -1,18 +1,4 @@
 carriage = "asphalt"
-carriage_by_surface = [
-  ["asphalt|chipseal|paved", "asphalt"],
-  ["sett|cobblestone|unhewn_cobblestone|cobblestone:flattened|stone", "sett"],
-  ["paving_stones|paving_stones:*|bricks|brick|pavers|interlock", "paving"],
-  ["concrete|concrete:*", "concrete"],
-  ["gravel|fine_gravel|compacted|pebblestone", "gravel"],
-  ["unpaved|dirt|ground|earth|mud|sand", "bare"],
-  ["grass|grass_paver", "grass"],
-  ["clay", "bare"],
-  ["wood|metal|metal_grid", "deck"],
-  ["artificial_turf", "turf"],
-  ["tartan|rubber|acrylic", "track"],
-  ["woodchips|bark_mulch|mulch", "mulch"],
-]
 verge = "grass"
 verge_paved = "concrete"
 paved_cover = "paved|concrete"
@@ -64,11 +50,9 @@ width_valid = [0.8, 5.0]
 surface = "cycle_track"
 
 [tone]
-by_cover = [["concrete", "concrete"], ["paved", "asphalt"]]
+by_cover = [["paved", "asphalt"]]
 min_paved = 0.5
 min_seen = 0.85
-usual_carriage = { measure = "mode", kind = "road", attr = "surface", where = { class = "!pedestrian|living_street|footway|path|track" }, min_samples = 10, default = "asphalt" }
-usual_sidewalk = { measure = "mode", kind = "sidewalk", attr = "surface", min_samples = 10, default = "concrete" }
 image = "ortho"
 step = 0.5
 hidden = "tree|roof"
@@ -78,15 +62,9 @@ min_cells = 20
 area_kind = "road_area"
 carriage_types = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|busway|bus|cycleway"
 island_types = "traffic_island"
-median_max = 40.0
-median_min = 1.2
 sidewalk_kind = "sidewalk"
 side_classes = "service|driveway|alley|parking_aisle"
 crossing_kinds = ["crossing", "crossing_line"]
 crossing_reach = 3.0
 sidewalk_width = { measure = "median", kind = "road", attr = "sidewalk:width|sidewalk_width", valid = [0.8, 6.0], min_samples = 5, default = 1.5 }
-shop_kinds = "commercial|retail|shop|supermarket|office|kiosk|mixed"
-shop_gap = 3.0
-shop_step = 2.0
 paved_cover = "paved|concrete|tree|roof|unknown"
-plants_cover = "vegetation|bare"

@@ -67,6 +67,39 @@ pub fn faces(pts: &[[f64; 3]], fit: &Fit, poly: &geo::MultiPolygon, step: f64, i
             break;
         }
     }
+    if !fit.planes.is_empty() {
+        let mut rem: Vec<usize> = (0..nx * ny).filter(|&k| inside.v[k] && label[k].is_none()).collect();
+        while !rem.is_empty() {
+            let mut next = label.clone();
+            let mut any = false;
+            rem.retain(|&k| {
+                let (i, j) = (k % nx, k / nx);
+                let (cx, cy) = (x0 + (i as f64 + 0.5) * step, y0 + (j as f64 + 0.5) * step);
+                let cand = [(i.wrapping_sub(1), j), (i + 1, j), (i, j.wrapping_sub(1)), (i, j + 1)]
+                    .into_iter()
+                    .filter(|(a, b)| *a < nx && *b < ny)
+                    .filter_map(|(a, b)| label[b * nx + a])
+                    .min_by(|&la, &lb| {
+                        let za = z_at(&fit.planes[la].c, cx, cy);
+                        let zb = z_at(&fit.planes[lb].c, cx, cy);
+                        let da = if za < lims[la].0 { lims[la].0 - za } else if za > lims[la].1 { za - lims[la].1 } else { 0.0 };
+                        let db = if zb < lims[lb].0 { lims[lb].0 - zb } else if zb > lims[lb].1 { zb - lims[lb].1 } else { 0.0 };
+                        da.total_cmp(&db)
+                    });
+                if let Some(l) = cand {
+                    next[k] = Some(l);
+                    any = true;
+                    false
+                } else {
+                    true
+                }
+            });
+            label = next;
+            if !any {
+                break;
+            }
+        }
+    }
     let dec = map::units::decimal_scale(gx::gd().decimals);
     let mut out = vec![];
     for (l, pl) in fit.planes.iter().enumerate() {

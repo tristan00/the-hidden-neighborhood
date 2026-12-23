@@ -4,25 +4,30 @@ use map::gx::{self, P};
 use observe::world::World;
 use geo::Contains;
 
-pub(super) type Found = (Vec<P>, f64, Option<usize>);
+pub(super) type Found = (Vec<P>, f64);
 
-pub(super) fn along_lots(w: &World, d: &Hedge, taken: &[Vec<P>]) -> Option<Vec<Found>> {
+pub(super) fn along_lots(w: &World, d: &Hedge, taken: &[Vec<P>], blocked: &geo::MultiPolygon) -> Option<Vec<Found>> {
     let r = w.raster(&d.canopy)?;
     let cov = w.cover.as_ref()?;
     let band = r.band(&d.band).unwrap_or(0);
     let pm = r.pixel_m();
     let near_taken = |p: P| taken.iter().any(|l| gx::line_dist(p, l) < d.reach);
-    let hedge_at = |p: P| -> bool {
+    let hedge_at = |p: P, n: P| -> bool {
         let ok = |q: P| r.at(band, q).is_some_and(|h| (h as f64) >= d.height[0] && (h as f64) < d.height[1]) && cov.at(q).is_some_and(|c| c == d.vegetation_class || c == "tree");
         let k = (d.reach / pm).ceil() as i64;
         let found = (-k..=k).any(|dy| (-k..=k).any(|dx| ok(P { x: p.x + dx as f64 * pm, y: p.y + dy as f64 * pm })));
         let c = (d.clear / pm).ceil() as i64;
-        found && !(-c..=c).any(|dy| (-c..=c).any(|dx| (dx * dx + dy * dy) as f64 * pm * pm <= d.clear * d.clear && r.at(band, P { x: p.x + dx as f64 * pm, y: p.y + dy as f64 * pm }).is_some_and(|h| (h as f64) >= d.height[1])))
+        let no_tall = !(-c..=c).any(|dy| (-c..=c).any(|dx| (dx * dx + dy * dy) as f64 * pm * pm <= d.clear * d.clear && r.at(band, P { x: p.x + dx as f64 * pm, y: p.y + dy as f64 * pm }).is_some_and(|h| (h as f64) >= d.height[1])));
+        let side_clear = |sgn: f64| r.at(band, gx::add(p, gx::mul(n, sgn * d.clear))).is_none_or(|h| (h as f64) < d.height[0]);
+        found && no_tall && (side_clear(1.0) || side_clear(-1.0))
     };
     let eps = gx::gd().eps_len.sqrt();
     let mut done: Vec<(P, P)> = vec![];
     let mut out = vec![];
     for li in 0..w.lots.len() {
+        if w.lots[li].rec.dwelling == Some(false) {
+            continue;
+        }
         for poly in &w.lots[li].poly.0 {
             let ring = &poly.exterior().0;
             let mut cur: Vec<P> = vec![];
@@ -36,11 +41,16 @@ pub(super) fn along_lots(w: &World, d: &Hedge, taken: &[Vec<P>]) -> Option<Vec<F
                     continue;
                 }
                 done.push((s[0], s[1]));
-                let n = (gx::dist(s[0], s[1]) / d.sample).ceil().max(1.0) as usize;
+                let slen = gx::dist(s[0], s[1]);
+                if slen < eps {
+                    continue;
+                }
+                let perp = gx::perp(gx::mul(gx::sub(s[1], s[0]), 1.0 / slen));
+                let n = (slen / d.sample).ceil().max(1.0) as usize;
                 for k in 0..n {
                     let (a, b) = (gx::lerp(s[0], s[1], k as f64 / n as f64), gx::lerp(s[0], s[1], (k + 1) as f64 / n as f64));
                     let m = gx::lerp(a, b, 0.5);
-                    if w.in_bounds(m) && hedge_at(m) && !near_taken(m) && !w.net.carriage.contains(&geo::Point(m)) {
+                    if w.in_bounds(m) && hedge_at(m, perp) && !near_taken(m) && !blocked.contains(&geo::Point(m)) {
                         if cur.is_empty() {
                             cur.push(a);
                         }
@@ -57,7 +67,11 @@ pub(super) fn along_lots(w: &World, d: &Hedge, taken: &[Vec<P>]) -> Option<Vec<F
             }
             for run in runs.into_iter().filter(|r| gx::length(r) >= d.min_len) {
                 let h = run.iter().filter_map(|p| r.at(band, *p)).map(|x| x as f64).filter(|x| *x >= d.height[0]).fold(0.0, f64::max);
-                out.push((run, h, Some(li)));
+                let on_front = !w.lots[li].front.is_empty() && run.iter().filter(|p| w.lots[li].front.iter().any(|(a, b)| gx::seg_dist(**p, *a, *b) <= 1.0)).count() * 2 > run.len();
+                if on_front && h > 1.8 {
+                    continue;
+                }
+                out.push((run, h));
             }
         }
     }
@@ -113,9 +127,7 @@ pub(super) fn strips(w: &World, d: &Strip, keep_out: &geo::MultiPolygon) -> Opti
         let mut hs: Vec<f64> = part.iter().filter_map(|&k| r.at(band, P { x: m.x0 + ((k % m.nx) as f64 + 0.5) * m.cell, y: m.y0 + ((k / m.nx) as f64 + 0.5) * m.cell })).map(|h| h as f64).collect();
         hs.sort_by(|a, b| a.total_cmp(b));
         let h = hs.get(hs.len() / 2).copied().unwrap_or(0.0);
-        let mid = gx::lerp(line[0], line[1], 0.5);
-        let lot = w.lots.iter().position(|l| l.poly.contains(&geo::Point(mid)));
-        out.push((line, h, lot));
+        out.push((line, h));
     }
     Some(out)
 }

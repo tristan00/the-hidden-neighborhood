@@ -1,7 +1,7 @@
 drivable = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian|service|alley|road|busway|link|parking_aisle"
 yes = "yes|both|separate|left|right"
 no = "no|none"
-oneway_classes = "motorway"
+oneway_classes = "motorway|motorway_link|trunk_link"
 oneway_yes = "yes|true|1|-1"
 oneway_reverse = "-1|reverse"
 sidewalk_width = { measure = "median", kind = "road", attr = "sidewalk:width|sidewalk_width", valid = [0.8, 6.0], min_samples = 5, default = 1.5 }
@@ -13,10 +13,10 @@ lane_width_valid = [2.4, 4.6]
 width_valid = [2.5, 60.0]
 presence_share = 0.5
 fronting = { reach = 40.0, min_samples = 10 }
-curbs = { node_kind = "furniture", line_kind = "barrier", kind_type = "kerb", curbed = "raised|regular|rolled|lowered|flush", none = "no", reach = 12.0, min_samples = 10 }
+curbs = { node_kind = "furniture", line_kind = "barrier", kind_type = "kerb", curbed = "raised|regular|rolled|lowered|flush", none = "no", reach = 12.0 }
 node_snap = 0.05
 
-attrs = ["lit", "maxspeed", "smoothness", "foot", "sidewalk_surface", "lane_markings", "turn_lanes", "layer", "handrail", "tracktype", "access", "service", "aadt"]
+attrs = ["lit", "maxspeed", "smoothness", "foot", "sidewalk_surface", "lane_markings", "turn_lanes", "layer", "handrail", "tracktype", "access", "service", "aadt", "hgv", "buses", "pedal_cycles", "am_peak_hour", "pm_peak_hour"]
 
 [[rule]]
 when = { tunnel = "yes|culvert" }
@@ -85,6 +85,10 @@ attrs = ["width", "lanes", "maxspeed", "name", "surface", "cycleway", "oneway", 
 share = 0.5
 reach = 1.5
 sample = 4.0
+
+[traffic]
+kind = "traffic_count"
+reach = 25.0
 
 [bends]
 max_offset = 0.6

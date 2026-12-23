@@ -1,0 +1,45 @@
+{
+ "id": "trees_jp_tokyo",
+ "name": "Tokyo Metropolitan Government street trees on metropolitan roads, 23 wards (rehost on ArcGIS Online)",
+ "license": "Tokyo Metropolitan Government open data (東京都オープンデータカタログ, CC BY 4.0) - rehosted by an ArcGIS Online user (masumur_tmu) without stated terms",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   35.5,
+   139.55,
+   35.83,
+   139.93
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services3.arcgis.com/pgoPqRKxwPc1Q0Wq/arcgis/rest/services/%E8%A1%97%E8%B7%AF%E6%A8%B9%EF%BC%88%E5%8C%BA%E9%83%A8%E3%83%BB%E9%83%BD%E7%AE%A1%E7%90%86%EF%BC%89_pt/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "FID": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "樹種",
+    "height": "樹高m",
+    "crown": "枝張ｍ"
+   }
+  }
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  35.72776,
+  139.793
+ ]
+}

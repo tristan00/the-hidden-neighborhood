@@ -1,0 +1,49 @@
+{
+ "id": "parcels_il_govmap",
+ "name": "GovMap National Cadastral Parcels (Israel)",
+ "license": "Israel Open Data (Survey of Israel / GovMap)",
+ "notes": [
+  "Survey of Israel open GeoServer WFS layer opendata:parcel_all on open.govmap.gov.il returning cadastral parcel polygons with block (gush_num) and parcel numbers in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   29.45,
+   34.2,
+   33.35,
+   35.9
+  ]
+ ],
+ "countries": [
+  "ISR"
+ ],
+ "sample": [
+  31.72846,
+  34.99402
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://open.govmap.gov.il/geoserver/opendata/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=opendata:parcel_all&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "objectid": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "name",
+    "block": "gush_num",
+    "lot": "parcel",
+    "register_id": "objectid"
+   }
+  }
+ ]
+}

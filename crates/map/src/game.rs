@@ -253,6 +253,12 @@ pub struct Presence {
     pub taxon: String,
     pub records: u64,
     pub present: bool,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub local_density: f64,
+}
+
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

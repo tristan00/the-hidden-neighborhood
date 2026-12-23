@@ -1,0 +1,50 @@
+{
+ "id": "furniture_sg_ewaste",
+ "name": "Singapore Public E-Waste Recycling Bins (NEA / ALBA)",
+ "license": "Singapore Open Data Licence (NEA / data.gov.sg via ArcGIS Online)",
+ "notes": [
+  "Public e-waste recycling bin locations across Singapore (E_waste_Recycling/FeatureServer/0) in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.1
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.29812,
+  103.84017
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/E_waste_Recycling/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=FID,ADDRESSBUI&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "FID": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "recycling"
+   },
+   "attrs": {
+    "name": "ADDRESSBUI",
+    "register_id": "FID"
+   }
+  }
+ ]
+}

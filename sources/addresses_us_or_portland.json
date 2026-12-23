@@ -1,0 +1,47 @@
+{
+ "id": "addresses_us_or_portland",
+ "name": "City of Portland Address Points (BDS)",
+ "license": "Public Domain / Open Data (City of Portland)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   45.43,
+   -122.84,
+   45.65,
+   -122.47
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  45.49168,
+  -122.60962
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://www.portlandmaps.com/arcgis/rest/services/Public/BDS_Address/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ADDRESS_ID,ADDRESS_NUMBER,STREETNAME,ZIP_CODE&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ADDRESS_NUMBER": "*",
+    "STREETNAME": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "ADDRESS_NUMBER",
+    "street": "STREETNAME",
+    "postcode": "ZIP_CODE",
+    "register_id": "ADDRESS_ID"
+   }
+  }
+ ]
+}

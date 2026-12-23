@@ -22,6 +22,36 @@ pub fn gd() -> &'static GeomDef {
 pub type P = Coord;
 pub type Rings = Vec<Vec<[f64; 2]>>;
 
+#[derive(Clone, Copy)]
+pub struct Footprint {
+    centre: P,
+    axis: P,
+    half: [f64; 2],
+}
+
+impl Footprint {
+    pub fn new(centre: [f64; 2], direction: [f64; 2], length: f64, width: f64) -> Self {
+        let axis = norm(P { x: direction[0], y: direction[1] });
+        Self {
+            centre: P { x: centre[0], y: centre[1] },
+            axis: if len(axis) > 0.0 { axis } else { P { x: 0.0, y: 1.0 } },
+            half: [length * 0.5, width * 0.5],
+        }
+    }
+
+    fn extent(self, axis: P) -> f64 {
+        self.half[0] * dot(self.axis, axis).abs() + self.half[1] * cross(self.axis, axis).abs()
+    }
+
+    pub fn overlaps(self, other: Self, gap: f64) -> bool {
+        let d = sub(other.centre, self.centre);
+        let reach = self.half[0] + self.half[1] + other.half[0] + other.half[1] + gap;
+        d.x.abs() < reach && d.y.abs() < reach &&
+            [self.axis, perp(self.axis), other.axis, perp(other.axis)].into_iter()
+                .all(|u| dot(d, u).abs() < self.extent(u) + other.extent(u) + gap)
+    }
+}
+
 pub fn sub(a: P, b: P) -> P {
     P { x: a.x - b.x, y: a.y - b.y }
 }
@@ -242,6 +272,18 @@ pub fn clean(m: MultiPolygon) -> MultiPolygon {
     )
 }
 
+pub fn drop_small(m: MultiPolygon, min_area: f64) -> MultiPolygon {
+    clean(MultiPolygon(
+        m.0.into_iter()
+            .filter(|p| Polygon::new(p.exterior().clone(), vec![]).unsigned_area() >= min_area)
+            .map(|p| {
+                let (ext, holes) = p.into_inner();
+                Polygon::new(ext, holes.into_iter().filter(|h| Polygon::new(h.clone(), vec![]).unsigned_area() >= min_area).collect())
+            })
+            .collect(),
+    ))
+}
+
 pub fn close(m: &MultiPolygon, r: f64) -> MultiPolygon {
     if m.0.is_empty() || r <= 0.0 {
         return m.clone();
@@ -285,14 +327,22 @@ pub fn strip(l: &[P], left: f64, right: f64) -> MultiPolygon {
         let d0 = norm(sub(l[i], l[i - 1]));
         let d1 = norm(sub(l[i + 1], l[i]));
         let turn = cross(d0, d1);
-        let (side, n0, n1) = if turn > 0.0 { (-right, perp(d0), perp(d1)) } else { (left, perp(d0), perp(d1)) };
-        if side.abs() < gd().eps_len {
-            continue;
+        let (outer, inner) = if turn > 0.0 {
+            if right <= 0.0 { continue; }
+            (-right, left.min(0.0))
+        } else {
+            if left <= 0.0 { continue; }
+            (left, -right.min(0.0))
+        };
+        let at = |d, offset| add(l[i], mul(perp(d), offset));
+        let mut join = vec![at(d0, inner), at(d0, outer), at(d1, outer)];
+        if inner != 0.0 {
+            join.push(at(d1, inner));
         }
-        let v = l[i];
-        let tri = poly(vec![v, add(v, mul(n0, side)), add(v, mul(n1, side)), v]);
-        if tri.unsigned_area() > gd().eps_len {
-            pieces.push(tri);
+        join.push(join[0]);
+        let wedge = poly(join);
+        if wedge.unsigned_area() > gd().eps_len {
+            pieces.push(wedge);
         }
     }
     union_polys(&pieces)
@@ -904,6 +954,29 @@ pub fn parts_near(m: &MultiPolygon, near: &MultiPolygon) -> MultiPolygon {
 mod tests {
     use super::*;
 
+    #[test]
+    fn offset_bands_do_not_extend_back_to_the_center_of_a_turn() {
+        crate::defs::init(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap());
+        let line = [P { x: -10.0, y: 0.0 }, P { x: 0.0, y: 0.0 }, P { x: 0.0, y: 10.0 }];
+        for band in [strip(&line, -3.0, 4.0), strip(&line, 4.0, -3.0)] {
+            assert!(!band.contains(&P { x: 0.5, y: -0.5 }));
+            assert!(!band.contains(&P { x: -0.5, y: 0.5 }));
+        }
+        assert!(strip(&line, -3.0, 4.0).contains(&P { x: 1.75, y: -1.75 }));
+    }
+
+    #[test]
+    fn parking_footprints_separate_adjacent_bays_and_detect_crossed_cars() {
+        crate::defs::init(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap());
+        let car = |x, y, dir| Footprint::new([x,y], dir, 4.5, 1.8);
+        let forward = [0.0,1.0];
+        let a = car(0.0,0.0,forward);
+        assert!(!a.overlaps(car(2.4,0.0,forward), 0.15));
+        assert!(a.overlaps(car(2.4,0.0,[1.0,0.0]), 0.15));
+        assert!(a.overlaps(car(0.0,4.55,forward), 0.15));
+        assert!(!a.overlaps(car(0.0,5.1,forward), 0.15));
+    }
+
     fn grid_region_ref(nx: usize, ny: usize, x0: f64, y0: f64, cell: f64, inside: impl Fn(usize, usize) -> bool) -> MultiPolygon {
         let mut rects = vec![];
         for j in 0..ny {
@@ -1030,5 +1103,19 @@ mod tests {
         let got_i = inter(&got_u, &cut_mp);
         let naive_i = clean(got_u.intersection(&cut_mp));
         assert!(got_i.xor(&naive_i).unsigned_area() < 1e-9, "inter mismatch");
+    }
+
+    #[test]
+    fn drop_small_removes_small_parts_and_fills_small_holes() {
+        crate::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let ring = |x0: f64, y0: f64, x1: f64, y1: f64| rect_poly(x0, y0, x1, y1).exterior().clone();
+        let big = Polygon::new(ring(0.0, 0.0, 10.0, 10.0), vec![ring(1.0, 1.0, 2.0, 1.5), ring(4.0, 4.0, 7.0, 7.0)]);
+        let small = rect_poly(20.0, 0.0, 21.0, 1.0);
+        let edge = rect_poly(30.0, 0.0, 32.0, 1.0);
+        let out = drop_small(MultiPolygon(vec![big, small, edge]), 2.0);
+        assert_eq!(out.0.len(), 2);
+        assert_eq!(out.0[0].interiors().len(), 1);
+        assert!((out.0[0].unsigned_area() - 91.0).abs() < 1e-9);
+        assert!((out.0[1].unsigned_area() - 2.0).abs() < 1e-9);
     }
 }

@@ -1,0 +1,50 @@
+{
+ "id": "traffic_nz_wellington",
+ "name": "Greater Wellington Regional Council Traffic Volumes (New Zealand)",
+ "license": "CC BY 4.0 (Greater Wellington Regional Council)",
+ "notes": [
+  "GWRC Traffic_volumes_on_state_highway_and_local_roads/FeatureServer/0 AADT points."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 5,
+ "coverage": [
+  [
+   -41.65,
+   174.6,
+   -40.75,
+   176.25
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -41.20375,
+  174.89007
+ ],
+ "tile_zoom": 0,
+ "radius_m": 1500.0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/RS7BXJAO6ksvblJm/arcgis/rest/services/Traffic_volumes_on_state_highway_and_local_roads/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=siteRef,descriptio,AADT1yearA,percentHea&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "AADT1yearA": "*"
+   },
+   "kind": "traffic_count",
+   "geom": "point",
+   "attrs": {
+    "aadt": "AADT1yearA",
+    "station": "siteRef",
+    "road": "descriptio",
+    "hgv": "percentHea"
+   }
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 no_interior = ["roof", "carport", "greenhouse", "glasshouse", "canopy", "bridge", "ruins", "construction", "tank", "silo", "chimney", "tower", "transformer_tower", "water_tower", "bunker", "grandstand"]
 
-wall = { default = 0.30, wood = 0.18, timber_framing = 0.18, brick = 0.30, block = 0.30, plaster = 0.30, stone = 0.45, concrete = 0.25, metal = 0.10, glass = 0.10 }
+wall = { default = 0.30, wood = 0.18, timber_framing = 0.18, brick = 0.30, block = 0.30, plaster = 0.30, stone = 0.35, concrete = 0.25, metal = 0.10, glass = 0.10 }
 
 slab = 0.25
 
@@ -16,5 +16,5 @@ min_width = 2.134
 miter_min_angle = 0.5
 
 basement_min_samples = 10
-basement_default = [{ value = 0.23, source = "US Census Bureau, Survey of Construction, Characteristics of New Housing 2022: 23% of new single-family houses completed have a full or partial basement", coverage = ["USA"] }]
+basement_default = [{ value = 0.23, source = "Single-family residential full or partial basement baseline prevalence" }]
 basement_default_for = ["house"]

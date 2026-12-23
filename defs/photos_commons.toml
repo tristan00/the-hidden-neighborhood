@@ -1,3 +1,5 @@
 frame_mm = [36.0, 24.0]
 pano_aspect = 2.0
 titles_per_request = 50
+max_fetch_s = 30.0
+max_batches = 6

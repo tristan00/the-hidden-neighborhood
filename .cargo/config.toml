@@ -1,0 +1,20 @@
+[target.x86_64-pc-windows-msvc]
+linker = "C:\\Users\\trist\\.rustup\\toolchains\\stable-x86_64-pc-windows-msvc\\lib\\rustlib\\x86_64-pc-windows-msvc\\bin\\rust-lld.exe"
+
+[env]
+VCINSTALLDIR = { value = "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\VC\\", force = false }
+VCToolsVersion = { value = "14.50.35717", force = false }
+CC = { value = "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Tools\\MSVC\\14.50.35717\\bin\\Hostx64\\x64\\cl.exe", force = false }
+CC_MASM_ASM = { value = "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Tools\\MSVC\\14.50.35717\\bin\\Hostx64\\x64\\ml64.exe", force = false }
+AR = { value = "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Tools\\MSVC\\14.50.35717\\bin\\Hostx64\\x64\\lib.exe", force = false }
+LIB = { value = "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Tools\\MSVC\\14.50.35717\\lib\\x64;C:\\Program Files (x86)\\Windows Kits\\10\\Lib\\10.0.26100.0\\um\\x64;C:\\Program Files (x86)\\Windows Kits\\10\\Lib\\10.0.26100.0\\ucrt\\x64", force = false }
+INCLUDE = { value = "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Tools\\MSVC\\14.50.35717\\include;C:\\Program Files (x86)\\Windows Kits\\10\\Include\\10.0.26100.0\\ucrt;C:\\Program Files (x86)\\Windows Kits\\10\\Include\\10.0.26100.0\\um;C:\\Program Files (x86)\\Windows Kits\\10\\Include\\10.0.26100.0\\shared", force = false }
+
+[alias]
+t-sim = "test -p sim --lib"
+t-map = "test -p map --lib"
+t-fill = "test -p fill --lib"
+t-game = "test -p game --lib"
+t-core = "test -p map -p sim -p fill -p game --lib"
+c-all = "check --workspace"
+b-dev = "build -p render --features fast-dev"

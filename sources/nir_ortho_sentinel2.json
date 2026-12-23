@@ -1,0 +1,100 @@
+{
+ "id": "nir_ortho_sentinel2",
+ "name": "Copernicus Sentinel-2 L2A 10 m RGB + NIR imagery (Element84 Earth Search STAC COGs)",
+ "license": "Copernicus Sentinel data (free and open)",
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": -1,
+ "provides": "nir_ortho",
+ "coverage": "global",
+ "sample": [
+  48.8566,
+  2.3522
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "api",
+     "url": "https://earth-search.aws.element84.com/v1/search?collections=sentinel-2-l2a&bbox={w},{s},{e},{n}&query=%7B%22eo%3Acloud_cover%22%3A%7B%22lt%22%3A15%7D%7D&limit=4",
+     "max_pages": 1,
+     "edition": "{datetime}"
+    },
+    "asset": "red",
+    "bands": [
+     "red"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   },
+   {
+    "items": {
+     "kind": "api",
+     "url": "https://earth-search.aws.element84.com/v1/search?collections=sentinel-2-l2a&bbox={w},{s},{e},{n}&query=%7B%22eo%3Acloud_cover%22%3A%7B%22lt%22%3A15%7D%7D&limit=4",
+     "max_pages": 1,
+     "edition": "{datetime}"
+    },
+    "asset": "green",
+    "bands": [
+     "green"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   },
+   {
+    "items": {
+     "kind": "api",
+     "url": "https://earth-search.aws.element84.com/v1/search?collections=sentinel-2-l2a&bbox={w},{s},{e},{n}&query=%7B%22eo%3Acloud_cover%22%3A%7B%22lt%22%3A15%7D%7D&limit=4",
+     "max_pages": 1,
+     "edition": "{datetime}"
+    },
+    "asset": "blue",
+    "bands": [
+     "blue"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   },
+   {
+    "items": {
+     "kind": "api",
+     "url": "https://earth-search.aws.element84.com/v1/search?collections=sentinel-2-l2a&bbox={w},{s},{e},{n}&query=%7B%22eo%3Acloud_cover%22%3A%7B%22lt%22%3A15%7D%7D&limit=4",
+     "max_pages": 1,
+     "edition": "{datetime}"
+    },
+    "asset": "nir",
+    "bands": [
+     "nir"
+    ],
+    "resampling": "bilinear",
+    "max_files": 4
+   }
+  ],
+  "pixel_m": 10.0,
+  "max_px": 1000,
+  "max_nodata_share": 0.5,
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ],
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ }
+}

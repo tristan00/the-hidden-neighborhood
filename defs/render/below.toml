@@ -1,8 +1,7 @@
 under = 0.3
 reach = 25.0
 step = 2.0
-hole = 8.5
-soil_below = 1.0
+hole = 3.2
 sides = 16
 drains = ["storm_drain", "sewer"]
 wall = 0.05
@@ -16,62 +15,20 @@ light_range = 15.0
 light_lift = 1.0
 pipe_colour = [150, 148, 140]
 water_colour = [60, 70, 65]
-soil_colour = [95, 75, 55]
 
 den_reach = 6.0
-[den.roof]
-shape = "box"
-size = [2.0, 1.5, 1.0]
-inward = 1.0
-drop = 0.0
-material = "floor/wood"
-colour = [120, 95, 70]
-[den.chimney]
-shape = "cylinder"
-size = [0.25, 0.25, 2.0]
-inward = 0.2
-drop = 1.0
-material = "wall/brick"
-colour = [110, 70, 55]
-[den.hollow]
-shape = "cylinder"
-size = [0.35, 0.35, 0.8]
-inward = 0.15
-drop = 0.4
-material = "bark"
-colour = [90, 65, 45]
-[den.drey]
-shape = "cylinder"
-size = [0.4, 0.4, 0.3]
-inward = 0.0
-drop = 0.15
-material = "litter"
-colour = [110, 85, 50]
+den_warm = [34, 22, 8]
+den_light_gain = 4.8
+den_light_range = 6.0
 [den.under]
-shape = "box"
-size = [2.0, 2.0, 0.5]
-inward = 1.0
-drop = 0.5
 material = "floor/earth"
 colour = [90, 72, 55]
 [den.earth]
-shape = "tunnel"
-size = [0.6, 0.8, 0.25]
-inward = 1.5
-drop = 1.0
 material = "floor/earth"
 colour = [90, 72, 55]
 [den.sett]
-shape = "tunnel"
-size = [1.0, 1.5, 0.3]
-inward = 2.0
-drop = 1.5
 material = "floor/earth"
 colour = [90, 72, 55]
 [den.burrow]
-shape = "tunnel"
-size = [0.25, 0.4, 0.08]
-inward = 0.5
-drop = 0.4
 material = "floor/earth"
 colour = [90, 72, 55]

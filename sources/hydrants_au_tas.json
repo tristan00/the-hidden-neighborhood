@@ -1,0 +1,46 @@
+{
+ "id": "hydrants_au_tas",
+ "name": "TasWater Fire Hydrants (Tasmania, Australia)",
+ "license": "CC BY 4.0 (LIST / TasWater)",
+ "notes": [
+  "LIST Tasmania Public/Infrastructure/MapServer/2 TasWater Water Hydrant point locations in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -43.7,
+   144.4,
+   -40.5,
+   148.5
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -42.76905,
+  147.26411
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.thelist.tas.gov.au/arcgis/rest/services/Public/Infrastructure/MapServer/2/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ASSETID&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "hydrant",
+   "geom": "point",
+   "attrs": {
+    "register_id": "ASSETID"
+   }
+  }
+ ]
+}

@@ -133,8 +133,8 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
             Node {
                 position_type: PositionType::Absolute,
                 left: m,
-                bottom: m,
-                width: Val::Px(436.0),
+                top: Val::Px(106.0),
+                width: Val::Px(396.0),
                 max_height: Val::Px(480.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(6.0),
@@ -148,6 +148,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
             panel_bg(d),
             GlobalZIndex(crate::ui::Z_HUD),
             HudBlock,
+            DespawnOnExit(crate::AppState::Playing),
         ))
         .with_children(|card| {
             card.spawn((
@@ -195,6 +196,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
                     Node {
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(5.0),
+                        padding: UiRect::bottom(Val::Px(4.0)),
                         flex_shrink: 1.0,
                         min_height: Val::Px(0.0),
                         overflow: Overflow::scroll_y(),
@@ -310,7 +312,7 @@ pub fn keys(
                 }
                 Err(e) => {
                     sound.write(crate::audio::Play::ui("ui_deny"));
-                    *notice = crate::ui::hud::Notice { text: format!("no reach: {e:#}"), until: ctx.time.elapsed_secs_f64() + defs.ui.notice_s };
+                    *notice = crate::ui::hud::Notice::warn(format!("no reach: {e:#}"), ctx.time.elapsed_secs_f64() + defs.ui.notice_s);
                 }
             }
         }
@@ -332,7 +334,7 @@ pub fn keys(
         .map(|w| w.height() as f64)
         .or_else(|| ctx.viewport.as_deref().map(|v| v.0.y as f64))
         .unwrap_or(720.0);
-    let max_h = Val::Px(((win_h / settings.ui_scale.max(0.25)) - 150.0).clamp(220.0, 480.0) as f32);
+    let max_h = Val::Px(((win_h / settings.ui_scale.max(0.25)) - 170.0).clamp(220.0, 520.0) as f32);
     if let Ok(mut n) = nodes.get_mut(handles.root) {
         let want = if show { Display::Flex } else { Display::None };
         if n.display != want || n.max_height != max_h {

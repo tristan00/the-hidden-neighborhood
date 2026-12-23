@@ -7,7 +7,7 @@
   "Fields (BBR names): antaletager = number of storeys, opfoerelselsaar = year built, antalboliger = dwellings, bygningensanvendelsekode = BBR use code (label in bygningensanvendelse), ydervaeggensmaterialekode = outer-wall material code (label ydervaeggensmateriale), tagdaekningsmaterialekode = roof-covering code (label tagdaekningsmateriale), bygningid = BBR building id; objekt_status (GeoDanmark) 'Anlagt' built and 'Under nedlæggelse' being demolished are mapped, 'Projekt godkendt'/'Under anlæg' (not built) are not; bygningstype Bygning/Drivhus (greenhouse)/Husbåd (houseboat)/Tank/Silo. The code tables are the BBR code lists (https://teknik.bbr.dk/kodelister, BygAnvendelse, YdervaeggensMateriale, TagdaekningsMateriale); every code+label pair below was read from the layer itself (all 144489 records, 2026-12-13).",
   "BBR use codes -> OSM building types: 120 detached / 121 attached / 122 detached-in-low-dense single-family house -> house, 131 row/chain/cluster house -> terrace, 132 double house -> semidetached_house, 130 (phased out: row, chain or double house), 160 residential institution, 190 other year-round dwelling -> residential, 140 multi-storey dwelling / flats -> apartments, 150 student hall -> dormitory, 185 and 585 annex, 960 detached conservatory -> outbuilding, 215 and 940 greenhouse -> greenhouse, 217 machine house/garage and 910 garage -> garage, 219 other farm building and 970 disused farm building -> farm_auxiliary, 220-229 industry and workshops, 231 energy production, 234 waste and sewage -> industrial, 230/232/233/239 utilities (energy distribution, water) -> service, 310/311/315/319 transport buildings (rail and bus, harbour) -> transportation, 313/314 parking buildings -> parking, 320/325/329/330/333/334/339 trade and services (fuel station, restaurant, hairdresser...) -> commercial, 321 office -> office, 322 retail and 324 shopping centre -> retail, 323 warehouse -> warehouse, 331 hotel -> hotel, 410/411/412/415/419 culture (cinema, theatre, museum, assembly house), 429 other education/research, 530/531/539 club houses and other sport -> civic, 413 library -> library, 414 church -> church, 416 amusement park -> commercial, 420/421 primary school -> school, 422 university -> university, 430/431 hospital -> hospital, 432/433/439 hospice, health centre, other health, 442/444/449/490 institutions and prisons -> public, 440/441 day-care -> kindergarten, 443 barracks -> military, 451 shelter -> bunker, 510 summer house, 529 other holiday building, 540 allotment-garden house -> cabin, 522 holiday flats -> residential, 532 swimming hall and 533 sports hall -> sports_hall, 534 grandstand -> grandstand, 535 horse stable -> stable, 920 carport -> carport, 930 shed (udhus) -> shed, 950 detached canopy -> roof, 990 derelict -> ruins; 290/390/590 (other, phased out) and 999 unknown state nothing.",
   "Outer wall: 1 Mursten brick, 2 Letbetonsten (lightweight concrete block) and 6 Betonelementer concrete, 3 Fibercement incl. asbestos and 10 without asbestos -> fibre_cement, 4 Bindingsværk -> timber_framing, 5 Træ wood, 8 Metal, 11 Plastmaterialer plastic, 12 Glas glass, 80 Ingen (none) and 90 Andet materiale (other) state nothing. Roof: 1/2 Tagpap (bitumen roofing felt, low/steep pitch) -> asphalt, 3/10 fibre cement -> fibre_cement, 4 Betontagsten (concrete roof tiles) and 5 Tegl (clay tiles) -> tile, 6 Metal, 7 Strå -> thatch, 11 plastic, 12 glass, 20 Levende tage (green roof) -> grass, 80/90 nothing.",
-  "The layer also has tagrendehoejde_estimat (an eave-height estimate whose method the publisher does not document) and 3D roof-edge z values in the outline coordinates; neither is mapped. Owner-related fields are not read."
+  "The layer also maps tagrendehoejde_estimat -> eave_height and samletbygningsareal -> floor_area (present even on outlines without a BBR record). Owner-related fields are not read."
  ],
  "role": "facts",
  "adapter": "features",
@@ -47,6 +47,8 @@
    "group": "building",
    "attrs": {
     "levels": "antaletager",
+    "eave_height": "tagrendehoejde_estimat",
+    "floor_area": "samletbygningsareal",
     "start_date": "opfoerelselsaar",
     "units": "antalboliger",
     "wall_material": "ydervaeggensmaterialekode",
@@ -313,6 +315,8 @@
    "group": "building",
    "attrs": {
     "levels": "antaletager",
+    "eave_height": "tagrendehoejde_estimat",
+    "floor_area": "samletbygningsareal",
     "start_date": "opfoerelselsaar",
     "units": "antalboliger",
     "wall_material": "ydervaeggensmaterialekode",
@@ -415,6 +419,8 @@
    "group": "building",
    "attrs": {
     "levels": "antaletager",
+    "eave_height": "tagrendehoejde_estimat",
+    "floor_area": "samletbygningsareal",
     "start_date": "opfoerelselsaar",
     "units": "antalboliger",
     "wall_material": "ydervaeggensmaterialekode",
@@ -517,6 +523,8 @@
    "group": "building",
    "attrs": {
     "levels": "antaletager",
+    "eave_height": "tagrendehoejde_estimat",
+    "floor_area": "samletbygningsareal",
     "start_date": "opfoerelselsaar",
     "units": "antalboliger",
     "wall_material": "ydervaeggensmaterialekode",

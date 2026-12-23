@@ -1,7 +1,6 @@
 kind = "street_photo"
 open = "open"
-share = 0.6
-unknown = "unknown"
+share = 0.45
 wall_forms = ["wall", "jersey"]
 wall_colour = "wall_colour"
 fence_colour = "fence_colour"
@@ -9,5 +8,5 @@ source = "street_photos"
 
 [classes]
 wall = "wall"
-fence = ""
+fence = "fence"
 hedge = "hedge"

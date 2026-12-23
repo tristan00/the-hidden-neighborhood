@@ -34,8 +34,21 @@
    "parcel",
    "tax lot",
    "taxlot",
-   "cadastr",
+   "cadastral",
+   "cadastre",
    "property"
+  ],
+  "layer_not_words": [
+   "solar",
+   "wetland",
+   "marsh",
+   "embassy",
+   "condemnation",
+   "proposed",
+   "planned",
+   "zoning",
+   "land use",
+   "landuse"
   ],
   "fields": {
    "use": [
@@ -44,6 +57,7 @@
     "LANDUSE",
     "LAND_USE",
     "LANDUSE_DESC",
+    "LAND_USE_DESC",
     "LUC_DESC",
     "LUCDESC",
     "USE_DESC",
@@ -71,9 +85,13 @@
    "building_start_date": [
     "YEARBUILT",
     "YEAR_BUILT",
+    "ACT_YR_BLT",
+    "ACTUAL_YEAR_BUILT",
     "YRBLT",
     "YR_BUILT",
-    "YEARBLT"
+    "YEARBLT",
+    "EFF_YR_BLT",
+    "EFFECTIVE_YEAR_BUILT"
    ],
    "building_levels": [
     "STORIES",
@@ -84,7 +102,10 @@
     "TOTUNITS",
     "UNITS",
     "NUM_UNITS",
-    "DWELLING_UNITS"
+    "DWELLING_UNITS",
+    "NO_RES_UNT",
+    "NUMBER_RESIDENTIAL_UNITS",
+    "RES_UNITS"
    ],
    "parcel_id": [
     "PARCELID",
@@ -163,7 +184,7 @@
   },
   "field_share": 0.3,
   "size": [
-   100.0,
+   50.0,
    60000.0
   ],
   "min_features": 20,

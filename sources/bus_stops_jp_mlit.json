@@ -1,0 +1,51 @@
+{
+ "id": "bus_stops_jp_mlit",
+ "name": "MLIT P11 National Bus Stops (Japan, 国土数値情報バス停留所)",
+ "license": "CC BY 4.0 compatible (MLIT National Land Numerical Information P11 / Esri Japan)",
+ "notes": [
+  "Nationwide Japan bus stop locations, names, operators, and route strings from MLIT P11 via Esri Japan bus_stop/FeatureServer/0."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": -5,
+ "coverage": [
+  [
+   24.0,
+   122.9,
+   45.6,
+   146.0
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  34.64502,
+  135.50548
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/wlVTGRSYTzAbjjiC/arcgis/rest/services/bus_stop/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,P11_001,P11_002,P11_003_01&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "P11_001": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "P11_001",
+    "operator": "P11_002",
+    "routes": "P11_003_01"
+   },
+   "set": {
+    "mode": "bus"
+   }
+  }
+ ]
+}

@@ -1,4 +1,4 @@
-exe = "target/release/mapview"
+exe = "target/release/hidden_kingdom"
 seed = 1
 size = [960, 540]
 columns = 4

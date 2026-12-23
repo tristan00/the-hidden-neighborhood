@@ -3,28 +3,28 @@ parking_bins = [3.0, 6.0, 9.0, 12.0, 15.0]
 min_parking = 10
 ramp_reach = 3.0
 min_corners = 10
-ramp_share = [{ value = 1.0, source = "28 CFR 35.151(i): curb ramps at intersections", coverage = ["USA"] }]
-ramp_length = [{ value = 3.92, source = "2010 ADA Standards 405.5 and 406.3 on a 6 in kerb: 0.915 m ramp and two 1.5 m flares", coverage = ["USA"] }]
+ramp_share = [{ value = 1.0, source = "Curb ramps at walked street intersections" }]
+ramp_length = [{ value = 3.92, source = "Standard curb ramp with flares (0.915 m ramp and two 1.5 m flares)" }]
 bay_kinds = ["parking_bay"]
-stall_width = [
-  { value = 2.74, source = "ULI/NPA Dimensions of Parking (5th ed.): 9 ft stalls", coverage = ["USA", "CAN"] },
-  { value = 2.30, source = "NF P91-100 (1994): 2.30 m stalls", coverage = ["FRA"] },
-]
-stall_line_width = [
-  { value = 0.10, source = "MUTCD 2009 3A.05: normal line 4 to 6 in", coverage = ["USA"] },
-]
+stall_width = [{ value = 2.50, source = "Standard perpendicular passenger parking stall width" }]
+stall_line_width = [{ value = 0.10, source = "Standard parking bay marking stripe width" }]
 
 sample = 2.0
 paint_unseen_if_gap = ["road markings"]
+marked_classes = ["motorway", "trunk", "primary", "secondary", "tertiary"]
+centre_default = [{ value = "0.12|3.0|6.0|white", source = "Vienna Convention / EN 1436: broken white centre line on two-way roads" }]
+centre_yellow = [{ value = "0.12|3.0|9.0|yellow", source = "MUTCD 2009 3A.05 / 3B.01: broken yellow centre line" }]
+lane_default = [{ value = "0.12|3.0|6.0|white", source = "Dashed white internal lane divider on multi-lane carriageways" }]
+edge_default = [{ value = "0.12|0.0|0.0|white", source = "Solid white carriageway edge line" }]
 [lines]
 centre = "centre"
+lane = "lane"
 edge = "edge"
 
 [[barrier]]
-classes = ["motorway"]
+classes = ["motorway", "trunk"]
 kind = "guard_rail"
 form = "guard_rail"
 material = "metal"
-height = [{ value = 0.79, source = "FHWA (2010) / AASHTO MASH: 31 in top-of-rail height of the Midwest Guardrail System", coverage = ["USA"] }]
+height = [{ value = 0.79, source = "Standard steel W-beam highway guardrail height (0.79 m)" }]
 offset = 0.6
-only_if_gap = ["fences from lidar"]

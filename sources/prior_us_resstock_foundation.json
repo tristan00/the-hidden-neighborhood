@@ -1,0 +1,88 @@
+{
+ "id": "prior_us_resstock_foundation",
+ "name": "NREL ResStock foundation type by IECC climate zone and vintage (US)",
+ "license": "BSD-3-Clause (NREL ResStock)",
+ "role": "facts",
+ "adapter": "dist_table",
+ "priority": 10,
+ "coverage": [
+  [
+   18.9,
+   -179.9,
+   71.4,
+   -66.9
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  28.34478,
+  -82.59323
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "lookups": [
+   {
+    "name": "state",
+    "url": "https://geo.fcc.gov/api/census/block/find?latitude={lat}&longitude={lon}&format=json",
+    "pointer": "/State/code"
+   },
+   {
+    "name": "county",
+    "url": "https://geo.fcc.gov/api/census/block/find?latitude={lat}&longitude={lon}&format=json",
+    "pointer": "/County/name"
+   }
+  ],
+  "via": [
+   {
+    "name": "climate_zone",
+    "url": "https://raw.githubusercontent.com/NREL/resstock/develop/project_national/housing_characteristics/ASHRAE%20IECC%20Climate%20Zone%202004%20-%20Sub-CZ%20Split.tsv",
+    "key": "Dependency=County",
+    "equals": "{state}, {county}",
+    "strip_after": " - "
+   }
+  ],
+  "url": "https://raw.githubusercontent.com/NREL/resstock/develop/project_national/housing_characteristics/Geometry%20Foundation%20Type.tsv",
+  "name": "foundation",
+  "fixed": {
+   "Dependency=ASHRAE IECC Climate Zone 2004": "{climate_zone}"
+  },
+  "bin_column": "Dependency=Vintage ACS",
+  "bins": {
+   "<1940": [
+    1600,
+    1939
+   ],
+   "1940-59": [
+    1940,
+    1959
+   ],
+   "1960-79": [
+    1960,
+    1979
+   ],
+   "1980-99": [
+    1980,
+    1999
+   ],
+   "2000-09": [
+    2000,
+    2009
+   ],
+   "2010s": [
+    2010,
+    2100
+   ]
+  },
+  "weight_column": "source_weight",
+  "options": {
+   "Option=Ambient": "pier",
+   "Option=Heated Basement": "basement",
+   "Option=Slab": "slab",
+   "Option=Unheated Basement": "basement",
+   "Option=Unvented Crawlspace": "crawl_space",
+   "Option=Vented Crawlspace": "crawl_space"
+  }
+ }
+}

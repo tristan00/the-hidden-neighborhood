@@ -1,0 +1,27 @@
+{
+ "id": "phenology_viirs_ndvi",
+ "name": "NASA GIBS VIIRS SNPP monthly vegetation greenness (NDVI)",
+ "license": "public domain (NASA EOSDIS GIBS)",
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "phenology",
+ "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_L3_NDVI_Monthly/default/default/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png",
+  "zoom": 7,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 16
+ },
+ "radius_m": 260.0
+}

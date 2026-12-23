@@ -32,23 +32,32 @@ struct Via {
     url: String,
     key: String,
     equals: String,
+    #[serde(default)]
+    strip_after: Option<String>,
 }
 
 fn subst(t: &str, found: &[(String, String)]) -> String {
     found.iter().fold(t.to_string(), |u, (k, v)| u.replace(&format!("{{{k}}}"), v))
 }
 
-fn via_value(text: &str, key: &str, want: &str) -> Result<String> {
+fn via_value(text: &str, key: &str, want: &str, strip_after: Option<&str>) -> Result<String> {
     let mut lines = text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty());
     let head: Vec<&str> = lines.next().context("an empty table")?.split('\t').collect();
     let k = head.iter().position(|h| *h == key).with_context(|| format!("no column {key}"))?;
     let row: Vec<&str> = lines.map(|l| l.split('\t').collect::<Vec<_>>()).find(|r| r.get(k) == Some(&want)).with_context(|| format!("no row with {key} {want}"))?;
-    head.iter()
+    let mut out = head
+        .iter()
         .enumerate()
         .filter_map(|(i, h)| Some((h.strip_prefix("Option=")?, row.get(i)?.parse::<f64>().ok()?)))
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(h, _)| h.to_string())
-        .context("no option columns")
+        .context("no option columns")?;
+    if let Some(sep) = strip_after {
+        if let Some((h, _)) = out.split_once(sep) {
+            out = h.trim().to_string();
+        }
+    }
+    Ok(out)
 }
 
 fn pool(text: &str, p: &Params, found: &[(String, String)]) -> Result<BTreeMap<String, BTreeMap<String, f64>>> {
@@ -91,7 +100,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64) -> Result<Got> {
     for v in &p.via {
         let (t, _) = net::cached_bytes(&dir.join(format!("{}.tsv", net::hash8(&v.url))), || net::get_opt_named(&v.url)?.with_context(|| format!("404 from {}", v.url)))?;
         let want = subst(&v.equals, &found);
-        let x = via_value(&String::from_utf8_lossy(&t), &v.key, &want).with_context(|| format!("{}: {}", m.id, v.url))?;
+        let x = via_value(&String::from_utf8_lossy(&t), &v.key, &want, v.strip_after.as_deref()).with_context(|| format!("{}: {}", m.id, v.url))?;
         found.push((v.name.clone(), x));
     }
     let (b, hit) = net::cached_bytes(&dir.join(format!("{}.tsv", net::hash8(&p.url))), || net::get_opt_named(&p.url)?.with_context(|| format!("404 from {}", p.url)))?;
@@ -111,4 +120,16 @@ pub fn fetch(m: &Manifest, proj: &Proj, _half: f64) -> Result<Got> {
     }
     let claim = Claim { source: m.id.clone(), unit: m.id.clone(), fid: found.iter().map(|f| f.1.clone()).collect::<Vec<_>>().join("/"), kind: "site_rate".into(), geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }), attrs, priority: m.priority, attrs_only: false };
     Ok(Got::Claims(vec![claim], hit, format!("{} for {}", p.name, found.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn via_value_picks_top_option_and_strips_suffix() {
+        let tsv = "Dependency=County\tOption=2A - Hot\tOption=3A - Warm\nFL, Pasco County\t1.0\t0.0\n";
+        assert_eq!(via_value(tsv, "Dependency=County", "FL, Pasco County", Some(" -")).unwrap(), "2A");
+        assert_eq!(via_value(tsv, "Dependency=County", "FL, Pasco County", None).unwrap(), "2A - Hot");
+    }
 }

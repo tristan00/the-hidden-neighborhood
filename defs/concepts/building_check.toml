@@ -15,6 +15,18 @@ sample = 1.0
 max_off_nadir = 18.0
 step = 0.5
 
+[strict]
+max_pixel_m = 0.35
+max_roof = 0.02
+min_open = 0.90
+min_site_roof = 0.005
+min_cells = 160
+max_height = 1.5
+max_standing_share = 0.05
+min_height_samples = 8
+inset = 0.5
+open = ["paved", "concrete", "vegetation", "bare", "driveway", "sidewalk", "cycleway", "parking", "patio", "court", "tree"]
+
 [ghost]
 sources = "ms_buildings"
 road_kind = "road"

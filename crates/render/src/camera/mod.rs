@@ -31,6 +31,10 @@ pub fn to_bevy(p: [f64; 3]) -> Vec3 {
     Vec3::new(p[0] as f32, p[2] as f32, -p[1] as f32)
 }
 
+pub fn from_bevy(v: Vec3) -> [f64; 3] {
+    [v.x as f64, -v.z as f64, v.y as f64]
+}
+
 pub fn bearing(deg: f64) -> f64 {
     deg.to_radians().rem_euclid(std::f64::consts::TAU).to_degrees()
 }

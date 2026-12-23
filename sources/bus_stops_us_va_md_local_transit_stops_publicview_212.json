@@ -1,0 +1,44 @@
+{
+ "id": "bus_stops_us_va_md_local_transit_stops_publicview_212",
+ "name": "MD Local Transit Stops_PublicView (bus stop, VA)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   37.685,
+   -81.406,
+   39.911,
+   -72.968
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/njFNhDsUCentVYJW/arcgis/rest/services/MD_Local_Transit_Stops_PublicView/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {},
+   "set": {
+    "type": "bus_stop"
+   }
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.85039,
+  -77.11946
+ ]
+}

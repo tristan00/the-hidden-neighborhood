@@ -19,11 +19,17 @@ pub struct Def {
     pub react: Vec<React>,
 }
 
+fn default_telegraph_s() -> f64 {
+    1.15
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThreatDef {
     pub pet_m: f64,
+    pub leashed_m: f64,
     pub hide_s: f64,
+    pub hide_person_s: f64,
     pub shun_h: f64,
     pub corner_m: f64,
     pub defence_s: f64,
@@ -31,6 +37,18 @@ pub struct ThreatDef {
     pub react_s: f64,
     pub reach_m: f64,
     pub camera: f64,
+    pub notice: f64,
+    #[serde(default = "default_telegraph_s")]
+    pub telegraph_s: f64,
+    pub look_s: f64,
+    pub shoo_s: f64,
+    pub habituate_s: f64,
+    pub shoo_follow_m: f64,
+    pub engage_gap_s: f64,
+    pub rest_s: f64,
+    pub cat_warn_s: f64,
+    pub retreat_s: f64,
+    pub outsized_ratio: f64,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +100,8 @@ pub struct React {
     pub relation: Option<String>,
     #[serde(default)]
     pub own_turf: bool,
+    #[serde(default)]
+    pub own_garden: bool,
 }
 
 static D: OnceLock<Def> = OnceLock::new();
@@ -93,6 +113,7 @@ pub fn def() -> &'static Def {
 pub enum Target {
     None,
     Point(Pt),
+    Tree(Pt),
     Thing(usize),
     Drop(usize),
     Stash,
@@ -114,17 +135,48 @@ pub struct Mind {
     pub chase: Option<Walker>,
     pub until: Option<f64>,
     pub next_think: f64,
+    pub departure: Option<f64>,
     pub aware: BTreeMap<u32, f64>,
     pub threat: Option<u32>,
     pub hide_until: f64,
     pub defence_until: f64,
     pub react: Option<Reaction>,
+    pub investigate: Option<(Pt, Option<usize>, f64)>,
+    pub stomp_until: f64,
+    pub telegraph_until: f64,
     pub nerve: f64,
     pub rally: Option<(Pt, f64)>,
     pub greet_until: f64,
     pub memory: BTreeMap<u32, f64>,
-    pub warned: Option<(u32, f64)>,
+    pub warned: BTreeMap<u32, f64>,
+    pub chase_blocked: Option<(u32, f64)>,
     pub gave_up: BTreeMap<usize, f64>,
+    pub idle_pose: Option<&'static str>,
+    pub bored: BTreeMap<u32, f64>,
+    pub engaged: Option<Engaged>,
+    pub forage_left: u8,
+    pub rest_until: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Engaged {
+    pub at: u32,
+    pub since: f64,
+    pub last: f64,
+    pub from: Pt,
+}
+
+impl Mind {
+    pub fn is_bored_of(&self, id: u32, now: f64) -> bool {
+        self.bored.get(&id).is_some_and(|u| now < *u)
+    }
+    pub fn tire_of(&mut self, id: u32, now: f64, for_s: f64) {
+        self.bored.retain(|_, u| now < *u);
+        self.bored.insert(id, now + for_s);
+        if self.engaged.is_some_and(|e| e.at == id) {
+            self.engaged = None;
+        }
+    }
 }
 
 impl Mind {
@@ -132,11 +184,29 @@ impl Mind {
         self.act.map(|i| &def().activity[i])
     }
     pub fn pose(&self, now: f64) -> (&'static str, &'static str) {
+        if now < self.telegraph_until {
+            return ("hiss", "");
+        }
         if let Some(r) = &self.react {
+            if r.does == "wary" {
+                return (if r.until - now > WARY_BACK_S { "look" } else { "recoil" }, "");
+            }
             return (r.does_pose(), "");
         }
+        if self.investigate.is_some_and(|(_, _, until)| now < until) {
+            return ("look", "");
+        }
         match self.activity() {
-            Some(a) if self.until.is_some_and(|u| u > now) => (a.pose.as_str(), a.prop.as_str()),
+            Some(a) if self.until.is_some_and(|u| u > now) => {
+                let pose = self.idle_pose.unwrap_or(a.pose.as_str());
+                let prop = if self.idle_pose.is_some() {
+                    if a.prop == "tote" { "tote" } else { "" }
+                } else {
+                    a.prop.as_str()
+                };
+                (pose, prop)
+            }
+            Some(a) if a.prop == "tote" => ("", "tote"),
             _ => ("", ""),
         }
     }
@@ -148,14 +218,34 @@ impl Reaction {
             "shoo" => "shoo",
             "look" => "look",
             "warn" => "hiss",
-            "greet" => "sniff",
+            "bark" => "shoo",
+            "chat" => "chat",
+            "greet" => "greet",
+            "recoil" => "recoil",
+            "wait" => "look",
             "stalk" | "chase" => "",
             _ => "",
         }
     }
 }
 
+pub const RECOIL_S: f64 = 4.5;
+pub const STARTLE_S: f64 = 0.6;
+pub const WARY_S: f64 = 4.5;
+pub const WARY_BACK_S: f64 = 1.0;
+
+pub fn is_adult_role(role: &str) -> bool {
+    matches!(role, "adult" | "commuter" | "home_worker" | "shift" | "at_home" | "student")
+}
+
 pub fn names(who: &[String], kind: &str, role: &str) -> bool {
     let wild = role.is_empty() && kind != traits::PERSON;
-    who.iter().any(|w| w == "*" || w == kind || (!role.is_empty() && w == role) || (w == "animal" && wild) || (w == "person" && kind == traits::PERSON))
+    who.iter().any(|w| {
+        w == "*"
+            || w == kind
+            || (!role.is_empty() && w == role)
+            || (w == "adult" && is_adult_role(role))
+            || (w == "animal" && wild)
+            || (w == "person" && kind == traits::PERSON)
+    })
 }

@@ -35,8 +35,8 @@
   "headers": {
    "User-Agent": "Mozilla/5.0"
   },
-  "parallel": 2,
-  "answer_s": 150,
+  "parallel": 1,
+  "answer_s": 45,
   "reproject": {
    "script": "tools/reproject.py",
    "python": "python",

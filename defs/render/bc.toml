@@ -1,8 +1,0 @@
-block = 4
-half_bytes = 8
-rgb_bits = [5, 6, 5]
-colour_index_bits = 2
-colour_steps = 4
-alpha_index_bits = 3
-alpha_steps = 8
-iterations = 8

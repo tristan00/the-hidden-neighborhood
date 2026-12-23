@@ -1,0 +1,99 @@
+{
+ "id": "signs_us_va_mdot_sha_roadway_sign_inventory_3m",
+ "name": "MDOT SHA Roadway Sign Inventory (3M) (sign, VA)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   37.9646,
+   -79.4874,
+   39.723,
+   -75.0521
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/njFNhDsUCentVYJW/arcgis/rest/services/MDOT_SHA_Roadway_Sign_Inventory_(3M)_/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=Legend,OBJECTID1&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID1": "*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "type": "Legend"
+   },
+   "codes": {
+    "type": [
+     [
+      "(AUL) Parking Passenger Discharge and Pickup (U)",
+      "parking"
+     ],
+     [
+      "(AUL) RAMP PARKING",
+      "parking"
+     ],
+     [
+      "(L) / 1 HR PARKING / 9AM - 6PM EX SUN (R)",
+      "parking"
+     ],
+     [
+      "(L) / 1 HR PARKING / 9AM-6PM EXCEPT SUNDAY (R)",
+      "parking"
+     ],
+     [
+      "(L) / 1 HR PARKING 9AM-6PM EXCEPT SUNDAY (R)",
+      "parking"
+     ],
+     [
+      "(L) / 2 HR PARKING / 8AM TO 6PM (R)",
+      "parking"
+     ],
+     [
+      "(L) / 2 HR PARKING / 9AM-6PM EX SUN (R)",
+      "parking"
+     ],
+     [
+      "(L) / 2 HR PARKING / RESIDENT PERMITS EXEMPTED",
+      "parking"
+     ],
+     [
+      "(L) / 2 HR PARKING 7AM-8PM MON-FRI (R)",
+      "parking"
+     ],
+     [
+      "(L) / 9 HR PARKING / 9AM - 6PM EXCEPT SUNDAY (R)",
+      "parking"
+     ],
+     [
+      "(L) Boss Arnold Rd / Olive School Rd (R)",
+      "school"
+     ],
+     [
+      "(L) Broad Mdw Ln / School Entrance (R)",
+      "school"
+     ],
+     [
+      "(L) Brookview / N. Dorchester School Complex (R) / E. New Market (R)",
+      "school"
+     ]
+    ]
+   }
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.85039,
+  -77.11946
+ ]
+}

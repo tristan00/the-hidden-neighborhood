@@ -1,6 +1,6 @@
 use map::claims::matches;
 use map::gx::{self, P};
-use map::schema::Marking;
+use map::area::ObservedMarking;
 use observe::world::World;
 use anyhow::Result;
 use serde::Deserialize;
@@ -27,7 +27,7 @@ fn measured(e: &observe::world::Edge, side: usize, areas: &[(geo::Rect, &geo::Mu
     if areas.is_empty() {
         return false;
     }
-    let pad = e.hw[side].max(0.0) + d.band;
+    let pad = e.hw[side].unwrap_or(0.0).max(0.0) + d.band;
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for p in &e.pts {
         x0 = x0.min(p.x);
@@ -60,7 +60,8 @@ fn measured(e: &observe::world::Edge, side: usize, areas: &[(geo::Rect, &geo::Mu
             if across + (steps + 1 - j) < need_across {
                 break;
             }
-            let off = sg * (e.hw[side] - j as f64 * d.probe);
+            let Some(hw_s) = e.hw[side] else { return false };
+            let off = sg * (hw_s - j as f64 * d.probe);
             let q = gx::add(p, gx::mul(perp, off));
             if local.iter().any(|(bb, a)| q.x >= bb.min().x && q.x <= bb.max().x && q.y >= bb.min().y && q.y <= bb.max().y && a.contains(&geo::Point::new(q.x, q.y))) {
                 across += 1;
@@ -84,16 +85,16 @@ pub fn run(w: &mut World) -> Result<()> {
     let owned: Vec<geo::MultiPolygon> = w.facts.get(&d.surface_kind).iter().filter(|c| matches(c.s("type"), &d.surface_type)).filter_map(|c| c.area().cloned()).collect();
     let areas: Vec<(geo::Rect, &geo::MultiPolygon)> = owned.iter().filter_map(|a| a.bounding_rect().map(|bb| (bb, a))).collect();
     let edges: Vec<&observe::world::Edge> = w.net.edges.iter().filter(|e| !e.shared).collect();
-    let per_edge: Vec<(Vec<Marking>, usize, usize, usize)> = edges
+    let per_edge: Vec<(Vec<ObservedMarking>, usize, usize, usize)> = edges
         .par_iter()
         .map(|e| {
             let (mut out, mut drawn, mut sideless, mut from_areas) = (vec![], 0, 0, 0);
-            let st = &w.map.streets[e.street];
+            let st = &w.area.streets[e.street];
             let lane = |v: Option<&str>| matches(v, &d.lane);
             let both = lane(st.cycleway.first().map(|s| s.as_str()));
             let mut sides = [lane(st.cycleway.get(1).map(|s| s.as_str())), lane(st.cycleway.get(2).map(|s| s.as_str()))];
             if both {
-                if st.oneway {
+                if st.oneway == Some(true) {
                     sideless += 1;
                 } else {
                     sides = [true, true];
@@ -105,23 +106,24 @@ pub fn run(w: &mut World) -> Result<()> {
             }
             let n = ((total - 2.0 * d.end_skip) / d.step).ceil().max(1.0) as usize;
             for (k, side_on) in sides.iter_mut().enumerate() {
-                if !*side_on && measured(e, k, &areas, &d, total, n) {
+                if !*side_on && e.hw[k].is_some() && measured(e, k, &areas, &d, total, n) {
                     *side_on = true;
                     from_areas += 1;
                 }
             }
             for (k, on) in sides.iter().enumerate() {
-                if !on || e.hw[k] <= d.width {
+                let Some(hw_k) = e.hw[k] else { continue };
+                if !on || hw_k <= d.width {
                     continue;
                 }
-                let off = if k == 0 { e.hw[k] - d.width } else { -(e.hw[k] - d.width) };
+                let off = if k == 0 { hw_k - d.width } else { -(hw_k - d.width) };
                 let line: Vec<P> = (0..=n)
                     .map(|i| {
                         let (p, t) = gx::along(&e.pts, d.end_skip + (total - 2.0 * d.end_skip) * i as f64 / n as f64);
                         gx::add(p, gx::mul(gx::perp(t), off))
                     })
                     .collect();
-                out.push(Marking { kind: "bike_lane".into(), line: gx::line_of(&line), width: d.line_width, dash: [0.0, 0.0], color: d.colour.clone(), inferred: false, filled_by: String::new(), attrs: Default::default() });
+                out.push(ObservedMarking { kind: "bike_lane".into(), line: gx::line_of(&line), width: Some(d.line_width), dash: None, color: Some(d.colour.clone()), source: st.source.clone(), attrs: Default::default() });
                 drawn += 1;
             }
             (out, drawn, sideless, from_areas)
@@ -129,7 +131,7 @@ pub fn run(w: &mut World) -> Result<()> {
         .collect();
     let (mut drawn, mut sideless, mut from_areas) = (0, 0, 0);
     for (out, dr, sl, fa) in per_edge {
-        w.map.markings.extend(out);
+        w.area.markings.extend(out);
         drawn += dr;
         sideless += sl;
         from_areas += fa;

@@ -36,7 +36,8 @@
    "blue"
   ],
   "pixel_m": 0.16,
-  "max_px": 4000,
+  "max_px": 2048,
+  "answer_s": 35,
   "max_nodata_share": 0.5
  },
  "radius_m": 260.0

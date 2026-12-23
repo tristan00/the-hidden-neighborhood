@@ -1,0 +1,52 @@
+{
+ "id": "heritage_au_wa",
+ "name": "Western Australia State Heritage Register (DPLH / SLIP)",
+ "license": "CC BY 4.0 (Department of Planning, Lands and Heritage WA)",
+ "notes": [
+  "SLIP_Public_Services/People_and_Society/MapServer/7 State Heritage Register."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -35.2,
+   112.9,
+   -13.7,
+   129.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.64561,
+  115.34098
+ ],
+ "tile_zoom": 0,
+ "radius_m": 1500.0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/People_and_Society/MapServer/7/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=place_no,place_name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat",
+  "centroid": true
+ },
+ "rules": [
+  {
+   "match": {
+    "place_no": "*"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "place_name",
+    "register_id": "place_no"
+   }
+  }
+ ]
+}

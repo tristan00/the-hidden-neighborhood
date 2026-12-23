@@ -1,4 +1,4 @@
-use crate::tree::Season;
+use crate::Season;
 use anyhow::Result;
 use map::schema::Map;
 use render_kit::{Builder, Paint};

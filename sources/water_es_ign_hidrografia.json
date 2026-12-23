@@ -1,0 +1,45 @@
+{
+ "id": "water_es_ign_hidrografia",
+ "name": "IGN España INSPIRE Hydrography Standing Water (Spain)",
+ "license": "CC BY 4.0 (IGN / SCNE España)",
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 55,
+ "coverage": [
+  [
+   27.5,
+   -18.3,
+   43.9,
+   4.5
+  ]
+ ],
+ "countries": [
+  "ESP"
+ ],
+ "sample": [
+  41.41,
+  2.144
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "url": "https://servicios.idee.es/wfs-inspire/hidrografia?service=WFS&version=2.0.0&request=GetFeature&typeNames=hy-p:StandingWater&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "crs": 4326,
+  "axis": "xy",
+  "page": 1000,
+  "max_pages": 5
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "set": {
+    "type": "water"
+   },
+   "attrs": {
+    "register_id": "hydroId.HydroIdentifier.localId"
+   }
+  }
+ ]
+}

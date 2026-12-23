@@ -1,0 +1,99 @@
+{
+ "id": "wetlands_us_nwi",
+ "name": "US Fish and Wildlife Service National Wetlands Inventory (United States)",
+ "license": "Public domain (US Government work, US Fish and Wildlife Service)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 38,
+ "coverage": [
+  [
+   18.5,
+   -179.2,
+   71.5,
+   -65.0
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  28.34478,
+  -82.59323
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ATTRIBUTE,WETLAND_TYPE&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "WETLAND_TYPE": "Freshwater Emergent Wetland|Freshwater Forested/Shrub Wetland|Estuarine and Marine Wetland"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "nwi",
+   "set": {
+    "use": "wetland"
+   },
+   "attrs": {
+    "wetland": "WETLAND_TYPE"
+   },
+   "words": {
+    "wetland": [
+     [
+      "marsh",
+      [
+       "emergent"
+      ]
+     ],
+     [
+      "swamp",
+      [
+       "forested",
+       "shrub"
+      ]
+     ],
+     [
+      "tidalflat",
+      [
+       "estuarine",
+       "marine"
+      ]
+     ],
+     [
+      null,
+      [
+       ""
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "WETLAND_TYPE": "Freshwater Pond"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "nwi",
+   "set": {
+    "type": "pond"
+   }
+  },
+  {
+   "match": {
+    "WETLAND_TYPE": "Lake"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "nwi",
+   "set": {
+    "type": "lake"
+   }
+  }
+ ]
+}

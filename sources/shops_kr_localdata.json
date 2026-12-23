@@ -1,0 +1,45 @@
+{
+ "id": "shops_kr_localdata",
+ "name": "Korea LOCALDATA POI Businesses (Seoul Seocho / Esri Korea)",
+ "license": "Korea Open Government License (Esri Korea)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   37.45,
+   126.95,
+   37.55,
+   127.1
+  ]
+ ],
+ "countries": [
+  "KOR"
+ ],
+ "sample": [
+  37.47938,
+  127.02067
+ ],
+ "radius_m": 500.0,
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.esrikr.com/arcgis/rest/services/LOCALDATA_POI/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,category,sub_category,business_name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "objectid": "*"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "name": "business_name",
+    "type": "sub_category|category"
+   }
+  }
+ ]
+}

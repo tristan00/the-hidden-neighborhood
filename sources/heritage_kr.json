@@ -1,0 +1,49 @@
+{
+ "id": "heritage_kr",
+ "name": "Korea National Heritage Sites (KHS / Esri Korea)",
+ "license": "Korea Open Government License (Esri Korea)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   33.0,
+   124.5,
+   38.7,
+   131.9
+  ]
+ ],
+ "countries": [
+  "KOR"
+ ],
+ "sample": [
+  33.48091,
+  126.37812
+ ],
+ "radius_m": 1500.0,
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.esrikr.com/arcgis/rest/services/Hosted/KoreaHerritageSites/FeatureServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=fid,%EC%9C%A0%EC%82%B0%EC%BD%94%EB%93%9C,%EA%B5%AD%EA%B0%80%EC%9C%A0%EC%82%B0%EB%AA%85&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat",
+  "centroid": true
+ },
+ "rules": [
+  {
+   "match": {
+    "fid": "*"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "국가유산명",
+    "register_id": "유산코드|fid"
+   }
+  }
+ ]
+}

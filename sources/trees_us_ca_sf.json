@@ -1,0 +1,47 @@
+{
+ "id": "trees_us_ca_sf",
+ "name": "San Francisco Street Tree Inventory (DataSF)",
+ "license": "PDDL / San Francisco Open Data (San Francisco Public Works)",
+ "role": "facts",
+ "adapter": "json_records",
+ "priority": 60,
+ "coverage": [
+  [
+   37.7,
+   -122.52,
+   37.82,
+   -122.35
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  37.7749,
+  -122.4194
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://data.sf.gov/resource/tkzw-k3nq.json?$select=treeid,species,mapdbh,latitude,longitude&$where=latitude%20between%20{s}%20and%20{n}%20AND%20longitude%20between%20{w}%20and%20{e}&$order=:id&$limit=1000&$offset={offset}",
+  "records": "",
+  "per_page": 1000,
+  "max_pages": 20,
+  "lat_field": "latitude",
+  "lon_field": "longitude",
+  "in_box": true
+ },
+ "rules": [
+  {
+   "match": {
+    "treeid": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "species",
+    "dbh_in": "mapdbh",
+    "register_id": "treeid"
+   }
+  }
+ ]
+}

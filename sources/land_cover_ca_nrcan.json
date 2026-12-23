@@ -1,0 +1,153 @@
+{
+ "id": "land_cover_ca_nrcan",
+ "name": "Canada NRCan 2020 Land Cover 30 m (NALCMS, CCMEO WMS)",
+ "license": "Open Government Licence - Canada (Natural Resources Canada)",
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "land_cover",
+ "coverage": [
+  [
+   41.6,
+   -141.1,
+   83.2,
+   -52.6
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  45.44545,
+  -75.68707
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://datacube.services.geo.ca/ows/landcover?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=landcover-2020&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/png",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 30.0,
+  "max_px": 2048,
+  "max_nodata_share": 0.9,
+  "legend": {
+   "palette": [
+    [
+     [
+      0,
+      60,
+      0
+     ],
+     "conifer"
+    ],
+    [
+     [
+      147,
+      155,
+      111
+     ],
+     "conifer"
+    ],
+    [
+     [
+      19,
+      139,
+      4
+     ],
+     "broadleaf"
+    ],
+    [
+     [
+      91,
+      116,
+      42
+     ],
+     "mixed_trees"
+    ],
+    [
+     [
+      178,
+      157,
+      50
+     ],
+     "shrub"
+    ],
+    [
+     [
+      224,
+      206,
+      137
+     ],
+     "grass"
+    ],
+    [
+     [
+      155,
+      116,
+      83
+     ],
+     "shrub"
+    ],
+    [
+     [
+      185,
+      211,
+      142
+     ],
+     "grass"
+    ],
+    [
+     [
+      63,
+      137,
+      111
+     ],
+     "bare"
+    ],
+    [
+     [
+      106,
+      162,
+      137
+     ],
+     "wetland"
+    ],
+    [
+     [
+      240,
+      184,
+      108
+     ],
+     "crop"
+    ],
+    [
+     [
+      167,
+      170,
+      173
+     ],
+     "bare"
+    ],
+    [
+     [
+      219,
+      32,
+      37
+     ],
+     "paved"
+    ],
+    [
+     [
+      75,
+      111,
+      162
+     ],
+     "water"
+    ]
+   ]
+  }
+ }
+}

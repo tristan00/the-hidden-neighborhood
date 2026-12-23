@@ -19,7 +19,9 @@
    "terms": [
     "benches",
     "park benches",
-    "street furniture benches"
+    "street furniture benches",
+    "bancos",
+    "street benches"
    ],
    "types": [
     "Feature Service",
@@ -31,7 +33,25 @@
    "max_extent_deg2": 30.0
   },
   "layer_words": [
-   "bench"
+   "bench",
+   "banco"
+  ],
+  "layer_not_words": [
+   "benchmark",
+   "survey",
+   "monument",
+   "control",
+   "geodetic",
+   "triangulation",
+   "elevation",
+   "bank",
+   "banking",
+   "atm",
+   "branch",
+   "proposed",
+   "planned",
+   "retired",
+   "removed"
   ],
   "fields": {
    "status": [

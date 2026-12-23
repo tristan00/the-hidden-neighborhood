@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+use std::time::{Duration, Instant};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Params {
@@ -22,14 +24,14 @@ struct Params {
     selectors: Vec<String>,
 }
 
-fn overpass_query(p: &Params, b: (f64, f64, f64, f64)) -> String {
+fn overpass_query(p: &Params, b: (f64, f64, f64, f64), timeout_s: u32) -> String {
     let bb = format!("{},{},{},{}", b.0, b.1, b.2, b.3);
     let body = if p.selectors.is_empty() {
         format!("way({bb});node({bb})(if:count_tags()>0);relation[\"type\"=\"multipolygon\"]({bb});")
     } else {
         p.selectors.iter().map(|s| format!("way{s}({bb});node{s}({bb});")).collect::<String>()
     };
-    format!("[out:json][timeout:{}];({body});out body geom qt;", p.timeout_s)
+    format!("[out:json][timeout:{timeout_s}];({body});out body geom qt;")
 }
 
 fn valid_overpass(b: &[u8]) -> Result<()> {
@@ -63,54 +65,70 @@ fn selector_holds(sel: &str, tags: &serde_json::Map<String, Value>) -> Result<bo
     Ok(true)
 }
 
-const API_ZOOM: u32 = 14;
-
-fn api_tile(p: &Params, z: u32, x: u32, y: u32) -> Result<Vec<Value>> {
-    let pz = z.min(API_ZOOM);
-    let (px, py) = (x >> (z - pz), y >> (z - pz));
-    let path = net::cache_root().join("osm_api").join(format!("{pz}_{px}_{py}.json"));
-    static LOCKS: std::sync::OnceLock<std::sync::Mutex<BTreeMap<std::path::PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
-    let lock = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(path.clone()).or_default().clone();
-    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let (bytes, _) = net::cached_bytes(&path, || Ok(serde_json::to_vec(&api_box(p, tile_bbox(px, py, pz), 0)?)?))?;
-    let all: Vec<Value> = serde_json::from_slice(&bytes)?;
-    let b = tile_bbox(x, y, z);
-    let inside = |q: &Value| q["lat"].as_f64().zip(q["lon"].as_f64()).is_some_and(|(la, lo)| b.0 <= la && la <= b.2 && b.1 <= lo && lo <= b.3);
-    let mut out = vec![];
-    for e in all {
-        let here = pz == z
-            || inside(&e)
-            || e["geometry"].as_array().is_some_and(|g| g.iter().any(inside))
-            || e["members"].as_array().is_some_and(|ms| ms.iter().any(|m| m["geometry"].as_array().is_some_and(|g| g.iter().any(inside))));
-        let keep = here
-            && (p.selectors.is_empty() || {
+fn api_box(p: &Params, b: (f64, f64, f64, f64), depth: u32, deadline: Instant) -> Result<Vec<Value>> {
+    if Instant::now() >= deadline {
+        bail!("OSM API deadline exceeded");
+    }
+    net::check_host(&p.api)?;
+    let url = format!("{}?bbox={},{},{},{}", p.api, b.1, b.0, b.3, b.2);
+    match net::get_json(&url) {
+        Ok(raw) => {
+            let els = api_to_geom(&raw)?["elements"].as_array().cloned().unwrap_or_default();
+            if p.selectors.is_empty() {
+                return Ok(els);
+            }
+            let mut filtered = Vec::new();
+            for e in els {
                 let tags = e["tags"].as_object().cloned().unwrap_or_default();
                 let mut any = false;
                 for s in &p.selectors {
                     any |= selector_holds(s, &tags)?;
                 }
-                any
-            });
-        if keep {
-            out.push(e);
+                if any {
+                    filtered.push(e);
+                }
+            }
+            Ok(filtered)
         }
-    }
-    Ok(out)
-}
-
-fn api_box(p: &Params, b: (f64, f64, f64, f64), depth: u32) -> Result<Vec<Value>> {
-    let url = format!("{}?bbox={},{},{},{}", p.api, b.1, b.0, b.3, b.2);
-    match net::get_json(&url) {
-        Ok(raw) => Ok(api_to_geom(&raw)?["elements"].as_array().cloned().unwrap_or_default()),
-        Err(e) if depth < p.api_split_depth && format!("{e:#}").contains("400") => {
+        Err(e) if depth < p.api_split_depth.min(2) && Instant::now() < deadline && format!("{e:#}").contains("400") => {
             let (my, mx) = ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0);
             let mut out = vec![];
             for q in [(b.0, b.1, my, mx), (b.0, mx, my, b.3), (my, b.1, b.2, mx), (my, mx, b.2, b.3)] {
-                out.extend(api_box(p, q, depth + 1)?);
+                out.extend(api_box(p, q, depth + 1, deadline)?);
             }
             Ok(out)
         }
         Err(e) => Err(e),
+    }
+}
+
+fn overpass_tile(p: &Params, k: usize, b: (f64, f64, f64, f64), mirror_s: u64, deadline: Instant) -> Result<Vec<u8>> {
+    if Instant::now() >= deadline {
+        bail!("Overpass deadline exceeded");
+    }
+    let q = overpass_query(p, b, mirror_s as u32);
+    match net::post_form(&p.overpass, k, &[("data", &q)], mirror_s, valid_overpass) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) => {
+            let any_healthy = p.overpass.iter().any(|u| net::check_host(u).is_ok());
+            if !any_healthy || Instant::now() >= deadline {
+                return Err(e);
+            }
+            let sub_s = mirror_s.min(12);
+            let (my, mx) = ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0);
+            let quads = [(b.0, b.1, my, mx), (b.0, mx, my, b.3), (my, b.1, b.2, mx), (my, mx, b.2, b.3)];
+            let mut merged = Vec::new();
+            for (qi, &qb) in quads.iter().enumerate() {
+                if Instant::now() >= deadline {
+                    bail!("Overpass split-bbox deadline exceeded");
+                }
+                let qq = overpass_query(p, qb, sub_s as u32);
+                let qb_bytes = net::post_form(&p.overpass, k + qi, &[("data", &qq)], sub_s, valid_overpass)?;
+                let v: Value = serde_json::from_slice(&qb_bytes)?;
+                merged.extend(v["elements"].as_array().cloned().unwrap_or_default());
+            }
+            Ok(serde_json::to_vec(&serde_json::json!({ "elements": merged }))?)
+        }
     }
 }
 
@@ -224,17 +242,19 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let p: Params = serde_json::from_value(m.params.clone()).with_context(|| format!("{} params", m.id))?;
     let tiles = tiles_covering(proj.bbox(half), m.tile_zoom);
     let dir = net::cache_root().join(&m.id);
+    let mirror_s = (p.timeout_s as u64).clamp(5, 18);
+    let deadline = Instant::now() + Duration::from_secs(net::def().core_timeout_s.max(p.timeout_s as u64).max(60));
     let numbered: Vec<(usize, (u32, u32))> = tiles.iter().copied().enumerate().collect();
     let results: Vec<Result<(Value, bool)>> = numbered
         .net_map(|&(k, (x, y))| {
             let b = tile_bbox(x, y, m.tile_zoom);
-            let q = overpass_query(&p, b);
+            let q = overpass_query(&p, b, p.timeout_s);
             let path = dir.join(format!("{}_{}_{}_{}.json", m.tile_zoom, x, y, net::hash8(&q)));
             let (bytes, hit) = net::cached_bytes(&path, || {
-                match net::post_form(&p.overpass, k, &[("data", &q)], valid_overpass) {
+                match overpass_tile(&p, k, b, mirror_s, deadline) {
                     Ok(b) => Ok(b),
                     Err(e) => {
-                        let els = api_tile(&p, m.tile_zoom, x, y).with_context(|| format!("Overpass failed ({e:#}) and so did the OSM API"))?;
+                        let els = api_box(&p, b, 0, deadline).with_context(|| format!("Overpass failed ({e:#}) and so did the OSM API"))?;
                         Ok(serde_json::to_vec(&serde_json::json!({ "elements": els }))?)
                     }
                 }
@@ -244,8 +264,21 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let mut seen: BTreeSet<(String, i64)> = BTreeSet::new();
     let mut claims = vec![];
     let mut all_hit = true;
+    let mut ok_tiles = 0usize;
+    let mut failed_tiles = 0usize;
+    let mut first_err = None;
     for r in results {
-        let (v, hit) = r.with_context(|| format!("{}: a tile could not be fetched", m.id))?;
+        let (v, hit) = match r {
+            Ok(v) => v,
+            Err(e) => {
+                failed_tiles += 1;
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+                continue;
+            }
+        };
+        ok_tiles += 1;
         all_hit &= hit;
         for e in v["elements"].as_array().cloned().unwrap_or_default() {
             let ty = e["type"].as_str().unwrap_or("").to_string();
@@ -286,5 +319,13 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             }
         }
     }
-    Ok(Got::Claims(claims, all_hit, String::new()))
+    if ok_tiles == 0 {
+        return Err(first_err.unwrap_or_else(|| anyhow::anyhow!("{}: no tile could be fetched", m.id)));
+    }
+    let note = if failed_tiles > 0 {
+        format!("{ok_tiles} tile(s) fetched, {failed_tiles} skipped")
+    } else {
+        String::new()
+    };
+    Ok(Got::Claims(claims, all_hit, note))
 }

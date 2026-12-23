@@ -1,7 +1,7 @@
 use map::claims::{ByKind, Claim, Geom};
 use map::defs;
 use map::ledger::Ledger;
-use geo::{Area, BooleanOps, BoundingRect, Coord};
+use geo::{Area, BooleanOps, BoundingRect, Coord, MultiPolygon, Simplify};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -45,16 +45,46 @@ fn point_types_compatible(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
     }
 }
 
-fn same(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
+fn vertex_count(mp: &MultiPolygon) -> usize {
+    mp.0.iter().map(|p| p.exterior().0.len() + p.interiors().iter().map(|r| r.0.len()).sum::<usize>()).sum()
+}
+
+fn prep_area(c: &Claim) -> (f64, Option<MultiPolygon>) {
+    match &c.geom {
+        Geom::Area(a) => {
+            let area = a.unsigned_area();
+            let proxy = (vertex_count(a) > 256).then(|| a.simplify(0.35));
+            (area, proxy)
+        }
+        _ => (0.0, None),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn same(a: &Claim, ax: f64, abb: (Coord, Coord), aproxy: Option<&MultiPolygon>, b: &Claim, ay: f64, bbb: (Coord, Coord), bproxy: Option<&MultiPolygon>, d: &FuseDef) -> bool {
     match (&a.geom, &b.geom) {
         (Geom::Point(p), Geom::Point(q)) => point_types_compatible(a, b, d) && ((p.x - q.x).powi(2) + (p.y - q.y).powi(2)).sqrt() <= d.point_match,
         (Geom::Area(x), Geom::Area(y)) => {
-            let i = x.intersection(y).unsigned_area();
+            if ax <= 0.0 || ay <= 0.0 {
+                return false;
+            }
+            let ox = (abb.1.x.min(bbb.1.x) - abb.0.x.max(bbb.0.x)).max(0.0);
+            let oy = (abb.1.y.min(bbb.1.y) - abb.0.y.max(bbb.0.y)).max(0.0);
+            let bb_i = ox * oy;
+            if bb_i <= 0.0 {
+                return false;
+            }
+            let contained = if d.exclusive.iter().any(|k| *k == a.kind) { d.exclusive_contained } else { d.area_contained };
+            let upper = bb_i.min(ax).min(ay);
+            if upper / (ax + ay - upper) <= d.area_iou && upper <= contained * ax.min(ay) {
+                return false;
+            }
+            let px = aproxy.unwrap_or(x);
+            let py = bproxy.unwrap_or(y);
+            let i = px.intersection(py).unsigned_area().min(ax).min(ay);
             if i <= 0.0 {
                 return false;
             }
-            let (ax, ay) = (x.unsigned_area(), y.unsigned_area());
-            let contained = if d.exclusive.iter().any(|k| *k == a.kind) { d.exclusive_contained } else { d.area_contained };
             i / (ax + ay - i) > d.area_iou || i > contained * ax.min(ay)
         }
         (Geom::Line(x), Geom::Line(y)) => {
@@ -65,12 +95,25 @@ fn same(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
     }
 }
 
-fn same_extent(a: &Claim, b: &Claim, d: &FuseDef) -> bool {
-    match (&a.geom, &b.geom) {
-        (Geom::Area(x), Geom::Area(y)) => {
-            let (ax, ay) = (x.unsigned_area(), y.unsigned_area());
-            ax.min(ay) / ax.max(ay).max(f64::MIN_POSITIVE) >= d.part_ratio
-        }
+const EXTENT_ATTRS: &[&str] = &[
+    "type",
+    "height",
+    "eave_height",
+    "min_height",
+    "levels",
+    "levels_underground",
+    "roof_levels",
+    "roof_height",
+    "roof_shape",
+    "roof_direction",
+    "roof_angle",
+    "roof_orientation",
+    "floor_area",
+];
+
+fn same_extent(a: &Claim, ax: f64, ay: f64, d: &FuseDef) -> bool {
+    match &a.geom {
+        Geom::Area(_) => ax.min(ay) / ax.max(ay).max(f64::MIN_POSITIVE) >= d.part_ratio,
         _ => true,
     }
 }
@@ -123,7 +166,10 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
             cs.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.attrs_only.cmp(&b.attrs_only)).then(a.source.cmp(&b.source)).then(a.fid.cmp(&b.fid)));
             let mut kept: Vec<Claim> = vec![];
             let mut kept_bb: Vec<(Coord, Coord)> = vec![];
+            let mut kept_area: Vec<f64> = vec![];
+            let mut kept_proxy: Vec<Option<MultiPolygon>> = vec![];
             let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+            let mut oversize: Vec<usize> = vec![];
             let cell = |v: f64| (v / d.cell).floor() as i64;
             let mut conflicts = vec![];
             let mut merged = 0usize;
@@ -133,16 +179,26 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
             let mut cands: Vec<usize> = vec![];
             for c in cs {
                 let (lo, hi) = bbox(&c);
+                let (c_area, c_proxy) = prep_area(&c);
                 cands.clear();
-                for gx in cell(lo.x - pad)..=cell(hi.x + pad) {
-                    for gy in cell(lo.y - pad)..=cell(hi.y + pad) {
-                        if let Some(v) = grid.get(&(gx, gy)) {
-                            cands.extend(v);
+                let (qgx0, qgx1) = (cell(lo.x - pad), cell(hi.x + pad));
+                let (qgy0, qgy1) = (cell(lo.y - pad), cell(hi.y + pad));
+                let qnx = qgx1.saturating_sub(qgx0).saturating_add(1);
+                let qny = qgy1.saturating_sub(qgy0).saturating_add(1);
+                if qnx.saturating_mul(qny) <= 1024 {
+                    for gx in qgx0..=qgx1 {
+                        for gy in qgy0..=qgy1 {
+                            if let Some(v) = grid.get(&(gx, gy)) {
+                                cands.extend(v);
+                            }
                         }
                     }
+                    cands.extend(oversize.iter().copied());
+                    cands.sort_unstable();
+                    cands.dedup();
+                } else {
+                    cands.extend(0..kept.len());
                 }
-                cands.sort_unstable();
-                cands.dedup();
                 let hit = cands.iter().copied().find(|&i| {
                     let (klo, khi) = kept_bb[i];
                     kept[i].unit != c.unit
@@ -150,18 +206,18 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
                         && klo.x - pad <= hi.x
                         && khi.y + pad >= lo.y
                         && klo.y - pad <= hi.y
-                        && same(&kept[i], &c, d)
+                        && same(&kept[i], kept_area[i], (klo, khi), kept_proxy[i].as_ref(), &c, c_area, (lo, hi), c_proxy.as_ref(), d)
                 });
                 match hit {
                     Some(i) => {
                         merged += 1;
-                        let whole = same_extent(&kept[i], &c, d);
+                        let whole = c.attrs_only || same_extent(&kept[i], kept_area[i], c_area, d);
                         if !whole {
                             parts += 1;
                         }
                         let k = &mut kept[i];
                         let mut took: Vec<String> = vec![];
-                        for (a, v) in c.attrs.iter().filter(|(a, _)| whole && a.as_str() != "estimated") {
+                        for (a, v) in c.attrs.iter().filter(|(a, _)| a.as_str() != "estimated" && (whole || !EXTENT_ATTRS.contains(&a.as_str()))) {
                             match k.attrs.get(a) {
                                 None => {
                                     k.attrs.insert(a.clone(), v.clone());
@@ -183,7 +239,7 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
                                 _ => {}
                             }
                         }
-                        if whole && !took.is_empty() {
+                        if !took.is_empty() {
                             if let Some(est) = c.attrs.get("estimated").and_then(|v| v.as_array()) {
                                 let kept_est: Vec<serde_json::Value> = est.iter().filter(|x| x.as_str().is_some_and(|s| took.iter().any(|t| t == s))).cloned().collect();
                                 if !kept_est.is_empty() {
@@ -203,12 +259,22 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
                     None if c.attrs_only => dropped_attrs_only += 1,
                     None => {
                         let i = kept.len();
-                        for gx in cell(lo.x)..=cell(hi.x) {
-                            for gy in cell(lo.y)..=cell(hi.y) {
-                                grid.entry((gx, gy)).or_default().push(i);
+                        let (gx0, gx1) = (cell(lo.x), cell(hi.x));
+                        let (gy0, gy1) = (cell(lo.y), cell(hi.y));
+                        let nx = gx1.saturating_sub(gx0).saturating_add(1);
+                        let ny = gy1.saturating_sub(gy0).saturating_add(1);
+                        if nx.saturating_mul(ny) > 512 {
+                            oversize.push(i);
+                        } else {
+                            for gx in gx0..=gx1 {
+                                for gy in gy0..=gy1 {
+                                    grid.entry((gx, gy)).or_default().push(i);
+                                }
                             }
                         }
                         kept_bb.push((lo, hi));
+                        kept_area.push(c_area);
+                        kept_proxy.push(c_proxy);
                         kept.push(c);
                     }
                 }
@@ -221,7 +287,7 @@ pub fn fuse(claims: Vec<Claim>, authority: &BTreeMap<String, BTreeMap<String, i6
         ledger.conflicts.extend(conflicts);
         if merged > 0 {
             ledger.observe(&format!("{kind}: claims merged across sources"), merged);
-            ledger.observe(&format!("{kind}: merged claims that are a part of the kept one (their attributes not taken)"), parts);
+            ledger.observe(&format!("{kind}: merged claims that are a part of the kept one (extent attributes not taken)"), parts);
         }
         if dropped_attrs_only > 0 {
             ledger.observe(&format!("{kind}: attribute-only claims matching no object"), dropped_attrs_only);
@@ -330,5 +396,162 @@ mod tests {
         assert!(b.attrs.get("estimated").is_none());
         assert_eq!(ledger.conflicts.len(), 1);
         assert!(ledger.conflicts[0].contains("height"));
+    }
+
+    #[test]
+    fn partial_extent_merge_preserves_cadastre_attrs_without_clobbering_extent() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let mut main = claim("osm", "1", 50, 0.0, "house");
+        main.attrs.insert("levels".into(), json!(3));
+        main.attrs.insert("height".into(), json!(10.5));
+
+        let mut wing = Claim {
+            source: "cadastre".into(),
+            unit: "cadastre".into(),
+            fid: "2".into(),
+            kind: "building".into(),
+            geom: Geom::Area(gx::mp(gx::poly(vec![
+                Coord { x: 0.0, y: 0.0 },
+                Coord { x: 4.0, y: 0.0 },
+                Coord { x: 4.0, y: 4.0 },
+                Coord { x: 0.0, y: 4.0 },
+                Coord { x: 0.0, y: 0.0 },
+            ]))),
+            attrs: [
+                ("type".into(), json!("garage")),
+                ("levels".into(), json!(1)),
+                ("height".into(), json!(3.0)),
+                ("use_secondary".into(), json!("commercial")),
+                ("structure_material".into(), json!("timber")),
+                ("building_id".into(), json!("CAD-42")),
+            ]
+            .into(),
+            priority: 40,
+            attrs_only: false,
+        };
+        let mut ledger = Ledger::default();
+        let out = fuse(vec![main, wing.clone()], &BTreeMap::new(), &mut ledger);
+        let b = &out.get("building")[0];
+        assert_eq!(b.s("type"), Some("house"));
+        assert_eq!(b.f("levels"), Some(3.0));
+        assert_eq!(b.f("height"), Some(10.5));
+        assert_eq!(b.s("use_secondary"), Some("commercial"));
+        assert_eq!(b.s("structure_material"), Some("timber"));
+        assert_eq!(b.s("building_id"), Some("CAD-42"));
+
+        wing.attrs_only = true;
+        let out2 = fuse(vec![claim("osm", "1", 50, 0.0, "house"), wing], &BTreeMap::new(), &mut Ledger::default());
+        let b2 = &out2.get("building")[0];
+        assert_eq!(b2.f("levels"), Some(1.0));
+        assert_eq!(b2.s("building_id"), Some("CAD-42"));
+    }
+
+    #[test]
+    fn high_vertex_polygons_fuse_fast_and_preserve_raw_geom() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let ngon = |cx: f64, cy: f64, r: f64, n: usize| -> Geom {
+            let mut pts: Vec<Coord> = (0..n)
+                .map(|k| {
+                    let a = std::f64::consts::TAU * (k as f64) / (n as f64);
+                    let rr = r + 0.05 * (13.0 * a).sin();
+                    Coord { x: cx + rr * a.cos(), y: cy + rr * a.sin() }
+                })
+                .collect();
+            pts.push(pts[0]);
+            Geom::Area(gx::mp(gx::poly(pts)))
+        };
+        let n_verts = 1000;
+        let mut a = Claim {
+            source: "cos2025".into(),
+            unit: "cos2025".into(),
+            fid: "1".into(),
+            kind: "landuse".into(),
+            geom: ngon(0.0, 0.0, 40.0, n_verts),
+            attrs: [("use".into(), json!("forest"))].into(),
+            priority: 40,
+            attrs_only: false,
+        };
+        let b = Claim {
+            source: "osm".into(),
+            unit: "osm".into(),
+            fid: "2".into(),
+            kind: "landuse".into(),
+            geom: ngon(1.0, 1.0, 40.0, n_verts),
+            attrs: [("leaf".into(), json!("broadleaved"))].into(),
+            priority: 50,
+            attrs_only: false,
+        };
+        let c = Claim {
+            source: "cos2025".into(),
+            unit: "cos2025".into(),
+            fid: "3".into(),
+            kind: "landuse".into(),
+            geom: ngon(80.0, 0.0, 41.0, n_verts),
+            attrs: [("use".into(), json!("meadow"))].into(),
+            priority: 40,
+            attrs_only: false,
+        };
+        let t0 = std::time::Instant::now();
+        let mut ledger = Ledger::default();
+        let out = fuse(vec![a.clone(), b, c], &BTreeMap::new(), &mut ledger);
+        assert!(t0.elapsed() < std::time::Duration::from_secs(1));
+        let lu = out.get("landuse");
+        assert_eq!(lu.len(), 2);
+        let merged = lu.iter().find(|x| x.fid == "2").unwrap();
+        assert_eq!(merged.s("use"), Some("forest"));
+        assert_eq!(merged.s("leaf"), Some("broadleaved"));
+        match &merged.geom {
+            Geom::Area(mp) => assert_eq!(vertex_count(mp), n_verts + 1),
+            _ => panic!("expected area"),
+        }
+        a.geom = Geom::Area(MultiPolygon(vec![]));
+        let out_empty = fuse(vec![a], &BTreeMap::new(), &mut Ledger::default());
+        assert_eq!(out_empty.get("landuse").len(), 1);
+    }
+
+    #[test]
+    fn oversize_regional_polygons_fuse_without_grid_explosion() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let huge = Claim {
+            source: "cos2025".into(),
+            unit: "cos2025".into(),
+            fid: "huge_1".into(),
+            kind: "landuse".into(),
+            geom: square(-250_000.0, -250_000.0, 500_000.0),
+            attrs: [("use".into(), json!("forest"))].into(),
+            priority: 40,
+            attrs_only: false,
+        };
+        let huge_dup = Claim {
+            source: "osm".into(),
+            unit: "osm".into(),
+            fid: "huge_2".into(),
+            kind: "landuse".into(),
+            geom: square(-249_000.0, -249_000.0, 498_000.0),
+            attrs: [("leaf".into(), json!("broadleaved"))].into(),
+            priority: 50,
+            attrs_only: false,
+        };
+        let small = Claim {
+            source: "osm".into(),
+            unit: "osm".into(),
+            fid: "small_1".into(),
+            kind: "landuse".into(),
+            geom: square(0.0, 0.0, 40.0),
+            attrs: [("use".into(), json!("grass"))].into(),
+            priority: 50,
+            attrs_only: false,
+        };
+        let t0 = std::time::Instant::now();
+        let out = fuse(vec![huge, huge_dup, small], &BTreeMap::new(), &mut Ledger::default());
+        assert!(t0.elapsed() < std::time::Duration::from_secs(1));
+        let lu = out.get("landuse");
+        assert_eq!(lu.len(), 2);
+        let merged = lu.iter().find(|x| x.fid == "huge_2").unwrap();
+        assert_eq!(merged.s("use"), Some("forest"));
+        assert_eq!(merged.s("leaf"), Some("broadleaved"));
     }
 }

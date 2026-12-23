@@ -1,12 +1,10 @@
-use super::Def as MDef;
+use map::area::{ObservedMarking, ObservedProp};
 use map::gx::{self, P};
-use map::schema::{Marking, Prop};
 use observe::world::World;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Def {
     stop: Vec<String>,
     give_way: Vec<String>,
@@ -18,27 +16,24 @@ pub struct Def {
     search: f64,
     search_step: f64,
     bar_share: f64,
-    arrow_back: f64,
-    arrow_length: f64,
-    arrow_width: f64,
 }
 
-pub fn run(w: &mut World, md: &MDef, props: &[Prop], rgb: &dyn Fn(P) -> Option<[f64; 3]>, crossings: &[Marking], out: &mut Vec<Marking>) {
+pub fn run(w: &mut World, md: &super::Def, props: &[ObservedProp], rgb: &dyn Fn(P) -> Option<[f64; 3]>, crossings: &[ObservedMarking], out: &mut Vec<ObservedMarking>) {
     let d = &md.approach;
-    let side = w.map.meta.driving_side.clone();
-    if side.is_empty() {
+    let Some(side) = w.area.meta.driving_side.clone() else {
         w.ledger.gap("stop lines and arrows", "the side traffic keeps to is not known here");
         return;
-    }
+    };
     let right = side == "right";
     let edges = &w.net.edges;
     let lum = |q: P| rgb(q).map(|c| super::luma(&c));
-    let (mut seen, mut inferred, mut arrows) = (0, 0, 0);
+    let mut seen = 0;
     let at_junction = |ei: usize, end: P| edges.iter().enumerate().any(|(j, e)| j != ei && (gx::dist(e.pts[0], end) <= md.lines.junction_margin || gx::dist(e.pts[e.pts.len() - 1], end) <= md.lines.junction_margin));
-    let mut todo: Vec<(usize, bool, Option<bool>)> = vec![];
+    let mut todo: Vec<(usize, bool, bool)> = vec![];
     for o in props.iter().filter(|o| d.stop.contains(&o.kind) || d.give_way.contains(&o.kind)) {
         let p = P { x: o.p[0], y: o.p[1] };
-        let toward = P { x: -o.yaw.sin(), y: -o.yaw.cos() };
+        let Some(yaw) = o.yaw else { continue };
+        let toward = P { x: -yaw.sin(), y: -yaw.cos() };
         let best = edges.iter().enumerate().flat_map(|(ei, e)| {
             let n = e.pts.len();
             [(ei, true, e.pts[0], e.pts[1]), (ei, false, e.pts[n - 1], e.pts[n - 2])]
@@ -47,18 +42,14 @@ pub fn run(w: &mut World, md: &MDef, props: &[Prop], rgb: &dyn Fn(P) -> Option<[
         if todo.iter().any(|t| (t.0, t.1) == (ei, at_start)) || !at_junction(ei, end) {
             continue;
         }
-        todo.push((ei, at_start, Some(d.give_way.contains(&o.kind))));
+        todo.push((ei, at_start, d.give_way.contains(&o.kind)));
     }
-    for (ei, e) in edges.iter().enumerate() {
-        if w.map.streets[e.street].attrs.contains_key("turn_lanes") && !todo.iter().any(|t| (t.0, t.1) == (ei, false)) && at_junction(ei, e.pts[e.pts.len() - 1]) {
-            todo.push((ei, false, None));
-        }
-    }
-    for (ei, at_start, line_kind) in todo {
+    for (ei, at_start, give) in todo {
         let e = &edges[ei];
+        let (Some(hw0), Some(hw1)) = (e.hw[0], e.hw[1]) else { continue };
         let end = if at_start { e.pts[0] } else { e.pts[e.pts.len() - 1] };
         let len = gx::length(&e.pts);
-        let other = edges.iter().enumerate().filter(|(j, x)| *j != ei && (gx::dist(x.pts[0], end) <= md.lines.junction_margin || gx::dist(x.pts[x.pts.len() - 1], end) <= md.lines.junction_margin)).map(|(_, x)| x.hw[0].max(x.hw[1])).fold(0.0, f64::max);
+        let other = edges.iter().enumerate().filter(|(j, x)| *j != ei && (gx::dist(x.pts[0], end) <= md.lines.junction_margin || gx::dist(x.pts[x.pts.len() - 1], end) <= md.lines.junction_margin)).filter_map(|(_, x)| Some(x.hw[0]?.max(x.hw[1]?))).fold(0.0, f64::max);
         let cw = crossings.iter().any(|m| m.line.iter().any(|q| gx::dist(P { x: q[0], y: q[1] }, end) <= other + md.crossing_width()));
         let back = other + d.setback + if cw { md.crossing_width() } else { 0.0 };
         if back >= len {
@@ -68,8 +59,8 @@ pub fn run(w: &mut World, md: &MDef, props: &[Prop], rgb: &dyn Fn(P) -> Option<[
         let (_, t) = gx::along(&e.pts, s0);
         let into = if at_start { gx::mul(t, -1.0) } else { t };
         let n = gx::perp(into);
-        let (keep_hw, other_hw) = if at_start { (e.hw[0], e.hw[1]) } else { (e.hw[1], e.hw[0]) };
-        let oneway = w.map.streets[e.street].oneway;
+        let (keep_hw, other_hw) = if at_start { (hw0, hw1) } else { (hw1, hw0) };
+        let oneway = w.area.streets[e.street].oneway == Some(true);
         let (from, to) = if oneway { (-keep_hw, other_hw) } else if right { (-keep_hw, 0.0) } else { (0.0, other_hw) };
         let at_s = |s: f64| -> (P, P) {
             let (c, _) = gx::along(&e.pts, s.clamp(0.0, len));
@@ -88,47 +79,18 @@ pub fn run(w: &mut World, md: &MDef, props: &[Prop], rgb: &dyn Fn(P) -> Option<[
             lit as f64 >= d.bar_share * (k + 1) as f64
         };
         let steps = (d.search / d.search_step) as i64;
-        let found = line_kind.and_then(|_| (-steps..=steps).map(|k| s0 + k as f64 * d.search_step).find(|s| bar(*s)));
-        let s = found.unwrap_or(s0);
+        let Some(s) = (-steps..=steps).map(|k| s0 + k as f64 * d.search_step).find(|s| bar(*s)) else { continue };
         let (a, b) = at_s(s);
-        if let Some(give) = line_kind {
-            out.push(Marking {
-                kind: if give { "give_way_line".into() } else { "stop_line".into() },
-                line: vec![gx::round_pt(a), gx::round_pt(b)],
-                width: if give { d.give_way_width } else { d.stop_width },
-                dash: if give { d.give_way_dash } else { [0.0, 0.0] },
-                color: "white".into(),
-                inferred: found.is_none(),
-                filled_by: String::new(),
-                attrs: BTreeMap::new(),
-            });
-            if found.is_some() {
-                seen += 1;
-            } else {
-                inferred += 1;
-            }
-        }
-        let Some(tl) = w.map.streets[e.street].attrs.get("turn_lanes") else { continue };
-        let lanes: Vec<&str> = tl.split('|').collect();
-        let width = to - from;
-        let sa = if at_start { s + d.arrow_back } else { s - d.arrow_back };
-        if !(0.0..=len).contains(&sa) || (!oneway && at_start) {
-            continue;
-        }
-        let (c, _) = gx::along(&e.pts, sa);
-        for (i, turn) in lanes.iter().enumerate() {
-            if turn.is_empty() || *turn == "none" {
-                continue;
-            }
-            let off = to - (i as f64 + 0.5) * width / lanes.len() as f64;
-            let q = gx::add(c, gx::mul(n, off));
-            let mut attrs = BTreeMap::new();
-            attrs.insert("turn".to_string(), turn.to_string());
-            out.push(Marking { kind: "arrow".into(), line: vec![gx::round_pt(gx::sub(q, gx::mul(into, d.arrow_length / 2.0))), gx::round_pt(gx::add(q, gx::mul(into, d.arrow_length / 2.0)))], width: d.arrow_width, dash: [0.0, 0.0], color: "white".into(), inferred: true, filled_by: String::new(), attrs });
-            arrows += 1;
-        }
+        out.push(ObservedMarking {
+            kind: if give { "give_way_line".into() } else { "stop_line".into() },
+            line: vec![gx::round_pt(a), gx::round_pt(b)],
+            width: Some(if give { d.give_way_width } else { d.stop_width }),
+            dash: give.then_some(d.give_way_dash),
+            color: Some("white".into()),
+            source: "orthophoto".into(),
+            attrs: BTreeMap::new(),
+        });
+        seen += 1;
     }
     w.ledger.observe("stop and give-way lines on a bright bar the orthophoto shows", seen);
-    w.ledger.infer("stop and give-way lines set back from the junction (no bar seen)", inferred);
-    w.ledger.infer("turn arrows in the lanes turn:lanes states", arrows);
 }

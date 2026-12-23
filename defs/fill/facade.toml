@@ -12,7 +12,6 @@ head_room = 0.3
 
 [floor]
 from = "concepts/building"
-piers_over = 0.6
 
 [roof]
 overhang = 0.45
@@ -77,11 +76,11 @@ panes = [2, 2]
 frame = "timber"
 [[window]]
 when = { type = "church|chapel|cathedral|mosque|synagogue|temple" }
-bay = 4.0
-width = 1.4
+bay = 3.2
+width = 1.2
 height = 3.6
-sill = 1.5
-panes = [2, 6]
+sill = 1.2
+panes = [2, 5]
 frame = "steel"
 [[window]]
 when = { class = "commercial|civic", storeys = [3, 1000] }
@@ -91,6 +90,14 @@ height = 1.6
 sill = 0.9
 panes = [2, 1]
 frame = "aluminium"
+[[window]]
+when = { class = "civic" }
+bay = 2.6
+width = 1.3
+height = 1.8
+sill = 0.85
+panes = [2, 3]
+frame = "steel"
 [[window]]
 when = { era = "pre1919" }
 bay = 2.6
@@ -200,6 +207,7 @@ aluminium = [176, 178, 182]
 steel = [58, 60, 64]
 
 [door.front]
+palette = [[92, 60, 44], [50, 70, 80], [57, 75, 66], [106, 51, 48], [62, 62, 63], [206, 202, 187], [123, 88, 59]]
 leaf = "panelled"
 panels = [2, 3]
 colour = [92, 60, 44]
@@ -232,6 +240,7 @@ colour = [92, 60, 44]
 
 [added_door]
 house = { width = 0.914, height = 2.032, kind = "front" }
+commercial = { width = 1.5, height = 2.3, kind = "shop" }
 outbuilding = { width = 0.9, height = 1.9, kind = "default" }
 default = { width = 0.914, height = 2.032, kind = "front" }
 
@@ -271,49 +280,113 @@ cap = 0.3
 [[share]]
 kind = "balcony"
 anchor = "upper_windows"
+when = { class = "apartments", storeys = [2, 1000] }
+default_share = 0.42
+max_per_building = 4
+size = [0.6, 1.2, 1.0]
+opens = "glazed"
+[[share]]
+kind = "balcony"
+anchor = "upper_windows"
+when = { class = "commercial|civic", storeys = [2, 1000] }
+default_share = 0.24
+max_per_building = 2
+size = [0.6, 1.2, 1.0]
+opens = "glazed"
+[[share]]
+kind = "balcony"
+anchor = "upper_windows"
+when = { class = "house", storeys = [2, 1000] }
+default_share = 0.14
+max_per_building = 2
 size = [0.6, 1.2, 1.0]
 opens = "glazed"
 [[share]]
 kind = "porch"
-anchor = "doors"
+anchor = "front_doors"
+when = { class = "house" }
+default_share = 0.55
+max_per_building = 1
 size = [2.0, 1.8, 2.6]
 [[share]]
+kind = "bay_window"
+anchor = "ground_windows"
+when = { class = "house", era = "pre1919|interwar" }
+default_share = 0.35
+max_per_building = 1
+size = [1.2, 0.75, 3.0]
+[[share]]
+kind = "bay_window"
+anchor = "ground_windows"
+when = { class = "house" }
+default_share = 0.12
+max_per_building = 1
+size = [1.2, 0.75, 3.0]
+[[share]]
 kind = "awning"
-anchor = "street_run"
-size = [0.0, 1.5, 2.3]
+anchor = "ground_street_run"
+shop_only = true
+default_share = 0.65
+max_per_building = 6
+z_offset = 2.10
+size = [-0.2, 1.4, 0.48]
 [[share]]
 kind = "canopy"
-anchor = "doors"
+anchor = "front_doors"
+when = { class = "commercial|apartments|civic" }
+default_share = 0.35
+max_per_building = 2
+z_offset = 2.2
 size = [0.6, 1.0, 0.2]
 [[share]]
 kind = "blade_sign"
-anchor = "doors"
+anchor = "front_doors"
+shop_only = true
+default_share = 0.55
+max_per_building = 4
+z_offset = 2.35
 size = [-0.3, 0.6, 0.6]
 [[share]]
 kind = "fire_escape"
-anchor = "street_run"
+anchor = "ground_street_run"
+when = { class = "apartments|commercial", storeys = [4, 1000] }
+default_share = 0.22
+max_per_building = 1
 size = [3.0, 1.2, 0.0]
 [[share]]
 kind = "shutters"
 anchor = "windows"
+when = { class = "house|apartments", era = "pre1919|interwar" }
+default_share = 0.35
+attr = "shutters"
+size = [0.0, 0.0, 0.0]
+[[share]]
+kind = "shutters"
+anchor = "windows"
+when = { class = "house" }
+default_share = 0.15
 attr = "shutters"
 size = [0.0, 0.0, 0.0]
 [[share]]
 kind = "curtains"
 anchor = "windows"
+when = { class = "house|apartments" }
+default_share = 0.65
 attr = "curtains"
 size = [0.0, 0.0, 0.0]
 [[share]]
 kind = "blinds"
 anchor = "windows"
+when = { class = "commercial|civic|apartments" }
+default_share = 0.55
 attr = "blinds"
 size = [0.0, 0.0, 0.0]
 
 [[separation]]
 when = { class = "house|outbuilding" }
-steps = [[0.914, 0.0], [1.524, 0.25]]
+steps = [[0.6, 0.0], [1.1, 0.25]]
 [[separation]]
-steps = [[0.914, 0.0], [1.524, 0.15], [3.048, 0.25], [4.572, 0.45], [6.096, 0.75]]
+steps = [[0.6, 0.0], [1.1, 0.20], [2.4, 0.35], [4.0, 0.58], [6.096, 0.75]]
 
 [exits]
 classes = ["apartments"]
@@ -395,14 +468,20 @@ anchor = "frame_bays"
 spacing = 6.0
 size = [0.3, 0.05, 0.0]
 [[ornament]]
-kind = "parapet"
-when = { roof = "flat" }
-anchor = "top"
-size = [0.0, 0.2, 0.762]
-party = true
-above = true
+kind = "pilaster"
+when = { class = "civic" }
+anchor = "frame_bays"
+spacing = 4.2
+size = [0.32, 0.07, 0.0]
 
 [rooms]
 probe = 0.6
-blank = ["store", "garage"]
-small = { bathroom = { width = 0.6, height = 0.6 } }
+blank = ["garage"]
+small = { bathroom = { width = 0.75, height = 1.05 } }
+raised_sill = { kitchen = 1.05, bathroom = 1.05 }
+ajar_share = 0.12
+open_share = 0.05
+broken_share = 0.02
+roof_vent_share = 0.20
+soffit_vent_share = 0.25
+open_door_share = 0.06

@@ -1,0 +1,48 @@
+{
+ "id": "waste_au_newcastle",
+ "name": "City of Newcastle Waste Collection Zones (NSW, Australia)",
+ "license": "CC BY 4.0 (City of Newcastle)",
+ "notes": [
+  "City of Newcastle WasteCollectionDay/FeatureServer/0 polygons with collection day and recycling week in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -33.0,
+   151.55,
+   -32.78,
+   151.85
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -32.90972,
+  151.74282
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-ap1.arcgis.com/CNeUPE1voVc22gNk/arcgis/rest/services/WasteCollectionDay/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,Day,WeekNo&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "waste_zone",
+   "geom": "area",
+   "attrs": {
+    "waste_days": "Day",
+    "recycling_days": "WeekNo",
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

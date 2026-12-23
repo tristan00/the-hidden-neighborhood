@@ -167,6 +167,7 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
                 let pulse_err = on_roofs(&|i| mask[i]);
                 match split(&fol, &rf).filter(|_| fol.len() >= c.min_cells && rf.len() >= c.min_cells).map(|(cut, err)| (cut.max(c.min_share), err)) {
                     Some((cut, err)) if on_roofs(&|i| share(i) >= cut) <= pulse_err && (c.max_err == 0.0 || err <= c.max_err) => {
+                        w.lidar_veg_trusted = true;
                         let cls_err = on_roofs(&|i| share(i) >= cut);
                         let mut k = 0;
                         for (i, m) in mask.iter_mut().enumerate() {
@@ -176,6 +177,7 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
                         note = format!(" classed vegetation by the survey (share >= {cut:.2}, balanced error {err:.2}; on roofs {cls_err:.2} vs pulse test's {pulse_err:.2}; {k} cells)");
                     }
                     other => {
+                        w.lidar_veg_trusted = false;
                         let e = other.map(|x| format!("{:.2}", x.1)).unwrap_or_else(|| "unmeasured".into());
                         w.ledger.gap("canopy from the survey's vegetation classes", format!("not trusted in this cloud: balanced error {e}, calling more roof cells foliage than the pulse test ({pulse_err:.2})"));
                     }
@@ -306,7 +308,7 @@ fn lidar_mask(w: &mut World, f: &From, r: &Raster, v: &[f32], vb: &str) -> Resul
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("canopy")?;
-    for f in &d.from {
+    for (fi, f) in d.from.iter().enumerate() {
         let Some(r) = w.raster(&f.raster).cloned() else { continue };
         let mut tree_mask: Option<Vec<bool>> = None;
         if let Some(m) = &f.mask {
@@ -321,6 +323,14 @@ pub fn run(w: &mut World) -> Result<()> {
             (Some(vb), _) => {
                 let (k, n) = lidar_mask(w, f, &r, &v, vb)?;
                 note += &n;
+                let kept_cells = k.iter().zip(&v).filter(|(&kp, &hv)| kp && hv > 0.0).count();
+                let has_fallback = d.from[fi + 1..].iter().any(|nf| {
+                    w.raster(&nf.raster).is_some() && nf.mask.as_ref().is_none_or(|m| w.raster(&m.raster).is_some())
+                });
+                if kept_cells < 16 && has_fallback {
+                    w.ledger.observe(&format!("skipping sparse/ground-only canopy source {note} ({kept_cells} kept cells)"), 0);
+                    continue;
+                }
                 Some(k)
             }
             (None, Some(m)) => {
@@ -353,4 +363,56 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.gap("canopy height", "no canopy source here");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::ByKind;
+    use map::ledger::Ledger;
+    use map::proj::Proj;
+    use observe::world::Place;
+
+    #[test]
+    fn ground_only_lidar_falls_through_to_next_canopy_source() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+        map::defs::init(root);
+        let (rw, rh) = (8, 8);
+        let mut lidar_h = vec![0.0_f32; rw * rh];
+        let mut lidar_m = vec![0.0_f32; rw * rh];
+        lidar_h[0] = 5.0;
+        lidar_m[0] = 1.0;
+        let lidar = Raster {
+            source: "lidar".into(),
+            bands: vec!["height".into(), "multi".into()],
+            w: rw,
+            h: rh,
+            data: vec![Band::F32(lidar_h), Band::F32(lidar_m)],
+            merc: [-20.0, -20.0, 20.0, 20.0],
+            proj: Proj::new(0.0, 0.0),
+            shift: P { x: 0.0, y: 0.0 },
+        };
+        let meta = Raster {
+            source: "meta_canopy".into(),
+            bands: vec!["height".into()],
+            w: rw,
+            h: rh,
+            data: vec![Band::F32(vec![12.0_f32; rw * rh])],
+            merc: [-20.0, -20.0, 20.0, 20.0],
+            proj: Proj::new(0.0, 0.0),
+            shift: P { x: 0.0, y: 0.0 },
+        };
+        let mut w = World::new(
+            Place { lat: 0.0, lon: 0.0, half: 20.0, label: "test".into() },
+            ByKind::new(vec![]),
+            vec![],
+            Ledger::default(),
+        );
+        w.rasters = vec![lidar, meta];
+        run(&mut w).expect("canopy run succeeds");
+        let out = w.raster("canopy").expect("canopy raster produced");
+        let hb = out.band("height").unwrap();
+        assert_eq!(out.data[hb].get(1), 12.0);
+        assert!(!w.canopy_sees_small_trees);
+    }
 }

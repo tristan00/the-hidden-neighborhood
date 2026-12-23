@@ -1,0 +1,57 @@
+{
+ "id": "census_sg_subzone_age",
+ "name": "Singapore Resident Population by Subzone and 5-year Age Group (SingStat / URA)",
+ "license": "Singapore Open Data Licence (Singapore Department of Statistics)",
+ "notes": [
+  "Singapore URA Subzone resident population and 5-year age groups (0-4 to 85+)."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.1
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.29812,
+  103.84017
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/URApop_SUBZONE_AGE_GENDER/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=SUBZONE_N,TOTAL,BET0TO4,BET5TO9,BET10TO14,BET15TO19,BET65TO69,BET70TO74,BET75TO79,BET80TO84,OVER85&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 50,
+  "max_pages": 2,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "TOTAL": "*"
+   },
+   "kind": "census_area",
+   "geom": "area",
+   "attrs": {
+    "area_id": "SUBZONE_N",
+    "name": "SUBZONE_N",
+    "population": "TOTAL",
+    "persons_0_4": "BET0TO4",
+    "persons_5_9": "BET5TO9",
+    "persons_10_14": "BET10TO14",
+    "persons_15_19": "BET15TO19",
+    "persons_65_69": "BET65TO69",
+    "persons_70_74": "BET70TO74",
+    "persons_75_79": "BET75TO79",
+    "persons_80_84": "BET80TO84",
+    "persons_85_plus": "OVER85"
+   }
+  }
+ ]
+}

@@ -1,4 +1,4 @@
-player_kind = "person"
+player_kind = "red_fox"
 player_age = 35.0
 player_animal_age = 2.0
 seed = 1
@@ -7,23 +7,7 @@ speeds = [0.0, 1.0, 4.0, 16.0, 60.0]
 start_speed = 1
 max_ticks = 240
 
-arrive = 0.4
-stuck_s = 2.0
-stuck_m = 0.1
-ring = 0.25
-ring_inner = 0.8
-ring_lift = 0.02
-ring_period = 1.0
-ring_pulse = 0.2
-
 lights_s = 2.0
-
-unstated_air_c = 14.0
-
-splash_sides = 24
-splash_width = 0.03
-splash_lift = 0.01
-splash_colour = [190, 195, 195]
 
 player_name = "you"
 
@@ -31,53 +15,51 @@ saves = "saves"
 quick_slot = "quick"
 fog_ext = "fog"
 
-bar_px = [148.0, 6.0]
-bar_gap = 7.0
-bar_back = [46, 52, 64]
-bar_colours = [[214, 69, 65], [232, 196, 64], [224, 138, 52], [72, 140, 214]]
-cargo_px = 8.0
+bar_px = [74.0, 4.5]
+bar_gap = 5.0
+bar_back = [34, 40, 52]
+bar_colours = [[214, 69, 65], [220, 198, 108], [224, 152, 64], [88, 158, 218]]
 cargo_colour = [224, 138, 52]
 flash_colour = [200, 0, 0]
 flash_alpha = 0.4
 flash_s = 0.6
-feed_s = 8.0
-feed_lines = 5
-noticed = 0.5
 cue_ring = 0.4
 cue_lift = 0.05
 cue_reach = 1.5
 cue_use = [240, 240, 236]
 cue_dropped = [224, 138, 52]
-cue_scent_food = [235, 186, 98]
+cue_scent_food = [240, 196, 92]
 cue_strike = [214, 40, 40]
+spray_mist = [214, 222, 170]
+contact_dust = [150, 134, 112]
+dug_soil = [74, 52, 36]
+dig_dust = [214, 172, 124]
+dug_soil_r = 0.5
+cue_scent_shelter = [168, 214, 96]
+cue_scent_animal = [176, 64, 255]
+cue_scent_water = [110, 130, 240]
+sniff_every_s = 3.0
+trail_linger_s = 10.0
+trail_puff_m = 0.6
+stalk = { drop = 0.36, neck = -12.0, head = 8.0, ears = 16.0 }
+bristle = { wide = 1.32, tall = 1.15, head = -16.0, tail = 1.5, ramp_s = 0.2 }
 cue_track_ally = [92, 206, 128]
-cue_track_rival = [166, 134, 86]
-track_reach = 25.0
-cue_seat_ally = [240, 206, 86]
-cue_seat_rival = [230, 102, 72]
-seat_ring = 0.85
-seat_reach = 45.0
+cue_den_ally = [240, 206, 86]
+cue_den_rival = [230, 102, 72]
 cue_campaign_skirmish = [236, 76, 76]
 cue_campaign_raid = [238, 178, 86]
 cue_campaign_defence = [110, 210, 255]
-scent_food_max = 5
-strike_does = ["chase", "stalk", "shoo"]
 explore_m = 25.0
 explore_cell = 5.0
-fog_grey = [20, 22, 26, 180]
+fog_grey = [16, 20, 28, 248]
 icons = 128
-icon_goal = "x"
-icon_follow = "o"
-icon_view = "+"
-icon_seat = "*"
-icon_rival_seat = "!"
-icon_skirmish = "S"
-icon_raid = "R"
-icon_defence = "D"
 reach_plate = 0.3
 reach_lift = 0.1
 reach_dim = 0.33
 reach_colours = { ground = [0.3, 0.85, 0.35], door = [0.3, 0.85, 0.35], kerb = [0.3, 0.85, 0.35], deck = [0.3, 0.85, 0.35], indoor = [0.9, 0.9, 0.9], room = [0.9, 0.9, 0.9], roof = [0.85, 0.35, 0.3], fence_top = [0.9, 0.75, 0.25], tree = [0.2, 0.6, 0.25], drain = [0.4, 0.5, 0.9], other = [0.8, 0.8, 0.8] }
+
+[windfall]
+fruit_tree = "props/apple"
 
 [rows]
 home_bin = "wheelie_bin"

@@ -36,6 +36,16 @@ impl Builder {
         i
     }
 
+    pub fn project_uv(&mut self, material: &str, draw: impl FnOnce(&mut Self), uv: impl Fn([f32; 3], [f32; 3]) -> [f32; 2]) {
+        let i = self.mesh_idx(material);
+        let start = self.meshes[i].1.positions.len();
+        draw(self);
+        let mesh = &mut self.meshes[i].1;
+        for k in start..mesh.positions.len() {
+            mesh.uvs[k] = uv(mesh.positions[k], mesh.normals[k]);
+        }
+    }
+
     pub fn ground(&self) -> Option<&Grid> {
         self.ground.as_ref()
     }
@@ -213,6 +223,14 @@ impl Builder {
         for t in tris.chunks(3) {
             let [a, b, c] = [pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]];
             self.tri([a[0], a[1], z(a)], [b[0], b[1], z(b)], [c[0], c[1], z(c)], paint);
+        }
+    }
+
+    pub fn cap_down(&mut self, poly: &[&Vec<Pt>], z: &dyn Fn(Pt) -> f64, paint: &Paint) {
+        let (pts, tris) = triangulate(poly);
+        for t in tris.chunks(3) {
+            let [a, b, c] = [pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]];
+            self.tri([a[0], a[1], z(a)], [c[0], c[1], z(c)], [b[0], b[1], z(b)], paint);
         }
     }
 

@@ -1,4 +1,4 @@
-use super::{chronicle, def, name_of, ruler_of};
+use super::{chronicle, def, is_asleep, name_of, ruler_of};
 use crate::replay::rng::Rng;
 use crate::world::Sim;
 use serde::{Deserialize, Serialize};
@@ -72,13 +72,21 @@ pub fn set(sim: &mut Sim, a: usize, b: usize, state: Diplomacy) -> bool {
     }
     if state == Diplomacy::Peace {
         sim.diplomacy.remove(&key);
+        sim.pair_clashes.remove(&key);
+        super::campaign::cancel_between(sim, a, b, false);
     } else {
         sim.diplomacy.insert(key, state);
+        if state == Diplomacy::Tense && prev == Diplomacy::War {
+            sim.pair_clashes.remove(&key);
+            super::campaign::cancel_between(sim, a, b, true);
+        }
     }
+    sim.diplomacy_changed_at.insert(key, sim.now());
     let an = name_of(&sim.layer, a).to_string();
     let bn = name_of(&sim.layer, b).to_string();
     let text = match state {
         Diplomacy::War => format!("{an} declares war on {bn}"),
+        Diplomacy::Tense if prev == Diplomacy::War => format!("fighting ebbs between {an} and {bn}"),
         Diplomacy::Tense => format!("tensions flare between {an} and {bn}"),
         Diplomacy::Peace => format!("{an} and {bn} settle into peace"),
     };
@@ -141,6 +149,20 @@ pub fn step_diplomacy(sim: &mut Sim) {
         return;
     }
     sim.next_diplomacy = now + d.diplomacy_tick_s;
+    let active_pairs: Vec<(usize, usize)> = sim
+        .campaigns
+        .iter()
+        .filter(|c| c.kind != super::campaign::CampaignKind::Defence)
+        .map(|c| pair(c.attacker, c.target_kingdom))
+        .collect();
+    sim.pair_clashes.retain(|&k, v| {
+        if !active_pairs.contains(&k) {
+            *v = v.saturating_sub(1);
+        }
+        *v > 0
+    });
+    let sun = sim.clock.sun();
+    let pair_cooldown = d.diplomacy_tick_s * 2.0;
     let player_id = sim.player.map(|i| sim.agents[i].id);
     let mut rng = Rng::new(sim.spec.seed).fork(sim.clock.tick ^ 0xD191_0002);
     for k in 0..sim.kingdoms.len() {
@@ -148,25 +170,48 @@ pub fn step_diplomacy(sim: &mut Sim) {
         if Some(r.id) == player_id {
             continue;
         }
+        let ruler_awake = r.present && !r.sheltered && !is_asleep(sim, r.id as usize) && r.body.t.active_at(sun);
+        let warden_awake = !ruler_awake
+            && sim.agents.iter().enumerate().any(|(j, o)| {
+                Some(o.id) != player_id
+                    && o.kingdom == Some(k)
+                    && o.rank == super::social::Rank::Warden
+                    && o.present
+                    && !o.sheltered
+                    && !is_asleep(sim, j)
+                    && o.body.t.active_at(sun)
+                    && o.vitals.health > 0.35
+            });
+        if !ruler_awake && !warden_awake {
+            continue;
+        }
         let nbs = neighbors(sim, k);
         if nbs.is_empty() {
             continue;
         }
         let other = nbs[rng.below(nbs.len())];
+        let key = pair(k, other);
+        if sim.diplomacy_changed_at.get(&key).is_some_and(|&t| now - t < pair_cooldown) {
+            continue;
+        }
         let other_player_ruled = ruler_of(sim, other).is_some_and(|or| Some(or.id) == player_id);
         let cur = get(sim, k, other);
         let my_stash = sim.kingdoms[k].stash;
         let their_stash = sim.kingdoms[other].stash;
+        let clashes = sim.pair_clashes.get(&key).copied().unwrap_or(0);
         match cur {
             Diplomacy::Peace => {
-                if my_stash <= 2 && their_stash >= 3 && (!other_player_ruled || rng.chance(0.25)) && rng.chance(0.35) {
+                let hungry_envy = my_stash <= 2 && their_stash >= 3;
+                let border_friction = clashes >= 2;
+                if (hungry_envy || border_friction) && (!other_player_ruled || rng.chance(0.25)) && rng.chance(0.35) {
                     set(sim, k, other, Diplomacy::Tense);
                 }
             }
             Diplomacy::Tense => {
-                if (sim.kingdoms[k].raids + sim.kingdoms[other].raids > 0 || sim.kingdoms[k].skirmishes > 0) && rng.chance(0.25) {
+                let desperate_war = my_stash <= 1 && their_stash >= 4;
+                if (clashes >= 2 || desperate_war) && (!other_player_ruled || rng.chance(0.35)) && rng.chance(0.32) {
                     set(sim, k, other, Diplomacy::War);
-                } else if my_stash >= 5 && rng.chance(0.20) {
+                } else if my_stash >= 5 && clashes == 0 && rng.chance(0.25) {
                     set(sim, k, other, Diplomacy::Peace);
                 }
             }
@@ -174,7 +219,7 @@ pub fn step_diplomacy(sim: &mut Sim) {
                 let active_between = sim.campaigns.iter().any(|c| {
                     (c.attacker == k && c.target_kingdom == other) || (c.attacker == other && c.target_kingdom == k)
                 });
-                if !active_between && rng.chance(0.18) {
+                if !active_between && clashes <= 1 && rng.chance(0.25) {
                     set(sim, k, other, Diplomacy::Tense);
                 }
             }

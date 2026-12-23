@@ -68,11 +68,27 @@ fn to_row(v: &Value) -> Row {
     v.as_object().map(|o| o.iter().map(|(k, x)| (k.clone(), x.clone())).collect()).unwrap_or_default()
 }
 
-pub fn keyed(rows: Vec<Value>, key_field: &str, fields: &str, key: &Key) -> Vec<(String, Row)> {
+fn point_of(v: &Value, proj: &Proj) -> Option<geo::Coord> {
+    let g = v.get("geometry")?;
+    if g.get("type")?.as_str()? != "Point" {
+        return None;
+    }
+    let c = g.get("coordinates")?.as_array()?;
+    let (lon, lat) = (c.first()?.as_f64()?, c.get(1)?.as_f64()?);
+    if !lon.is_finite() || !lat.is_finite() {
+        return None;
+    }
+    Some(proj.fwd(lat, lon))
+}
+
+fn keyed(rows: Vec<Value>, key_field: &str, fields: &str, key: &Key, proj: Option<&Proj>) -> Vec<(Option<String>, Option<geo::Coord>, Row)> {
     rows.iter()
-        .filter_map(|r| ptr(r, fields))
-        .map(to_row)
-        .filter_map(|row| Some((row.get(key_field).and_then(|v| key.norm(v))?, row)))
+        .filter_map(|r| {
+            let row = to_row(ptr(r, fields)?);
+            let k = row.get(key_field).and_then(|v| key.norm(v));
+            let pt = proj.and_then(|p| point_of(r, p));
+            (k.is_some() || pt.is_some()).then_some((k, pt, row))
+        })
         .collect()
 }
 
@@ -84,11 +100,11 @@ fn soda_where(how: &str, key_field: &str, chunk: &[String]) -> Result<String> {
     })
 }
 
-pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key: &Key, read: &[String], proj: &Proj, half: f64) -> Result<(Vec<(String, Row)>, bool)> {
+pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key: &Key, read: &[String], proj: &Proj, half: f64) -> Result<(Vec<(Option<String>, Option<geo::Coord>, Row)>, bool)> {
     let cache = net::cache_root().join(id);
     let mut hit = true;
     let mut out = vec![];
-    let keep = |rows: Vec<Value>, key_field: &str, fields: &str, out: &mut Vec<(String, Row)>| out.extend(keyed(rows, key_field, fields, key));
+    let keep = |rows: Vec<Value>, key_field: &str, fields: &str, proj: Option<&Proj>, out: &mut Vec<(Option<String>, Option<geo::Coord>, Row)>| out.extend(keyed(rows, key_field, fields, key, proj));
     let columns = |key_field: &str| {
         let mut c: Vec<&str> = vec![key_field];
         c.extend(read.iter().map(String::as_str).filter(|x| *x != key_field));
@@ -111,7 +127,7 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
                     })?))
                 })?;
                 hit &= h;
-                keep(v.as_array().cloned().unwrap_or_default(), key_field, "", &mut out);
+                keep(v.as_array().cloned().unwrap_or_default(), key_field, "", None, &mut out);
             }
         }
         Table::Arcgis { url, key_field, batch, quoted, page, max_pages } => {
@@ -130,7 +146,7 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
                     })?))
                 })?;
                 hit &= h;
-                keep(v.as_array().cloned().unwrap_or_default(), key_field, "/attributes", &mut out);
+                keep(v.as_array().cloned().unwrap_or_default(), key_field, "/attributes", None, &mut out);
             }
         }
         Table::Box { url, page, max_pages, rows, fields, key_field } => {
@@ -145,12 +161,12 @@ pub fn rows(id: &str, t: &Table, raw: &[String], wanted: &BTreeSet<String>, key:
                 })?))
             })?;
             hit &= h;
-            keep(v.as_array().cloned().unwrap_or_default(), key_field, fields, &mut out);
+            keep(v.as_array().cloned().unwrap_or_default(), key_field, fields, Some(proj), &mut out);
         }
         Table::Delimited(f) => {
             let (rows, h) = delimited::rows(id, f, wanted, key)?;
             hit &= h;
-            out = rows;
+            out = rows.into_iter().map(|(k, r)| (Some(k), None, r)).collect();
         }
     }
     Ok((out, hit))

@@ -1,0 +1,83 @@
+{
+ "id": "roads_us_hpms_mo_evidence",
+ "name": "FHWA HPMS 2025 Road Traffic AADT (Missouri)",
+ "license": "Public Domain (Federal Highway Administration, Highway Performance Monitoring System)",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   36.54,
+   -94.96,
+   39.73,
+   -89.78
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.63049,
+  -90.27864
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo.dot.gov/server/rest/services/Hosted/HPMS_FULL_MO_2025/FeatureServer/0/query?where=aadt%3E0&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=route_id,aadt,through_lanes,speed_limit,f_system,route_name,route_number&f=geojson&orderByFields=objectid&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "aadt": "*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "aadt": "aadt",
+    "lanes": "through_lanes",
+    "maxspeed": "speed_limit",
+    "name": "route_name",
+    "ref": "route_number",
+    "class": "f_system"
+   },
+   "set": {
+    "maxspeed_unit": "mph"
+   },
+   "codes": {
+    "class": [
+     [
+      "1",
+      "motorway"
+     ],
+     [
+      "2",
+      "trunk"
+     ],
+     [
+      "3",
+      "primary"
+     ],
+     [
+      "4",
+      "secondary"
+     ],
+     [
+      "5",
+      "tertiary"
+     ],
+     [
+      "6",
+      "unclassified"
+     ],
+     [
+      "7",
+      "residential"
+     ]
+    ]
+   }
+  }
+ ]
+}

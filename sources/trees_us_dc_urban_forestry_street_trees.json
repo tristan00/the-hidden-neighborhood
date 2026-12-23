@@ -1,0 +1,44 @@
+{
+ "id": "trees_us_dc_urban_forestry_street_trees",
+ "name": "Urban Forestry Street Trees (tree, DC)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   38.78,
+   -77.13,
+   39.01,
+   -76.9
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Urban_Tree_Canopy/MapServer/23/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=CMMN_NM,CONDITION,DBH,GENUS_NAME,OBJECTID,SCI_NM&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "CONDITION": "!Dead|Dead|Dead"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "SCI_NM|CMMN_NM|GENUS_NAME",
+    "dbh_in": "DBH"
+   }
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.85039,
+  -77.11946
+ ]
+}

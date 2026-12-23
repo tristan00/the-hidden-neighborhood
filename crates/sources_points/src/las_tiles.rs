@@ -91,8 +91,8 @@ struct Edition {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SheetBoxes {
-    #[allow(dead_code)]
-    source: String,
+    #[serde(rename = "source")]
+    _source: serde::de::IgnoredAny,
     boxes: Vec<(String, f64, f64, f64, f64)>,
 }
 

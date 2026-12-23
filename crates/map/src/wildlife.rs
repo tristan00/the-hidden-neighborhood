@@ -2,12 +2,30 @@ use crate::game::{Animal, Den, GameLayer, Presence};
 use crate::ground::Ground;
 use crate::schema::{Map, Pt};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
 
 const M2_PER_HA: f64 = 10_000.0;
 const CM: f64 = 100.0;
 const EDGE_MARGIN_M: f64 = 8.0;
+const VACANT_DEN_SHARE: f64 = 0.25;
+const MIN_VACANT_GROUND_DENS: usize = 8;
+
+pub fn is_ground_den(d: &Den, ground: f64) -> bool {
+    match d.kind.as_str() {
+        "under" | "burrow" | "nest" | "bed" | "earth" | "sett" => true,
+        "hollow" => (d.z - ground) <= 1.0,
+        _ => false,
+    }
+}
+
+fn vacant_reserve(total: usize) -> usize {
+    if total < 2 {
+        0
+    } else {
+        ((total as f64) * VACANT_DEN_SHARE).ceil().max(1.0).min((total - 1) as f64) as usize
+    }
+}
 
 #[derive(Deserialize, Clone, Debug, Default)]
 struct DreyDef {
@@ -250,7 +268,7 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
         layer.species = w
             .species
             .iter()
-            .map(|s| Presence { species: s.name.clone(), taxon: s.taxon.clone(), records: 0, present: present_names.iter().any(|n| n == &s.name) })
+            .map(|s| Presence { species: s.name.clone(), taxon: s.taxon.clone(), records: 0, present: present_names.iter().any(|n| n == &s.name), local_density: 0.0 })
             .collect();
     } else {
         for p in &mut layer.species {
@@ -282,7 +300,10 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
             p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3] && point_in_rings(p, &b.rings)
         })
     };
-    let in_water = |p: Pt| -> bool { map.water.iter().any(|wt| point_in_rings(p, &wt.rings)) };
+    let in_water = |p: Pt| -> bool {
+        map.water.iter().any(|wt| point_in_rings(p, &wt.rings))
+            || map.surfaces.iter().any(|s| matches!(s.kind.as_str(), "water" | "pool" | "hot_tub") && point_in_rings(p, &s.rings))
+    };
     let street_bb: Vec<[f64; 4]> = map
         .streets
         .iter()
@@ -318,10 +339,23 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
 
     let mut cover_spots: Vec<(Pt, Pt, String, f64)> = Vec::new();
     for (si, sh) in map.shrubs.iter().enumerate() {
-        let Some(ring) = sh.rings.first() else { continue };
-        let c = ring_centroid(ring);
-        if in_bounds(c) && !in_water(c) && !in_building(c) && !on_road(c, 1.2) {
-            cover_spots.push((c, [1.0, 0.0], format!("shrub:{si}"), sh.height + 1.0));
+        let edges = outer_walls(&sh.rings);
+        if edges.is_empty() {
+            let Some(ring) = sh.rings.first() else { continue };
+            let c = ring_centroid(ring);
+            if in_bounds(c) && !in_water(c) && !in_building(c) && !on_road(c, 1.2) {
+                cover_spots.push((c, [1.0, 0.0], format!("shrub:{si}"), sh.height + 1.0));
+            }
+        } else {
+            for (m, o, l) in edges {
+                if l < 0.3 {
+                    continue;
+                }
+                let p = off(m, o, 0.30);
+                if in_bounds(p) && !in_water(p) && !in_building(p) && !on_road(p, 1.2) {
+                    cover_spots.push((p, o, format!("shrub:{si}"), sh.height + 1.0));
+                }
+            }
         }
     }
     for (hi, bar) in map.barriers.iter().enumerate().filter(|(_, b)| b.kind == "hedge") {
@@ -445,10 +479,23 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
                         if sh.height < kd.min_height_m {
                             continue;
                         }
-                        let Some(ring) = sh.rings.first() else { continue };
-                        let p = ring_centroid(ring);
-                        if in_bounds(p) && !in_water(p) && !in_building(p) {
-                            cands.push(Cand { p, z: ground_at(p), facing: [1.0, 0.0], from: format!("shrub:{si}"), score: sh.height });
+                        let edges = outer_walls(&sh.rings);
+                        if edges.is_empty() {
+                            let Some(ring) = sh.rings.first() else { continue };
+                            let p = ring_centroid(ring);
+                            if in_bounds(p) && !in_water(p) && !in_building(p) {
+                                cands.push(Cand { p, z: ground_at(p), facing: [1.0, 0.0], from: format!("shrub:{si}"), score: sh.height });
+                            }
+                        } else {
+                            for (m, o, l) in edges {
+                                if l < 0.3 {
+                                    continue;
+                                }
+                                let p = off(m, o, 0.22);
+                                if in_bounds(p) && !in_water(p) && !in_building(p) && !on_road(p, 0.8) {
+                                    cands.push(Cand { p, z: ground_at(p), facing: o, from: format!("shrub:{si}"), score: sh.height + l.min(4.0) * 0.1 });
+                                }
+                            }
                         }
                     }
                 }
@@ -574,29 +621,171 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
         return false;
     }
 
+    let ground_sp = w
+        .species
+        .iter()
+        .filter(|s| present_names.iter().any(|n| n == &s.name))
+        .find(|s| matches!(s.name.as_str(), "raccoon" | "fox" | "opossum" | "hedgehog" | "skunk" | "badger" | "brown_rat"))
+        .or_else(|| w.species.iter().find(|s| present_names.iter().any(|n| n == &s.name)));
+    if let Some(sp) = ground_sp {
+        let mut ground_pts: Vec<Pt> = dens.iter().filter(|d| is_ground_den(d, ground_at(d.p))).map(|d| d.p).collect();
+        if ground_pts.len() < 12 || ground_pts.len() * 5 < dens.len() * 2 {
+            let mut rng = Rng::new(seed, "wildlife/dens/ground_floor");
+            let mut pool: Vec<(&'static str, Cand)> = Vec::new();
+            for (bi, b) in map.buildings.iter().enumerate() {
+                for (m, o, l) in outer_walls(&b.rings) {
+                    if l >= 1.2 {
+                        let p = off(m, o, 0.25);
+                        if in_bounds(p) && !in_water(p) && !in_building(p) && !on_road(p, 0.6) {
+                            pool.push(("under", Cand { p, z: ground_at(p), facing: o, from: format!("building:{bi}"), score: 1.0 }));
+                        }
+                    }
+                }
+            }
+            for (si, sh) in map.shrubs.iter().enumerate() {
+                for (m, o, l) in outer_walls(&sh.rings) {
+                    if l >= 0.3 {
+                        let p = off(m, o, 0.22);
+                        if in_bounds(p) && !in_water(p) && !in_building(p) && !on_road(p, 0.6) {
+                            pool.push(("bed", Cand { p, z: ground_at(p), facing: o, from: format!("shrub:{si}"), score: 0.9 }));
+                        }
+                    }
+                }
+            }
+            let base_m = w.kind.get("hollow").map_or(0.15, |kd| kd.base_m).min(0.25);
+            for (ti, t) in map.trees.iter().enumerate() {
+                if !in_bounds(t.p) || in_water(t.p) {
+                    continue;
+                }
+                let a = rng.range(0.0, std::f64::consts::TAU);
+                let facing = [a.cos(), a.sin()];
+                let p = off(t.p, facing, (t.trunk * 0.5).max(0.18));
+                if in_bounds(p) && !in_water(p) && !in_building(p) && !on_road(p, 0.6) {
+                    pool.push(("hollow", Cand { p, z: ground_at(p) + base_m, facing, from: format!("tree:{ti}"), score: 0.8 }));
+                }
+            }
+            rng.shuffle(&mut pool);
+            pool.truncate(1200);
+            let ent = [sp.entrance_cm[0] / CM, sp.entrance_cm[1] / CM];
+            while ground_pts.len() < 12 || ground_pts.len() * 5 < dens.len() * 2 {
+                let mut best_idx: Option<usize> = None;
+                let mut best_d = -1.0f64;
+                for (idx, (_, cd)) in pool.iter().enumerate() {
+                    let min_d = if ground_pts.is_empty() {
+                        100.0
+                    } else {
+                        ground_pts.iter().map(|&q| dist(q, cd.p)).fold(f64::INFINITY, f64::min)
+                    };
+                    if min_d > best_d {
+                        best_d = min_d;
+                        best_idx = Some(idx);
+                    }
+                }
+                let Some(idx) = best_idx else { break };
+                if best_d < 5.0 && ground_pts.len() >= 12 {
+                    break;
+                }
+                if best_d < 2.0 {
+                    break;
+                }
+                let (kind, cd) = pool.swap_remove(idx);
+                dens.push(Den {
+                    species: sp.name.clone(),
+                    kind: kind.to_string(),
+                    p: cd.p,
+                    z: cd.z,
+                    facing: cd.facing,
+                    entrance: ent,
+                    holes: vec![],
+                    sleeps: sp.sleeps.max(1),
+                    nursery: false,
+                    latrine: None,
+                    from: cd.from,
+                });
+                ground_pts.push(cd.p);
+            }
+        }
+    }
+    let hollow_base = w.kind.get("hollow").map_or(0.15, |kd| kd.base_m).min(0.25);
+    for d in &mut dens {
+        let gr = ground_at(d.p);
+        if is_ground_den(d, gr) {
+            d.z = if d.kind == "hollow" { gr + hollow_base } else { gr };
+        }
+    }
+
+    let mut by_species: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, d) in dens.iter().enumerate() {
+        by_species.entry(d.species.clone()).or_default().push(i);
+    }
+    let mut reserved: HashSet<usize> = HashSet::new();
+    let mut reserved_per_species: BTreeMap<String, usize> = BTreeMap::new();
+    let mut ground_pool: Vec<usize> = dens
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| is_ground_den(d, ground_at(d.p)))
+        .map(|(i, _)| i)
+        .collect();
+    let target_vacant_ground = ((ground_pool.len() as f64) * VACANT_DEN_SHARE)
+        .ceil()
+        .max(MIN_VACANT_GROUND_DENS as f64) as usize;
+    let mut spread_pts: Vec<Pt> = Vec::new();
+    while spread_pts.len() < target_vacant_ground {
+        let mut best_pos: Option<usize> = None;
+        let mut best_score = -1.0f64;
+        for (pos, &di) in ground_pool.iter().enumerate() {
+            let d = &dens[di];
+            let sp_total = by_species.get(&d.species).map_or(0, Vec::len);
+            let sp_res = reserved_per_species.get(&d.species).copied().unwrap_or(0);
+            if sp_total <= 1 || sp_res + 1 >= sp_total {
+                continue;
+            }
+            let min_d = if spread_pts.is_empty() {
+                d.p[0].hypot(d.p[1])
+            } else {
+                spread_pts.iter().map(|&q| dist(q, d.p)).fold(f64::INFINITY, f64::min)
+            };
+            let nursery_pen = if d.nursery { 0.35 } else { 1.0 };
+            let score = min_d * nursery_pen;
+            if score > best_score {
+                best_score = score;
+                best_pos = Some(pos);
+            }
+        }
+        let Some(pos) = best_pos else { break };
+        let di = ground_pool.swap_remove(pos);
+        reserved.insert(di);
+        *reserved_per_species.entry(dens[di].species.clone()).or_default() += 1;
+        spread_pts.push(dens[di].p);
+    }
+
     let mut animals: Vec<Animal> = Vec::new();
     for s in w.species.iter().filter(|s| present_names.iter().any(|n| n == &s.name)) {
-        let mine: Vec<usize> = dens.iter().enumerate().filter(|(_, d)| d.species == s.name).map(|(i, _)| i).collect();
+        let Some(mine) = by_species.get(&s.name) else { continue };
         if mine.is_empty() {
             continue;
         }
         let mut rng = Rng::new(seed, &format!("wildlife/population/{}", s.name));
-        let room: u32 = mine.iter().map(|&i| dens[i].sleeps).sum();
+        let mut order: Vec<usize> = mine.iter().copied().filter(|di| !reserved.contains(di)).collect();
+        rng.shuffle(&mut order);
+        order.sort_by_key(|&i| (!dens[i].nursery, dens[i].holes.is_empty()));
+        let want_res = vacant_reserve(mine.len());
+        let already_res = mine.len() - order.len();
+        let extra_res = want_res.saturating_sub(already_res).min(order.len().saturating_sub(1));
+        let active = &order[..order.len() - extra_res];
+        let room: u32 = active.iter().map(|&i| dens[i].sleeps).sum();
         let exact = s.animals_per_hectare * ha;
         let want = if exact >= 0.35 { exact.round().max(1.0) as u32 } else { exact.round() as u32 };
         let n = want.min(room);
-        let mut order = mine.clone();
-        rng.shuffle(&mut order);
-        order.sort_by_key(|&i| (!dens[i].nursery, dens[i].holes.is_empty()));
-        let mut left: Vec<u32> = order.iter().map(|&i| dens[i].sleeps).collect();
+        let mut left: Vec<u32> = active.iter().map(|&i| dens[i].sleeps).collect();
         let mut made = 0u32;
         let mut slot = 0usize;
         while made < n {
             if left[slot] > 0 {
                 left[slot] -= 1;
-                let core = order[slot];
+                let core = active[slot];
                 let cp = dens[core].p;
-                let mut others: Vec<(f64, usize)> = mine.iter().filter(|&&i| i != core).map(|&i| (dist(dens[i].p, cp), i)).collect();
+                let mut others: Vec<(f64, usize)> = active.iter().filter(|&&i| i != core).map(|&i| (dist(dens[i].p, cp), i)).collect();
                 others.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                 let mut use_dens = vec![core];
                 use_dens.extend(others.into_iter().take(w.dens_per_animal).map(|x| x.1));
@@ -604,7 +793,7 @@ pub fn ensure_populated(map: &Map, layer: &mut GameLayer) -> bool {
                 animals.push(Animal { species: s.name.clone(), sex: sex.into(), core, dens: use_dens, kingdom: None });
                 made += 1;
             }
-            slot = (slot + 1) % order.len();
+            slot = (slot + 1) % active.len();
         }
     }
 
@@ -652,6 +841,22 @@ mod tests {
         assert!(sydney.contains(&"brushtail_possum".to_string()));
         assert!(sydney.contains(&"ringtail_possum".to_string()));
         assert!(!sydney.contains(&"hedgehog".to_string()));
+        assert!(!sydney.contains(&"carrion_crow".to_string()));
+
+        let london = biogeographic_species(51.51, -0.13);
+        assert!(london.contains(&"fox".to_string()));
+        assert!(london.contains(&"grey_squirrel".to_string()));
+        assert!(london.contains(&"hedgehog".to_string()));
+        assert!(!london.contains(&"marten".to_string()));
+        assert!(!london.contains(&"red_squirrel".to_string()));
+        assert!(!london.contains(&"raccoon".to_string()));
+
+        let sf = biogeographic_species(37.77, -122.42);
+        assert!(sf.contains(&"raccoon".to_string()));
+        assert!(sf.contains(&"grey_squirrel".to_string()));
+        assert!(sf.contains(&"fox_squirrel".to_string()));
+        assert!(!sf.contains(&"carrion_crow".to_string()));
+        assert!(!sf.contains(&"badger".to_string()));
     }
 
     #[test]
@@ -706,6 +911,24 @@ mod tests {
         assert!(layer.dens.len() >= 20, "expected >=20 dens, got {}", layer.dens.len());
         assert!(layer.animals.len() >= 35, "expected >=35 animals, got {}", layer.animals.len());
         assert!(layer.kingdoms.len() >= 3, "expected >=3 kingdoms, got {}", layer.kingdoms.len());
+        let mut claimed: HashSet<usize> = HashSet::new();
+        for a in &layer.animals {
+            claimed.insert(a.core);
+            for &di in &a.dens {
+                claimed.insert(di);
+            }
+        }
+        let ground_total = layer.dens.iter().filter(|d| is_ground_den(d, 0.0)).count();
+        let vacant_total = (0..layer.dens.len()).filter(|i| !claimed.contains(i)).count();
+        let vacant_ground = layer.dens.iter().enumerate().filter(|(i, d)| !claimed.contains(i) && is_ground_den(d, 0.0)).count();
+        assert!(ground_total * 5 >= layer.dens.len() * 2, "expected >=40% ground dens, got {ground_total}/{}", layer.dens.len());
+        assert!(vacant_total * 4 >= layer.dens.len(), "expected >=25% vacant dens, got {vacant_total}/{}", layer.dens.len());
+        assert!(vacant_ground >= 8, "expected >=8 vacant ground dens, got {vacant_ground}");
+        for d in layer.dens.iter().filter(|d| d.kind == "bed") {
+            assert!((d.z - 0.0).abs() < 1e-6, "bed den z should align to ground, got {}", d.z);
+            let inside_any_shrub = map.shrubs.iter().any(|sh| point_in_rings(d.p, &sh.rings));
+            assert!(!inside_any_shrub, "bed den should sit at shrub edge, not buried inside shrub");
+        }
         assert!(!ensure_populated(&map, &mut layer));
     }
 }

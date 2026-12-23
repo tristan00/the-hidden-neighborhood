@@ -1,8 +1,8 @@
-use super::{rect, shape, Found};
-use map::gx::P;
+use super::{rect, shape, share_in, Found};
+use map::gx::{self, P};
 use map::grid::Mask;
 use observe::world::World;
-use geo::Contains;
+use geo::{Contains, Distance, Euclidean, Intersects};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -99,8 +99,17 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
     let not: Vec<u8> = d.not_classes.iter().filter_map(|c| cv.id(c)).collect();
     let mut lots = Mask::empty(cv.nx, cv.ny, cv.x0, cv.y0, cv.cell);
     for l in &w.lots {
-        lots.fill(&l.poly, true);
+        if l.rec.dwelling != Some(false) {
+            lots.fill(&l.poly, true);
+        }
     }
+    let drives = gx::union_all(
+        &w.lots
+            .iter()
+            .filter_map(|l| l.drive.clone())
+            .chain(w.area.surfaces.iter().filter(|s| s.kind == "driveway").map(|s| gx::poly_of(&s.rings)))
+            .collect::<Vec<_>>(),
+    );
     let mut bm = Mask::like(&lots);
     let bld_bbs: Vec<Option<geo::Rect>> = w
         .bld
@@ -116,7 +125,7 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
         let v = h[k] as f64;
         m.v[k] = lots.v[k] && v.is_finite() && v >= d.height[0] && v <= d.height[1] && !not.contains(&cv.class[k]);
     }
-    let houses: Vec<&geo::MultiPolygon> = w.bld.iter().filter(|b| b.b.class == d.house_class).map(|b| &b.poly).collect();
+    let houses: Vec<&geo::MultiPolygon> = w.bld.iter().filter(|b| super::is_dwelling_bld(b.b.class.as_deref(), &d.house_class)).map(|b| &b.poly).collect();
     let mut out = vec![];
     for part in m.parts() {
         let pts: Vec<P> = part.iter().map(|&k| cv.centre(k % cv.nx, k / cv.nx)).collect();
@@ -143,10 +152,13 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
                 continue;
             }
         }
-        if d.near_house > 0.0 && !houses.iter().any(|hp| geo::Distance::distance(&geo::Euclidean, *hp, &geo::Point(s.c)) <= d.near_house) {
+        let outline = rect(&s);
+        if d.near_house > 0.0 && !houses.iter().any(|hp| Euclidean.distance(*hp, &outline) <= d.near_house) {
             continue;
         }
-        let outline = rect(&s);
+        if share_in(&outline, &drives) >= 0.15 || w.net.outer.intersects(&outline) && share_in(&outline, &w.net.outer) >= 0.05 {
+            continue;
+        }
         let pt = geo::Point(s.c);
         if w.bld.iter().zip(&bld_bbs).any(|(b, bb)| bb.is_some_and(|r| s.c.x >= r.min().x && s.c.x <= r.max().x && s.c.y >= r.min().y && s.c.y <= r.max().y) && b.poly.contains(&pt)) {
             continue;
@@ -162,4 +174,83 @@ pub(super) fn raised(w: &World, d: &Raised) -> Result<Vec<Found>, String> {
         out.push(Found { kind: d.kind.clone(), outline, c: s.c, u: s.u, height: mean, attrs, source: "lidar".into() });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::area::ObservedBuilding;
+    use map::claims::{ByKind, Claim, Geom};
+    use map::gx;
+    use map::ledger::Ledger;
+    use observe::cover::Cover;
+    use observe::world::{Bld, LotW, Place};
+
+    #[test]
+    fn deck_detected_near_unclassified_building_with_realistic_height_spread() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let mut w = World::new(Place { lat: 40.0, lon: -74.0, half: 25.0, label: "us_ne_0042".into() }, ByKind::default(), vec![], Ledger::default());
+        let bld = gx::mp(gx::rect_poly(-10.0, -10.0, 0.0, 0.0));
+        w.bld.push(Bld {
+            b: ObservedBuilding { id: 0, class: None, rings: gx::rings_of(&bld), ..Default::default() },
+            poly: bld.clone(),
+            claim: Claim { kind: "building".into(), source: "osm".into(), unit: String::new(), fid: "b0".into(), priority: 1, attrs_only: false, geom: Geom::Area(bld), attrs: Default::default() },
+        });
+        let mut lot = LotW::new(0, gx::mp(gx::rect_poly(-15.0, -15.0, 15.0, 15.0)), "parcel", Some("residential".into()));
+        lot.rec.dwelling = Some(true);
+        lot.rec.buildings = vec![0];
+        w.lots = vec![lot];
+        let n = 100usize;
+        let cell = 0.5;
+        let mut h = vec![0.0f32; n * n];
+        for j in 0..n {
+            let y = -25.0 + (j as f64 + 0.5) * cell;
+            for i in 0..n {
+                let x = -25.0 + (i as f64 + 0.5) * cell;
+                if (0.5..=4.5).contains(&x) && (-7.0..=-2.0).contains(&y) {
+                    h[j * n + i] = if (i + j) % 2 == 0 { 0.42 } else { 0.78 };
+                }
+            }
+        }
+        w.cover = Some(Cover {
+            cell,
+            nx: n,
+            ny: n,
+            x0: -25.0,
+            y0: -25.0,
+            names: vec!["grass".into()],
+            class: vec![0u8; n * n],
+            under: vec![0u8; n * n],
+            layers: std::iter::once(("height".into(), h)).collect(),
+        });
+        let cfg = Raised {
+            kind: "deck".into(),
+            layer: "height".into(),
+            height: [0.15, 1.5],
+            max_spread: 0.25,
+            area: [6.0, 80.0],
+            min_fill: 0.6,
+            min_aspect: 0.25,
+            not_classes: vec!["tree".into(), "vegetation".into()],
+            seg_layer: "seg".into(),
+            seg_classes: vec!["impervious".into(), "building".into(), "low_vegetation".into(), "tree".into(), "car".into(), "clutter".into()],
+            car_class: "car".into(),
+            max_car: 0.3,
+            need: vec![],
+            need_share: 0.0,
+            building_gap: 0.5,
+            near_house: 4.5,
+            house_class: "house".into(),
+            ring: 1.0,
+            ground_height: 0.3,
+            ground_share: 0.45,
+            max_ring_in_building: 0.6,
+            imagery: "ortho".into(),
+            min_colour_diff: 12.0,
+        };
+        let found = raised(&w, &cfg).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].c.x > 0.5);
+    }
 }

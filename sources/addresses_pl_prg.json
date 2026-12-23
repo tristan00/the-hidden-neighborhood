@@ -1,0 +1,55 @@
+{
+ "id": "addresses_pl_prg",
+ "name": "GUGiK PRG National Address Register (Poland, WFS)",
+ "license": "GUGiK open data, free of charge (Prawo geodezyjne i kartograficzne art. 40a)",
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 60,
+ "coverage": [
+  [
+   49.0,
+   14.1,
+   54.9,
+   24.2
+  ]
+ ],
+ "countries": [
+  "POL"
+ ],
+ "sample": [
+  52.229,
+  21.012
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://mapy.geoportal.gov.pl/wss/ext/wfs/KrajowaIntegracjaNumeracjiAdresowej?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=adresyUlice:A07_Punkty_adresowe&SRSNAME=urn:ogc:def:crs:EPSG::2180&BBOX={miny},{minx},{maxy},{maxx},urn:ogc:def:crs:EPSG::2180&COUNT={count}&STARTINDEX={start}",
+  "crs": 2180,
+  "axis": "yx",
+  "page": 1000,
+  "max_pages": 10,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "NUMER_PORZADKOWY": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "NUMER_PORZADKOWY",
+    "street": "NAZWA_ULICY",
+    "postcode": "KOD_POCZTOWY"
+   }
+  }
+ ]
+}

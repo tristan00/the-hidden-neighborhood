@@ -1,0 +1,43 @@
+{
+ "id": "ortho_au_wa",
+ "name": "Western Australia Locate Aerial Imagery (Landgate / SLIP)",
+ "license": "CC BY 4.0 (Western Australian Land Information Authority - Landgate)",
+ "notes": [
+  "SLIP_Public_Services/Locate/ImageServer public aerial orthophoto mosaic."
+ ],
+ "role": "raster",
+ "adapter": "arcgis_image",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   -35.2,
+   112.9,
+   -13.7,
+   129.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -32.08998,
+  115.94267
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/Locate/ImageServer",
+  "format": "jpg",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "band_ids": "0,1,2",
+  "interpolation": "RSP_BilinearInterpolation",
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

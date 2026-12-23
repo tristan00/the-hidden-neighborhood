@@ -1,0 +1,51 @@
+{
+ "id": "heritage_au_vic",
+ "name": "Victorian Heritage Register (Victoria, Australia)",
+ "license": "CC BY 4.0 (State of Victoria / Heritage Victoria)",
+ "notes": [
+  "Vicmap heritage_register WFS GeoJSON converted to point centroids with type=historic."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -39.2,
+   140.9,
+   -33.9,
+   150.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -37.8129,
+  144.95903
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.maps.vic.gov.au/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=open-data-platform:heritage_register&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&srsName=EPSG:4326&outputFormat=application/json&count={count}",
+  "page": 1000,
+  "max_pages": 1,
+  "axis": "lonlat",
+  "centroid": true
+ },
+ "rules": [
+  {
+   "match": {
+    "vhr_num": "*"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "site_name",
+    "register_id": "vhr_num"
+   }
+  }
+ ]
+}

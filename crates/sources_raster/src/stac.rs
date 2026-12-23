@@ -28,6 +28,8 @@ struct Params {
     packages: Vec<(String, String)>,
     #[serde(default)]
     reproject: Option<Runner>,
+    #[serde(default)]
+    legend: Option<crate::classes::Legend>,
 }
 
 #[derive(Deserialize)]
@@ -223,14 +225,30 @@ fn files(m: &Manifest, p: &Params, l: &Layer, bbox: (f64, f64, f64, f64), cache:
             Ok((out, note))
         }
         Items::Grid { crs, size, url } => {
-            let r = p.reproject.as_ref().with_context(|| format!("{}: grid items need `reproject`", m.id))?;
-            let (x0, y0, x1, y1) = reproject::bboxes_to(r, &[bbox], *crs)?[0];
+            let (x0, y0, x1, y1) = if *crs == 4326 {
+                (w, s, e, n)
+            } else {
+                let r = p.reproject.as_ref().with_context(|| format!("{}: grid items need `reproject`", m.id))?;
+                reproject::bboxes_to(r, &[bbox], *crs)?[0]
+            };
             let mut out = vec![];
             let mut y = (y0 / size).floor() * size;
             while y < y1 {
                 let mut x = (x0 / size).floor() * size;
                 while x < x1 {
-                    out.push(url.replace("{xi}", &format!("{:.0}", x / size)).replace("{yi}", &format!("{:.0}", y / size)).replace("{x}", &format!("{x:.0}")).replace("{y}", &format!("{y:.0}")));
+                    let (ix, iy) = (x.round() as i64, y.round() as i64);
+                    let ns = if iy >= 0 { "N" } else { "S" };
+                    let ew = if ix >= 0 { "E" } else { "W" };
+                    let u = url
+                        .replace("{xi}", &format!("{:.0}", x / size))
+                        .replace("{yi}", &format!("{:.0}", y / size))
+                        .replace("{x}", &format!("{x:.0}"))
+                        .replace("{y}", &format!("{y:.0}"))
+                        .replace("{ns}", ns)
+                        .replace("{ew}", ew)
+                        .replace("{lat02}", &format!("{:02}", iy.abs()))
+                        .replace("{lon03}", &format!("{:03}", ix.abs()));
+                    out.push(u);
                     x += size;
                 }
                 y += size;
@@ -328,7 +346,16 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         let tmp = cache.join(format!("{h}.out"));
         std::fs::write(&job_path, job.to_string())?;
         let script = map::defs::root().join(&p.script);
-        let o = Command::new(&p.python).arg(&script).arg(&job_path).arg(&tmp).output().with_context(|| format!("running {}", script.display()))?;
+        let mut cmd = Command::new(&p.python);
+        cmd.arg(&script).arg(&job_path).arg(&tmp);
+        let o = match sources_core::python::run_command_timeout(&mut cmd, std::time::Duration::from_secs(net::def().core_timeout_s), &p.script) {
+            Ok(o) => o,
+            Err(e) => {
+                let _ = std::fs::remove_file(&job_path);
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        };
         let _ = std::fs::remove_file(&job_path);
         if !o.status.success() {
             bail!("{} failed: {}", p.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().join(" | "));
@@ -352,9 +379,36 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     if empty as f64 > p.max_nodata_share * (pw * ph) as f64 {
         return Ok(Got::Nothing(format!("{empty} of {} pixels have no data ({})", pw * ph, notes.join("; "))));
     }
+    let band_data: Vec<Band> = if let Some(leg) = &p.legend {
+        let (cls, unread) = crate::classes::decode(&m.id, leg, &data)?;
+        notes.push(format!("{unread} of {} pixels match no legend entry", pw * ph));
+        names = vec!["class".into()];
+        vec![Band::F32(cls)]
+    } else {
+        data.into_iter().map(Band::F32).collect()
+    };
     Ok(Got::Raster(
-        Raster { source: m.raster_name(), bands: names, w: pw, h: ph, data: data.into_iter().map(Band::F32).collect(), merc: gbox, proj: *proj, shift: P { x: 0.0, y: 0.0 } },
+        Raster { source: m.raster_name(), bands: names, w: pw, h: ph, data: band_data, merc: gbox, proj: *proj, shift: P { x: 0.0, y: 0.0 } },
         hit,
         notes.join("; "),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worldcover_and_copernicus_manifests_format_grid_cells_and_legends() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let wc: Manifest = serde_json::from_str(&std::fs::read_to_string(root.join("sources/land_cover_esa_worldcover.json")).unwrap()).unwrap();
+        let wc_p: Params = serde_json::from_value(wc.params.clone()).unwrap();
+        let cache = std::env::temp_dir();
+        let (urls, _) = files(&wc, &wc_p, &wc_p.layers[0], (-33.87, 151.20, -33.86, 151.21), &cache).unwrap();
+        assert_eq!(urls, vec!["https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_S36E150_Map.tif"]);
+        let (urls_tx, _) = files(&wc, &wc_p, &wc_p.layers[0], (33.19, -96.62, 33.20, -96.61), &cache).unwrap();
+        assert_eq!(urls_tx, vec!["https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N33W099_Map.tif"]);
+        assert!(wc_p.legend.is_some());
+    }
 }

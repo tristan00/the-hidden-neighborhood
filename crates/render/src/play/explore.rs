@@ -24,12 +24,6 @@ impl Explored {
     fn cell(&self) -> f64 {
         2.0 * self.half / self.n as f64
     }
-    pub fn is_seen(&self, p: [f64; 2]) -> bool {
-        let c = self.cell();
-        let i = ((p[0] + self.half) / c).floor() as i64;
-        let j = ((p[1] + self.half) / c).floor() as i64;
-        (0..self.n as i64).contains(&i) && (0..self.n as i64).contains(&j) && self.seen[j as usize * self.n + i as usize]
-    }
     pub fn see(&mut self, p: [f64; 2], r: f64) {
         let c = self.cell();
         let at = |v: f64| ((v + self.half) / c).floor() as i64;
@@ -56,7 +50,7 @@ impl Explored {
         }
         b.map(|b| {
             let full = 2.0 * self.half;
-            let side = ((b[2] - b[0]).max(b[3] - b[1]) + 2.0 * margin).min(full);
+            let side = ((b[2] - b[0]).max(b[3] - b[1]) + 2.0 * margin).max(160.0).min(full);
             let lim = (self.half - side * 0.5).max(0.0);
             let cx = ((b[0] + b[2]) * 0.5).clamp(-lim, lim);
             let cy = ((b[1] + b[3]) * 0.5).clamp(-lim, lim);
@@ -75,44 +69,85 @@ impl Explored {
     }
     fn overlay_image(&self, grey: [u8; 4], sim: &sim::world::Sim, observer: bool) -> Image {
         let n = self.n;
-        let c = self.cell();
+        let w = n * 2;
+        let sub_c = self.cell() * 0.5;
         let has_kingdoms = !sim.kingdoms.is_empty();
-        let mut ctrl: Vec<Option<usize>> = vec![None; n * n];
+        let viewer = if observer { None } else { sim.player };
+        let mut ctrl: Vec<Option<usize>> = vec![None; w * w];
         if has_kingdoms {
-            for j in 0..n {
-                let y = -self.half + (j as f64 + 0.5) * c;
-                let row = j * n;
-                for i in 0..n {
-                    let x = -self.half + (i as f64 + 0.5) * c;
-                    ctrl[row + i] = sim::kingdom::controller_at(sim, [x, y]);
+            for j in 0..w {
+                let y = -self.half + (j as f64 + 0.5) * sub_c;
+                let row = j * w;
+                for i in 0..w {
+                    let x = -self.half + (i as f64 + 0.5) * sub_c;
+                    ctrl[row + i] = sim::kingdom::controller_at(sim, [x, y])
+                        .filter(|&ki| sim.awareness_of_kingdom(viewer, ki) != sim::Awareness::Unknown);
                 }
             }
         }
+        let seen_at = |x: f64, y: f64| -> f32 {
+            let fx = (x + self.half) / self.cell() - 0.5;
+            let fy = (y + self.half) / self.cell() - 0.5;
+            let i0 = fx.floor() as i64;
+            let j0 = fy.floor() as i64;
+            let tx = (fx - i0 as f64).clamp(0.0, 1.0) as f32;
+            let ty = (fy - j0 as f64).clamp(0.0, 1.0) as f32;
+            let s = |ii: i64, jj: i64| -> f32 {
+                if ii >= 0 && jj >= 0 && (ii as usize) < n && (jj as usize) < n && self.seen[jj as usize * n + ii as usize] {
+                    1.0
+                } else {
+                    0.0
+                }
+            };
+            let a = s(i0, j0) * (1.0 - tx) + s(i0 + 1, j0) * tx;
+            let b = s(i0, j0 + 1) * (1.0 - tx) + s(i0 + 1, j0 + 1) * tx;
+            a * (1.0 - ty) + b * ty
+        };
         let palette = crate::ui::KINGDOM_PALETTE;
-        let mut data = vec![0u8; n * n * 4];
-        for j in 0..n {
-            let row = j * n;
-            let img_row = (n - 1 - j) * n;
-            for i in 0..n {
+        let mut data = vec![0u8; w * w * 4];
+        for j in 0..w {
+            let y = -self.half + (j as f64 + 0.5) * sub_c;
+            let row = j * w;
+            let img_row = (w - 1 - j) * w;
+            for i in 0..w {
+                let x = -self.half + (i as f64 + 0.5) * sub_c;
                 let k = row + i;
                 let dst = (img_row + i) * 4;
-                if !observer && !self.seen[k] {
-                    data[dst..dst + 4].copy_from_slice(&grey);
+                let vis = if observer { 1.0 } else { seen_at(x, y) };
+                if vis < 0.99 {
+                    let fog_a = ((1.0 - vis) * grey[3] as f32).round().clamp(0.0, 255.0) as u8;
+                    if vis <= 0.05 {
+                        data[dst..dst + 4].copy_from_slice(&[grey[0], grey[1], grey[2], fog_a]);
+                        continue;
+                    }
+                    if let Some(ki) = ctrl[k] {
+                        let rgb = palette[ki % palette.len()];
+                        let tint = (30.0 * vis) as f32;
+                        let fa = fog_a as f32;
+                        let out_a = (fa + tint).min(255.0);
+                        let mix = if out_a > 0.0 { tint / out_a } else { 0.0 };
+                        let r = (grey[0] as f32 * (1.0 - mix) + rgb[0] as f32 * mix) as u8;
+                        let g = (grey[1] as f32 * (1.0 - mix) + rgb[1] as f32 * mix) as u8;
+                        let b = (grey[2] as f32 * (1.0 - mix) + rgb[2] as f32 * mix) as u8;
+                        data[dst..dst + 4].copy_from_slice(&[r, g, b, out_a as u8]);
+                    } else {
+                        data[dst..dst + 4].copy_from_slice(&[grey[0], grey[1], grey[2], fog_a]);
+                    }
                     continue;
                 }
                 if let Some(ki) = ctrl[k] {
-                    let border = (i > 0 && ctrl[k - 1].is_some_and(|o| o != ki))
-                        || (i + 1 < n && ctrl[k + 1].is_some_and(|o| o != ki))
-                        || (j > 0 && ctrl[k - n].is_some_and(|o| o != ki))
-                        || (j + 1 < n && ctrl[k + n].is_some_and(|o| o != ki));
+                    let border = (i > 0 && ctrl[k - 1] != Some(ki))
+                        || (i + 1 < w && ctrl[k + 1] != Some(ki))
+                        || (j > 0 && ctrl[k - w] != Some(ki))
+                        || (j + 1 < w && ctrl[k + w] != Some(ki));
                     let rgb = palette[ki % palette.len()];
-                    let alpha = if border { 185 } else { 36 };
+                    let alpha = if border { 196 } else { 30 };
                     data[dst..dst + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], alpha]);
                 }
             }
         }
         Image::new(
-            Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 },
+            Extent3d { width: w as u32, height: w as u32, depth_or_array_layers: 1 },
             TextureDimension::D2,
             data,
             TextureFormat::Rgba8UnormSrgb,
@@ -132,6 +167,7 @@ enum MarkerStyle {
     Badge,
     Ruler,
     Dot,
+    HollowRing,
 }
 
 pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFonts>, explored: Res<Explored>, inset: Query<Entity, Added<Inset>>, mut images: ResMut<Assets<Image>>) {
@@ -169,7 +205,19 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<crate::ui::UiFo
     }
 }
 
-pub fn update_fit(defs: Res<Defs>, play: Res<Play>, mut explored: ResMut<Explored>, mut plan: ResMut<Plan>, mut last_cell: Local<Option<[i64; 2]>>) {
+pub fn update_fit(
+    defs: Res<Defs>,
+    play: Res<Play>,
+    world_gen: Res<crate::WorldGen>,
+    mut explored: ResMut<Explored>,
+    mut plan: ResMut<Plan>,
+    mut seen_gen: Local<u64>,
+    mut last_cell: Local<Option<[i64; 2]>>,
+) {
+    if *seen_gen != world_gen.0 {
+        *seen_gen = world_gen.0;
+        *last_cell = None;
+    }
     let d = &defs.play;
     let s = &play.rec.sim;
     if let Some(p) = s.player.map(|i| s.agents[i].body.p) {
@@ -194,19 +242,34 @@ pub fn follow(
     mut explored: ResMut<Explored>,
     plan: Res<Plan>,
     mut images: ResMut<Assets<Image>>,
-    mut fog: Query<(&mut Node, &ImageNode), (With<Fog>, Without<Icon>)>,
+    mut fog: Query<(&mut Node, &mut ImageNode), (With<Fog>, Without<Icon>)>,
     mut icons: Query<(&mut Node, &mut BackgroundColor, &mut BorderColor, &Children, &Icon), Without<Fog>>,
     mut glyphs: Query<(&mut Text, &mut TextColor)>,
-    mut last_key: Local<Option<(u64, bool, [i64; 4], Option<[i64; 2]>, Option<u32>, bool)>>,
-    mut last_overlay: Local<Option<(bool, u64)>>,
+    world_gen: Res<crate::WorldGen>,
+    mut seen_gen: Local<u64>,
+    mut last_key: Local<Option<(u64, bool, [i64; 4], bool, usize, usize, Option<(u32, u32)>)>>,
+    mut last_overlay: Local<Option<(bool, u64, usize)>>,
 ) {
+    if *seen_gen != world_gen.0 {
+        *seen_gen = world_gen.0;
+        *last_key = None;
+        *last_overlay = None;
+    }
     let d = &defs.play;
     let s = &play.rec.sim;
     let [cx, cy, k, side] = plan.shown;
     let q_shown = [(cx * 4.0).round() as i64, (cy * 4.0).round() as i64, (k * 100.0).round() as i64, side.round() as i64];
-    let q_goal = play.goal.as_ref().map(|g| [(g.p[0] * 4.0).round() as i64, (g.p[1] * 4.0).round() as i64]);
     let show_markers = views.as_ref().is_some_and(|v| v.show_markers());
-    let key = (s.clock.tick, plan.big, q_shown, q_goal, play.follow, show_markers);
+    let quest_key = s.active_quest.as_ref().map(|q| (q.giver_id, q.progress));
+    let key = (
+        s.clock.tick,
+        plan.big,
+        q_shown,
+        show_markers,
+        s.discovered_dens.len(),
+        s.discovered_kingdoms.len(),
+        quest_key,
+    );
     if !explored.changed && *last_key == Some(key) {
         return;
     }
@@ -214,19 +277,35 @@ pub fn follow(
     let at = |p: [f64; 2]| [side / 2.0 + (p[0] - cx) * k, side / 2.0 - (p[1] - cy) * k];
     let my_kingdom = s.player.and_then(|i| s.agents[i].kingdom);
     let observer = s.player.is_none_or(|i| s.agents[i].body.t.person);
-    let show_overlay = plan.big && (!observer || !s.kingdoms.is_empty());
-    let overlay_sig = (observer, s.territory_rev);
+    let show_overlay = !observer || !s.kingdoms.is_empty();
+    let overlay_sig = (observer, s.territory_rev, s.discovered_kingdoms.len());
     if show_overlay {
-        let corner = at([-explored.half, explored.half]);
-        let full = 2.0 * explored.half * k;
-        let (fl, ft, fw) = (Val::Px(corner[0] as f32), Val::Px(corner[1] as f32), Val::Px(full as f32));
         let redraw = explored.changed || *last_overlay != Some(overlay_sig);
-        for (mut n, img) in &mut fog {
+        let tex_w = (explored.n * 2) as f64;
+        let full_w = 2.0 * explored.half;
+        let (fl, ft, fw, rad, rect) = if plan.big {
+            let corner = at([-explored.half, explored.half]);
+            let full = full_w * k;
+            (Val::Px(corner[0] as f32), Val::Px(corner[1] as f32), Val::Px(full as f32), BorderRadius::ZERO, None)
+        } else {
+            let half_shown = side / (2.0 * k.max(1e-6));
+            let to_tex_x = |wx: f64| ((wx + explored.half) / full_w) * tex_w;
+            let to_tex_y = |wy: f64| ((explored.half - wy) / full_w) * tex_w;
+            let x0 = to_tex_x(cx - half_shown).clamp(0.0, (tex_w - 1.0).max(0.0));
+            let y0 = to_tex_y(cy + half_shown).clamp(0.0, (tex_w - 1.0).max(0.0));
+            let x1 = to_tex_x(cx + half_shown).clamp(x0 + 1.0, tex_w.max(x0 + 1.0));
+            let y1 = to_tex_y(cy - half_shown).clamp(y0 + 1.0, tex_w.max(y0 + 1.0));
+            (Val::Px(0.0), Val::Px(0.0), Val::Px(side as f32), BorderRadius::MAX, Some(Rect::new(x0 as f32, y0 as f32, x1 as f32, y1 as f32)))
+        };
+        for (mut n, mut img) in &mut fog {
             if n.display != Display::Flex {
                 n.display = Display::Flex;
             }
-            if n.left != fl || n.top != ft || n.width != fw || n.height != fw {
-                (n.left, n.top, n.width, n.height) = (fl, ft, fw, fw);
+            if n.left != fl || n.top != ft || n.width != fw || n.height != fw || n.border_radius != rad {
+                (n.left, n.top, n.width, n.height, n.border_radius) = (fl, ft, fw, fw, rad);
+            }
+            if img.rect != rect {
+                img.rect = rect;
             }
             if redraw {
                 let _ = images.insert(img.image.id(), explored.overlay_image(d.fog_grey, s, observer));
@@ -243,52 +322,117 @@ pub fn follow(
     }
     let col = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
     let mut marks: Vec<(String, [f64; 2], Color, bool, MarkerStyle)> = vec![];
-    if let Some(g) = &play.goal {
-        marks.push((d.icon_goal.clone(), g.p, col(d.cue_dropped), true, MarkerStyle::Badge));
-    }
-    if let Some(a) = play.follow.and_then(|f| s.agents.iter().find(|a| a.id == f)) {
-        marks.push((d.icon_follow.clone(), a.body.p, Color::srgb_u8(110, 210, 255), true, MarkerStyle::Badge));
-    }
-    for k in 0..s.kingdoms.len() {
-        if let Some(seat) = s.kingdom_seat(k) {
-            if my_kingdom == Some(k) {
-                marks.push((d.icon_seat.clone(), seat, col(d.cue_seat_ally), true, MarkerStyle::Badge));
-            } else if observer {
-                marks.push((d.icon_seat.clone(), seat, crate::ui::kingdom_color(k), false, MarkerStyle::Badge));
-            } else if explored.is_seen(seat) {
-                marks.push((d.icon_rival_seat.clone(), seat, col(d.cue_seat_rival), false, MarkerStyle::Badge));
-            }
+    let home_den = s.player.and_then(|pi| s.player_home_den.or(s.agents[pi].den));
+    if let Some(di) = home_den {
+        if let Some(spot) = s.den_spot(di) {
+            marks.push((String::new(), spot, Color::srgb_u8(102, 208, 138), false, MarkerStyle::HollowRing));
         }
     }
-    for c in &s.campaigns {
-        if observer || c.player_joined || my_kingdom == Some(c.attacker) || my_kingdom == Some(c.target_kingdom) || explored.is_seen(c.objective) {
-            let (icon, rgb) = match c.kind {
-                sim::kingdom::CampaignKind::Skirmish => (&d.icon_skirmish, d.cue_campaign_skirmish),
-                sim::kingdom::CampaignKind::Raid => (&d.icon_raid, d.cue_campaign_raid),
-                sim::kingdom::CampaignKind::Defence => (&d.icon_defence, d.cue_campaign_defence),
-            };
-            marks.push((icon.clone(), c.objective, col(rgb), c.player_joined, MarkerStyle::Badge));
+    let viewer = if observer { None } else { s.player };
+    let mini_half = side / (2.0 * k.max(1e-4)) + 4.0;
+    for di in 0..s.layer.dens.len() {
+        if Some(di) == home_den {
+            continue;
+        }
+        let vacant = sim::kingdom::is_vacant_den(s, di);
+        if !plan.big && vacant {
+            continue;
+        }
+        let show_den = if observer {
+            plan.big && vacant
+        } else {
+            s.awareness_of_den(viewer, di) != sim::Awareness::Unknown
+        };
+        if !show_den {
+            continue;
+        }
+        let spot = s.den_spot(di).unwrap_or(s.layer.dens[di].p);
+        if !plan.big && ((spot[0] - cx).abs() > mini_half || (spot[1] - cy).abs() > mini_half) {
+            continue;
+        }
+        let den_col = if vacant {
+            Color::srgb_u8(228, 174, 102)
+        } else {
+            let known_k = sim::kingdom::den_owner(s, di)
+                .filter(|&dk| s.awareness_of_kingdom(viewer, dk) != sim::Awareness::Unknown);
+            known_k.map_or_else(|| Color::srgb_u8(168, 178, 194), crate::ui::kingdom_color)
+        };
+        marks.push((String::new(), spot, den_col, false, MarkerStyle::HollowRing));
+    }
+    for (ci, c) in s.campaigns.iter().enumerate() {
+        if s.awareness_of_party(viewer, ci) != sim::Awareness::InSight {
+            continue;
+        }
+        let marker_p = if c.player_joined {
+            s.player.and_then(|pi| sim::kingdom::campaign_target_for(s, pi)).unwrap_or(c.objective)
+        } else {
+            c.objective
+        };
+        if !plan.big && ((marker_p[0] - cx).abs() > mini_half || (marker_p[1] - cy).abs() > mini_half) {
+            continue;
+        }
+        let rgb = match c.kind {
+            sim::kingdom::CampaignKind::Skirmish => d.cue_campaign_skirmish,
+            sim::kingdom::CampaignKind::Raid => d.cue_campaign_raid,
+            sim::kingdom::CampaignKind::Defence => d.cue_campaign_defence,
+        };
+        marks.push((String::new(), marker_p, col(rgb), false, MarkerStyle::Badge));
+    }
+    for (ai, a) in s.agents.iter().enumerate() {
+        if a.den.is_none() || Some(ai) == s.player || s.awareness_of_agent(viewer, ai) != sim::Awareness::InSight {
+            continue;
+        }
+        if !plan.big && ((a.body.p[0] - cx).abs() > mini_half || (a.body.p[1] - cy).abs() > mini_half) {
+            continue;
+        }
+        let known_k = a.kingdom.filter(|&k| s.awareness_of_kingdom(viewer, k) != sim::Awareness::Unknown);
+        let c = known_k.map_or_else(|| col(defs.ui.text), crate::ui::kingdom_color);
+        if known_k.is_some() && a.rank == sim::kingdom::Rank::Ruler {
+            marks.push((String::new(), a.body.p, c, false, MarkerStyle::Ruler));
+        } else {
+            marks.push((String::new(), a.body.p, c, false, MarkerStyle::Dot));
         }
     }
     if let Some(q) = &s.active_quest {
-        if let Some(tp) = q.target_point {
-            marks.push(("Q".into(), tp, col(d.cue_seat_ally), true, MarkerStyle::Badge));
+        let live_pt = q
+            .target_agent
+            .and_then(|tid| s.agents.iter().find(|a| a.id == tid && a.present && !a.sheltered).map(|a| a.body.p))
+            .or(q.target_point);
+        if let Some(tp) = live_pt {
+            marks.push(("Q".into(), tp, Color::srgb_u8(255, 214, 72), false, MarkerStyle::Badge));
         }
     }
     if plan.big {
-        for a in s.agents.iter().filter(|a| a.present && !a.sheltered && a.den.is_some() && a.vitals.health > 0.0) {
-            if !observer && !explored.is_seen(a.body.p) {
+        for k in 0..s.kingdoms.len() {
+            if s.awareness_of_kingdom(viewer, k) == sim::Awareness::Unknown {
                 continue;
             }
-            let c = a.kingdom.map_or_else(|| col(defs.ui.text), crate::ui::kingdom_color);
-            if a.rank == sim::kingdom::Rank::Ruler {
-                marks.push(("^".into(), a.body.p, c, false, MarkerStyle::Ruler));
-            } else {
-                marks.push((String::new(), a.body.p, c, false, MarkerStyle::Dot));
+            if let Some(seat) = s.kingdom_den(k) {
+                if my_kingdom == Some(k) {
+                    marks.push((String::new(), seat, col(d.cue_den_ally), false, MarkerStyle::Badge));
+                } else if observer {
+                    marks.push((String::new(), seat, crate::ui::kingdom_color(k), false, MarkerStyle::Badge));
+                } else {
+                    let hostile = my_kingdom.is_some() || sim::kingdom::is_exiled(s, k);
+                    let c = if hostile { col(d.cue_den_rival) } else { crate::ui::kingdom_color(k) };
+                    marks.push((String::new(), seat, c, false, MarkerStyle::Badge));
+                }
+            }
+        }
+        if let Some(pi) = s.player.filter(|&pi| sim::kingdom::can_command_party(s, pi)) {
+            if let Some(c) = sim::kingdom::active_for_agent(s, s.agents[pi].id) {
+                let hp = c.heavy_order.order_point;
+                let ap = c.agile_order.order_point;
+                if (hp[0] - ap[0]).hypot(hp[1] - ap[1]) <= 0.6 {
+                    marks.push((String::new(), hp, Color::srgb_u8(116, 184, 248), false, MarkerStyle::Badge));
+                } else {
+                    marks.push((String::new(), hp, Color::srgb_u8(242, 186, 82), false, MarkerStyle::Badge));
+                    marks.push((String::new(), ap, Color::srgb_u8(110, 210, 255), false, MarkerStyle::Badge));
+                }
             }
         }
         if let Some(v) = views.as_ref().filter(|v| v.show_markers()) {
-            marks.extend(v.list.iter().map(|v| (d.icon_view.clone(), [v.target[0], v.target[1]], crate::ui::COL_MUTED, false, MarkerStyle::Badge)));
+            marks.extend(v.list.iter().map(|v| (String::new(), [v.target[0], v.target[1]], crate::ui::COL_MUTED, false, MarkerStyle::Dot)));
         }
     }
     let dark_bg = Color::srgba_u8(10, 14, 22, 232);
@@ -296,9 +440,10 @@ pub fn follow(
         match marks.get(*i) {
             Some((glyph, p, colour, clamp_edge, style)) if k > 0.0 => {
                 let size_px: f64 = match style {
-                    MarkerStyle::Badge => 18.0,
-                    MarkerStyle::Ruler => 15.0,
-                    MarkerStyle::Dot => 8.0,
+                    MarkerStyle::Badge => 13.0,
+                    MarkerStyle::Ruler => 11.0,
+                    MarkerStyle::HollowRing => 10.0,
+                    MarkerStyle::Dot => 7.0,
                 };
                 let half = size_px * 0.5;
                 let pad = (half + 4.0).min(side * 0.45);
@@ -314,7 +459,9 @@ pub fn follow(
                 }
                 let (want_bg, want_br) = match style {
                     MarkerStyle::Dot => (*colour, BorderColor::all(dark_bg)),
-                    MarkerStyle::Badge | MarkerStyle::Ruler => (dark_bg, BorderColor::all(*colour)),
+                    MarkerStyle::HollowRing => (Color::srgba_u8(10, 14, 22, 92), BorderColor::all(*colour)),
+                    MarkerStyle::Ruler => (*colour, BorderColor::all(Color::srgb_u8(245, 224, 138))),
+                    MarkerStyle::Badge => (colour.with_alpha(0.32), BorderColor::all(*colour)),
                 };
                 if bg.0 != want_bg {
                     bg.0 = want_bg;
@@ -345,100 +492,102 @@ pub fn follow(
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct ClickUi<'w, 's> {
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    script: Option<Res<'w, crate::script::Script>>,
+    viewport: Option<Res<'w, crate::ui::ViewportSize>>,
     kingdom_btns: Query<'w, 's, (&'static super::overlay::KingdomActionBtn, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform)>,
-    kingdom_cards: Query<'w, 's, (&'static super::overlay::KingdomCard, &'static ComputedNode, &'static bevy::ui::UiGlobalTransform)>,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn click(
-    mut commands: Commands,
     buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
     settings: Res<crate::ui::settings::Settings>,
     help: Option<Res<crate::ui::hud::Help>>,
     plan: Res<Plan>,
     defs: Res<Defs>,
     time: Res<Time<Real>>,
-    table: Res<crate::material::Table>,
-    mut meshes: ResMut<Assets<Mesh>>,
     ui: ClickUi,
-    explored: Res<Explored>,
-    mut view: ResMut<crate::camera::controls::View>,
     mut play: ResMut<Play>,
     mut notice: ResMut<crate::ui::hud::Notice>,
     mut sound: MessageWriter<crate::audio::Play>,
 ) {
+    let left = buttons.just_pressed(MouseButton::Left);
+    let right = buttons.just_pressed(MouseButton::Right);
     if crate::ui::modal_open(&settings, help.as_deref())
         || play.blocking_overlay()
         || !plan.big
         || plan.opened_frame
-        || !buttons.just_pressed(MouseButton::Left)
+        || (!left && !right)
     {
         return;
     }
-    let Ok(w) = ui.windows.single() else { return };
-    let until = time.elapsed_secs_f64() + defs.ui.notice_s;
-    let flying = view.mode == crate::camera::Mode::Fly;
-    let mut goto = |play: &mut Play, p: [f64; 2], min_alt: f64, fly_msg: String, walk_msg: String| {
-        if flying {
-            view.cam.x = p[0];
-            view.cam.y = p[1];
-            view.cam.ground = play.rec.sim.map.terrain.as_ref().map_or(0.0, |t| t.at(p));
-            if min_alt > 0.0 {
-                view.cam.z = view.cam.z.max(view.cam.ground + min_alt);
-            }
-            view.snapped = true;
-            *notice = crate::ui::hud::Notice { text: fly_msg, until };
-        } else {
-            super::set_goal(&mut commands, &mut meshes, &table, &defs, play, p);
-            *notice = crate::ui::hud::Notice { text: walk_msg, until };
-        }
-        sound.write(crate::audio::Play::ui("click"));
-    };
-    let phys = w.physical_cursor_position();
-    for (super::overlay::KingdomActionBtn(slot_idx, btn_idx), node, at) in &ui.kingdom_btns {
-        if node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, at) {
-            let cmd = {
-                let s = &play.rec.sim;
-                let order = super::overlay::ordered_kingdoms(s);
-                order.get(*slot_idx).and_then(|&k| {
-                    super::overlay::card_actions(s, k)
-                        .into_iter()
-                        .nth(*btn_idx)
-                        .map(|(lbl, cmd, _)| (lbl, cmd, crate::ui::title_case(sim::kingdom::name_of(&s.layer, k))))
-                })
-            };
-            if let Some((lbl, c, kname)) = cmd {
-                play.pending.push(c);
-                *notice = crate::ui::hud::Notice { text: format!("{lbl} ({kname})"), until };
-                sound.write(crate::audio::Play::ui("click"));
-            }
-            return;
-        }
+    let now = time.elapsed_secs_f64();
+    let until = now + defs.ui.notice_s;
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let band_order_click = play.can_command_party() && (right || (left && shift));
+    let phys = ui
+        .windows
+        .single()
+        .ok()
+        .and_then(|w| w.physical_cursor_position())
+        .or_else(|| ui.script.as_deref().and_then(|s| s.ipc_cursor));
+    if phys.is_none() {
+        return;
     }
-    for (super::overlay::KingdomCard(slot_idx), node, at) in &ui.kingdom_cards {
-        if node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, at) {
-            let target_seat = {
-                let s = &play.rec.sim;
-                let observer = s.player.is_none_or(|i| s.agents[i].body.t.person);
-                let order = super::overlay::ordered_kingdoms(s);
-                order.get(*slot_idx).and_then(|&k| {
-                    let kname = crate::ui::title_case(sim::kingdom::name_of(&s.layer, k));
-                    s.kingdom_seat(k).map(|seat| (kname, seat, observer || explored.is_seen(seat)))
-                })
-            };
-            if let Some((kname, seat, known)) = target_seat {
-                if known {
-                    goto(&mut play, seat, 18.0, format!("Over {kname} seat"), format!("Walking to {kname} seat"));
-                } else {
-                    *notice = crate::ui::hud::Notice { text: format!("Scout {kname} first to locate its seat"), until };
-                    sound.write(crate::audio::Play::ui("ui_deny"));
+    if left && !shift {
+        for (super::overlay::KingdomActionBtn(slot_idx, btn_idx), node, at) in &ui.kingdom_btns {
+            if node.size.y > 0.0 && crate::ui::settings::node_hovered(phys, node, at) {
+                let cmd = {
+                    let s = &play.rec.sim;
+                    let order = super::overlay::ordered_known_kingdoms(s);
+                    order.get(*slot_idx).and_then(|&k| {
+                        super::overlay::card_actions(s, k)
+                            .into_iter()
+                            .nth(*btn_idx)
+                            .map(|(lbl, cmd, _)| (lbl, cmd, crate::ui::title_case(sim::kingdom::name_of(&s.layer, k))))
+                    })
+                };
+                if let Some((lbl, c, kname)) = cmd {
+                    let cue = match &c {
+                        sim::act::Command::JoinKingdom(_)
+                        | sim::act::Command::JoinCampaign(_)
+                        | sim::act::Command::StartCampaign { .. } => "kingdom",
+                        _ => "click",
+                    };
+                    play.pending.push(c);
+                    *notice = crate::ui::hud::Notice::ok(format!("{lbl} ({kname})"), until);
+                    sound.write(crate::audio::Play::ui(cue));
                 }
+                return;
             }
-            return;
         }
     }
-    let Some(c_ui) = crate::ui::minimap::cursor_in_ui(w, settings.ui_scale) else { return };
-    let r = crate::ui::minimap::rect(w.width() as f64, w.height() as f64, settings.ui_scale, true, play.has_kingdoms(), &defs.ui);
+    if !band_order_click {
+        return;
+    }
+    let (c_ui, ww, wh) = if let Ok(w) = ui.windows.single() {
+        let Some(c_ui) = crate::ui::minimap::cursor_in_ui(w, settings.ui_scale) else { return };
+        (c_ui, w.width() as f64, w.height() as f64)
+    } else if let Some(p) = phys {
+        let vp = ui.viewport.as_deref().map_or(Vec2::new(1280.0, 720.0), |v| v.0);
+        let sc = settings.ui_scale.max(0.5);
+        ([p.x as f64 / sc, p.y as f64 / sc], vp.x as f64, vp.y as f64)
+    } else {
+        return;
+    };
+    let r = crate::ui::minimap::rect(ww, wh, settings.ui_scale, true, play.has_sidebar(), &defs.ui);
     let Some(p) = crate::ui::minimap::to_map(c_ui, r, plan.shown) else { return };
-    goto(&mut play, p, 0.0, "Camera moved".into(), "Waypoint set".into());
+    let grp = play.party_group;
+    let toast = format!("{}: Move to marked map point", grp.label());
+    super::issue_band_order(
+        &mut play,
+        sim::act::Command::PartyMove { group: grp, order: sim::kingdom::MoveOrder::MoveTo(p) },
+        Some(p),
+        "move:0",
+        toast,
+        now,
+        defs.ui.notice_s,
+        &mut notice,
+        &mut sound,
+    );
 }

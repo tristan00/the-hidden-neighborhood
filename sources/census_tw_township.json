@@ -1,0 +1,49 @@
+{
+ "id": "census_tw_township",
+ "name": "Taiwan Township Demographics (MOI / SEGIS, 鄉鎮市區人口)",
+ "license": "Open Government Data License, Taiwan (Ministry of the Interior)",
+ "notes": [
+  "Taiwan township-level population and household size (戶量)."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   21.85,
+   119.3,
+   25.35,
+   122.05
+  ]
+ ],
+ "countries": [
+  "TWN"
+ ],
+ "sample": [
+  22.63352,
+  120.32633
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services4.arcgis.com/nkvliNhC38k4WmFn/arcgis/rest/services/%E9%84%89%E9%8E%AE%E5%B8%82%E5%8D%80%E4%BA%BA%E5%8F%A3%E5%9C%B0%E5%9C%96LK%E4%BF%AE%E6%AD%A3/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=TOWNID,TOWNENG,%E4%BA%BA%E5%8F%A3%E6%95%B8,%E6%88%B6%E9%87%8F&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 50,
+  "max_pages": 2,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "TOWNID": "*"
+   },
+   "kind": "census_area",
+   "geom": "area",
+   "attrs": {
+    "area_id": "TOWNID",
+    "name": "TOWNENG",
+    "population": "人口數",
+    "household_size": "戶量"
+   }
+  }
+ ]
+}

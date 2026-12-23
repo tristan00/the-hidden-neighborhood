@@ -11,102 +11,14 @@ parts = [
 ]
 
 [kind.pole]
-size = [0.25, 0.25, 8.0]
-material = "prop"
-parts = [{ shape = "cone", r = 0.125, r1 = 0.09, size = [0, 0, "h"], colour = [128, 128, 128] }]
-
-[kind.utility_pole]
-size = [0.28, 0.28, 10.0]
+size = [0.27, 0.27, 8.0]
 material = "prop"
 parts = [
-  { shape = "cone", r = 0.14, r1 = 0.1, size = [0, 0, "h"], colour = [120, 95, 70] },
-  { shape = "box", at = [0, 0, "h - 0.7"], size = [2.44, 0.1, 0.1], colour = [120, 95, 70] },
-  { shape = "post", at = [-1.1, 0, "h - 0.6"], r = 0.05, size = [0, 0, 0.15], colour = [200, 200, 195], repeat = { n = 3, step = [1.1, 0, 0] } },
-]
-[kind.utility_pole.form]
-transformer = [{ shape = "post", at = [0, 0.45, "h - 2.6"], r = 0.3, size = [0, 0, 1.1], colour = [150, 152, 150] }]
-
-[kind.power_tower]
-size = [6.0, 6.0, 30.0]
-material = "prop"
-parts = [
-  { shape = "tube", at = ["-w/2", "-d/2", 0], path = [["-w/8", "-d/8", "h"]], r = 0.12, sides = 4, colour = [150, 152, 150] },
-  { shape = "tube", at = ["w/2", "-d/2", 0], path = [["w/8", "-d/8", "h"]], r = 0.12, sides = 4, colour = [150, 152, 150] },
-  { shape = "tube", at = ["-w/2", "d/2", 0], path = [["-w/8", "d/8", "h"]], r = 0.12, sides = 4, colour = [150, 152, 150] },
-  { shape = "tube", at = ["w/2", "d/2", 0], path = [["w/8", "d/8", "h"]], r = 0.12, sides = 4, colour = [150, 152, 150] },
-  { shape = "tube", at = ["-w*0.44", "-d*0.44", "h*0.16"], path = [["w*0.33", "-d*0.33", "h*0.44"], ["-w*0.23", "-d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
-  { shape = "tube", at = ["w*0.44", "-d*0.44", "h*0.16"], path = [["-w*0.33", "-d*0.33", "h*0.44"], ["w*0.23", "-d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
-  { shape = "tube", at = ["-w*0.44", "d*0.44", "h*0.16"], path = [["w*0.33", "d*0.33", "h*0.44"], ["-w*0.23", "d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
-  { shape = "tube", at = ["w*0.44", "d*0.44", "h*0.16"], path = [["-w*0.33", "d*0.33", "h*0.44"], ["w*0.23", "d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
-  { shape = "tube", at = ["-w*0.44", "-d*0.44", "h*0.16"], path = [["-w*0.33", "d*0.33", "h*0.44"], ["-w*0.23", "-d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
-  { shape = "tube", at = ["w*0.44", "-d*0.44", "h*0.16"], path = [["w*0.33", "d*0.33", "h*0.44"], ["w*0.23", "-d*0.23", "h*0.70"]], r = 0.055, sides = 4, colour = [142, 146, 148] },
-  { shape = "tube", at = ["-w*0.33", "-d*0.33", "h*0.44"], path = [["w*0.33", "-d*0.33", "h*0.44"], ["w*0.33", "d*0.33", "h*0.44"], ["-w*0.33", "d*0.33", "h*0.44"], ["-w*0.33", "-d*0.33", "h*0.44"]], r = 0.055, sides = 4, colour = [146, 148, 148] },
-  { shape = "box", at = [0, 0, "h * 0.7"], size = ["w * 1.65", 0.34, 0.38], colour = [150, 152, 150] },
-  { shape = "box", at = [0, 0, "h * 0.85"], size = ["w * 1.25", 0.34, 0.38], colour = [150, 152, 150] },
-  { shape = "tube", at = ["-w*0.80", 0, "h*0.70"], path = [["-w*0.20", 0, "h*0.77"]], r = 0.06, sides = 4, colour = [146, 148, 148] },
-  { shape = "tube", at = ["w*0.80", 0, "h*0.70"], path = [["w*0.20", 0, "h*0.77"]], r = 0.06, sides = 4, colour = [146, 148, 148] },
-  { shape = "tube", at = ["-w*0.60", 0, "h*0.85"], path = [["-w*0.15", 0, "h*0.92"]], r = 0.06, sides = 4, colour = [146, 148, 148] },
-  { shape = "tube", at = ["w*0.60", 0, "h*0.85"], path = [["w*0.15", 0, "h*0.92"]], r = 0.06, sides = 4, colour = [146, 148, 148] },
-  { shape = "post", at = ["-w*0.78", 0, "h*0.70 - 1.1"], r = 0.09, size = [0, 0, 1.1], colour = [190, 198, 200] },
-  { shape = "post", at = ["w*0.78", 0, "h*0.70 - 1.1"], r = 0.09, size = [0, 0, 1.1], colour = [190, 198, 200] },
-  { shape = "post", at = ["-w*0.58", 0, "h*0.85 - 1.1"], r = 0.09, size = [0, 0, 1.1], colour = [190, 198, 200] },
-  { shape = "post", at = ["w*0.58", 0, "h*0.85 - 1.1"], r = 0.09, size = [0, 0, 1.1], colour = [190, 198, 200] },
-]
-
-[kind.street_lamp]
-size = [0.5, 0.5, 8.0]
-material = "prop"
-parts = [
-  { shape = "post", at = [0, 0, 0], r = 0.11, size = [0, 0, 0.45], colour = [50, 56, 60], tint = true },
-  { shape = "cone", r = 0.08, r1 = 0.05, size = [0, 0, "h"], colour = [56, 62, 66], tint = true },
-  { shape = "box", at = [0, 0.14, "h - 0.04"], size = [0.28, 0.48, 0.10], colour = [56, 62, 66], tint = true },
-  { shape = "box", at = [0, 0.18, "h - 0.055"], size = [0.22, 0.36, 0.02], material = "lamp", colour = [255, 226, 175] },
-]
-[kind.street_lamp.form]
-arm = [
-  { shape = "tube", at = [0, 0, "h - 0.3"], path = [[0, 0.8, "h"], [0, 1.5, "h"]], r = 0.035, colour = [56, 62, 66] },
-  { shape = "box", at = [0, 1.5, "h - 0.12"], size = [0.3, 0.65, 0.12], colour = [56, 62, 66] },
-  { shape = "box", at = [0, 1.5, "h - 0.13"], size = [0.25, 0.5, 0.01], material = "lamp", colour = [255, 226, 175] },
-]
-post_top = [
-  { shape = "cone", at = [0, 0, "h + 0.07"], r = 0.18, r1 = 0.25, size = [0, 0, 0.45], material = "lamp", colour = [255, 226, 175] },
-  { shape = "cone", at = [0, 0, "h + 0.52"], r = 0.27, r1 = 0.02, size = [0, 0, 0.2], colour = [56, 62, 66] },
-]
-gas = [
-  { shape = "post", at = [0, 0, 0], r = 0.13, size = [0, 0, 0.6], colour = [40, 45, 45] },
-  { shape = "cone", at = [0, 0, "h + 0.07"], r = 0.12, r1 = 0.22, size = [0, 0, 0.55], sides = 4, material = "lamp", colour = [255, 214, 150] },
-  { shape = "cone", at = [0, 0, "h + 0.62"], r = 0.26, r1 = 0.03, size = [0, 0, 0.25], sides = 4, colour = [40, 45, 45] },
-]
-
-[kind.traffic_signal]
-size = [0.35, 0.3, 4.0]
-material = "prop"
-vars = { arm = 5.0 }
-parts = [
-  { shape = "post", at = [0, 0, 0], r = 0.10, size = [0, 0, 0.35], colour = [46, 52, 56], tint = true },
-  { shape = "post", r = 0.068, size = [0, 0, "h"], colour = [56, 62, 66], tint = true },
-  { shape = "box", at = [0, 0.06, "h - 0.54"], size = [0.08, 0.12, 0.14], colour = [46, 52, 56] },
-  { shape = "box", at = [0, 0.16, "h - 1.04"], size = [0.34, 0.24, 1.04], colour = [28, 30, 32] },
-  { shape = "box", at = [0, 0.36, "h - 0.09"], size = [0.28, 0.19, 0.025], colour = [26, 28, 30] },
-  { shape = "box", at = [-0.14, 0.34, "h - 0.22"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
-  { shape = "box", at = [0.14, 0.34, "h - 0.22"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
-  { shape = "box", at = [0, 0.36, "h - 0.41"], size = [0.28, 0.19, 0.025], colour = [26, 28, 30] },
-  { shape = "box", at = [-0.14, 0.34, "h - 0.54"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
-  { shape = "box", at = [0.14, 0.34, "h - 0.54"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
-  { shape = "box", at = [0, 0.36, "h - 0.73"], size = [0.28, 0.19, 0.025], colour = [26, 28, 30] },
-  { shape = "box", at = [-0.14, 0.34, "h - 0.86"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
-  { shape = "box", at = [0.14, 0.34, "h - 0.86"], size = [0.022, 0.15, 0.14], colour = [26, 28, 30] },
-  { shape = "disc", at = [0, 0.282, "h - 0.20"], r = 0.115, sides = 14, size = [0, 0.016, 0], material = "window", colour = [58, 16, 14] },
-  { shape = "disc", at = [0, 0.282, "h - 0.52"], r = 0.115, sides = 14, size = [0, 0.016, 0], material = "window", colour = [64, 44, 12] },
-  { shape = "disc", at = [0, 0.282, "h - 0.84"], r = 0.115, sides = 14, size = [0, 0.016, 0], material = "window", colour = [12, 52, 28] },
-  { shape = "disc", at = [0, 0.292, "h - 0.20"], r = 0.112, sides = 14, size = [0, 0.012, 0], material = "signal", colour = [225, 32, 20], when = "phase=red" },
-  { shape = "disc", at = [0, 0.292, "h - 0.84"], r = 0.112, sides = 14, size = [0, 0.012, 0], material = "signal", colour = [14, 195, 96], when = "!phase" },
-  { shape = "disc", at = [0, 0.292, "h - 0.84"], r = 0.112, sides = 14, size = [0, 0.012, 0], material = "signal", colour = [14, 195, 96], when = "phase=green" },
-]
-[kind.traffic_signal.form]
-mast_arm = [
-  { shape = "tube", at = [0, 0, "h - 0.2"], path = [[0, "arm", "h - 0.2"]], r = 0.1, colour = [56, 62, 66] },
-  { shape = "box", at = [0, "arm - 0.3", "h - 1.3"], size = [0.35, 0.25, 1.05], colour = [30, 30, 30] },
+  { shape = "post", r = 0.15, size = [0, 0, 0.22], colour = [96, 98, 100] },
+  { shape = "cone", r = 0.135, r1 = 0.095, size = [0, 0, "h"], material = "prop", colour = [122, 102, 82] },
+  { shape = "cone", at = [0, 0, "h"], r = 0.10, r1 = 0.02, size = [0, 0, 0.08], colour = [86, 88, 92] },
+  { shape = "box", at = [0, 0, "h - 0.90"], size = [2.1, 0.09, 0.10], material = "prop", colour = [86, 76, 66] },
+  { shape = "post", at = [-0.95, 0, "h - 0.80"], r = 0.032, size = [0, 0, 0.08], colour = [205, 210, 214], repeat = { n = 3, step = [0.95, 0, 0] } },
 ]
 
 [kind.sign]
@@ -116,23 +28,7 @@ parts = [
   { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
   { shape = "text", at = [0, 0.04, "h - 0.6"], size = ["w", "d", 0.6], colour = [241, 240, 234], ink = [30, 30, 30] },
 ]
-[kind."sign/variable_message"]
-size = [3.0, 0.4, 5.5]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.15, size = [0, 0, "h"], colour = [150, 152, 150] },
-  { shape = "box", at = [0, 0.3, "h - 1.4"], size = ["w", "d", 1.4], colour = [30, 30, 30] },
-  { shape = "box", at = [0, 0.51, "h - 1.32"], size = ["w - 0.2", 0.02, 1.24], material = "sign", colour = [240, 165, 45] },
-]
-[kind.stop_sign]
-size = [0.75, 0.02, 2.2]
-material = "frame"
-parts = [
-  { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
-  { shape = "plate", at = [0, 0.04, "h - w"], size = ["w", "d", "w"], sides = 8, start = 0.0625, colour = [241, 240, 234] },
-  { shape = "plate", at = [0, 0.046, "h - w * 0.96"], size = ["w * 0.92", "d * 0.5", "w * 0.92"], sides = 8, start = 0.0625, colour = [187, 30, 16] },
-  { shape = "text", at = [0, 0.052, "h - w * 0.67"], size = ["w * 0.72", 0.0, "w * 0.34"], text = "STOP", colour = [187, 30, 16], ink = [241, 240, 234] },
-]
+
 [kind.barrier_post]
 size = [0.16, 0.16, 0.95]
 material = "prop"
@@ -142,14 +38,7 @@ parts = [
   { shape = "post", at = [0, 0, "h - 0.22"], r = 0.068, size = [0, 0, 0.08], material = "frame", colour = [235, 234, 228] },
   { shape = "blob", at = [0, 0, "h - 0.07"], r = 0.065, size = [0, 0, 0.07], colour = [74, 80, 86], tint = true },
 ]
-[kind.yield_sign]
-size = [0.9, 0.02, 2.2]
-material = "frame"
-parts = [
-  { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
-  { shape = "plate", at = [0, 0.04, "h - w"], size = ["w * 1.15", "d", "w * 1.15"], sides = 3, start = 0.75, colour = [187, 30, 16] },
-  { shape = "plate", at = [0, 0.05, "h - w * 0.82"], size = ["w * 0.75", "d", "w * 0.75"], sides = 3, start = 0.75, colour = [241, 240, 234] },
-]
+
 [kind.no_entry_sign]
 size = [0.6, 0.02, 2.2]
 material = "frame"
@@ -158,17 +47,7 @@ parts = [
   { shape = "disc", at = [0, 0.04, "h - w/2"], r = "w/2", sides = 16, size = [0, "d", 0], colour = [187, 30, 16] },
   { shape = "box", at = [0, 0.055, "h - w/2 - 0.05"], size = ["w * 0.7", 0.005, 0.1], colour = [241, 240, 234] },
 ]
-[kind.speed_limit_sign]
-size = [0.6, 0.02, 2.2]
-material = "frame"
-parts = [
-  { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
-  { shape = "text", at = [0, 0.04, "h - 0.75"], size = ["w", "d", 0.75], colour = [241, 240, 234], ink = [30, 30, 30] },
-]
-[kind.speed_limit_sign.form]
-disc = [
-  { shape = "disc", at = [0, 0.03, "h - w/2"], r = "w/2", sides = 16, size = [0, "d", 0], colour = [187, 30, 16] },
-]
+
 [kind.one_way_sign]
 size = [0.9, 0.02, 2.4]
 material = "frame"
@@ -176,6 +55,7 @@ parts = [
   { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
   { shape = "text", at = [0, 0.04, "h - 0.3"], size = ["w", "d", 0.3], colour = [30, 30, 30], ink = [241, 240, 234] },
 ]
+
 [kind.parking_sign]
 size = [0.45, 0.02, 2.2]
 material = "frame"
@@ -183,13 +63,7 @@ parts = [
   { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
   { shape = "text", at = [0, 0.04, "h - 0.6"], size = ["w", "d", 0.6], colour = [241, 240, 234], ink = [187, 30, 16] },
 ]
-[kind.street_name_sign]
-size = [0.9, 0.02, 2.7]
-material = "frame"
-parts = [
-  { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
-  { shape = "text", at = [0, 0.055, "h - 0.2"], size = ["w", "d", 0.2], colour = [0, 131, 81], ink = [241, 240, 234], tint = true, border = 0.05 },
-]
+
 [kind.school_sign]
 size = [0.75, 0.02, 2.2]
 material = "frame"
@@ -197,6 +71,7 @@ parts = [
   { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
   { shape = "plate", at = [0, 0.04, "h - w"], size = ["w", "d", "w"], sides = 4, start = 0.25, colour = [247, 181, 0] },
 ]
+
 [kind.crossing_sign]
 size = [0.75, 0.02, 2.2]
 material = "frame"
@@ -204,6 +79,7 @@ parts = [
   { shape = "post", r = 0.03, size = [0, 0, "h"], material = "prop", colour = [150, 152, 150] },
   { shape = "plate", at = [0, 0.04, "h - w"], size = ["w", "d", "w"], sides = 4, start = 0.25, colour = [247, 181, 0] },
 ]
+
 [kind.warning_sign]
 size = [0.75, 0.02, 2.2]
 material = "frame"
@@ -214,121 +90,6 @@ parts = [
 [kind.warning_sign.form]
 triangle = [{ shape = "plate", at = [0, 0.05, "h - w"], size = ["w * 1.15", "d", "w * 1.15"], sides = 3, start = 0.25, colour = [187, 30, 16] }]
 
-[kind.bus_stop]
-size = [0.45, 0.03, 2.8]
-material = "frame"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "post", at = [0, 0, "-drop"], r = 0.04, size = [0, 0, "h + drop"], material = "prop", colour = [150, 152, 150] },
-  { shape = "box", at = [0, 0.045, "h - 0.62"], size = ["w + 0.04", "d + 0.01", 0.64], material = "prop", colour = [50, 56, 60] },
-  { shape = "text", at = [0, 0.055, "h - 0.60"], size = ["w", "d", 0.60], colour = [0, 91, 140], ink = [241, 240, 234], tint = true },
-  { shape = "box", at = [0, -1.5, 2.42], size = [4.1, 1.6, 0.11], material = "prop", colour = [52, 58, 64], when = "shelter=yes" },
-  { shape = "box", at = [0, -1.5, 2.53], size = [4.0, 1.5, 0.03], material = "roof/metal", colour = [88, 94, 100], when = "shelter=yes" },
-  { shape = "box", at = [0, -2.2, 0.14], size = [3.96, 0.025, 2.26], material = "glass/clear", colour = [85, 110, 124], when = "shelter=yes" },
-  { shape = "box", at = [-1.98, -1.5, 0.14], size = [0.025, 1.32, 2.26], material = "glass/clear", colour = [85, 110, 124], when = "shelter=yes" },
-  { shape = "box", at = [1.98, -1.5, 0.14], size = [0.025, 1.32, 2.26], material = "glass/clear", colour = [85, 110, 124], when = "shelter=yes" },
-  { shape = "post", at = [-1.98, -2.2, "-drop"], r = 0.045, size = [0, 0, "2.42 + drop"], material = "prop", colour = [52, 58, 64], repeat = { n = 4, step = [1.32, 0, 0] }, when = "shelter=yes" },
-  { shape = "post", at = [-1.98, -0.84, "-drop"], r = 0.042, size = [0, 0, "2.42 + drop"], material = "prop", colour = [52, 58, 64], repeat = { n = 2, step = [3.96, 0, 0] }, when = "shelter=yes" },
-  { shape = "box", at = [0, -2.2, 0.12], size = [4.0, 0.05, 0.05], material = "prop", colour = [52, 58, 64], when = "shelter=yes" },
-  { shape = "box", at = [0, -2.2, 2.38], size = [4.0, 0.05, 0.05], material = "prop", colour = [52, 58, 64], when = "shelter=yes" },
-  { shape = "box", at = [0, -1.92, 0.45], size = [2.1, 0.36, 0.055], material = "wall/wood", colour = [145, 112, 78], when = "bench=yes" },
-  { shape = "box", at = [0, -2.08, 0.56], size = [2.1, 0.04, 0.18], material = "wall/wood", colour = [145, 112, 78], when = "bench=yes" },
-  { shape = "box", at = [-0.82, -1.92, "-drop"], size = [0.06, 0.32, "0.45 + drop"], material = "prop", colour = [52, 58, 64], repeat = { n = 2, step = [1.64, 0, 0] }, when = "bench=yes" },
-]
-
-[kind.billboard]
-size = [4.0, 0.3, 6.0]
-material = "prop"
-parts = [
-  { shape = "post", at = ["-w/4", -0.1, 0], r = 0.12, size = [0, 0, "h - 3"], colour = [150, 152, 150], repeat = { n = 2, step = ["w/2", 0, 0] } },
-  { shape = "box", at = [0, 0, "h - 3"], size = ["w", "d", 3], material = "sign", colour = [128, 128, 128], tint = true },
-]
-[kind."billboard/billboard"]
-size = [4.0, 0.3, 6.0]
-material = "prop"
-parts = [
-  { shape = "post", at = ["-w/4", -0.1, 0], r = 0.12, size = [0, 0, "h - 3"], colour = [150, 152, 150], repeat = { n = 2, step = ["w/2", 0, 0] } },
-  { shape = "box", at = [0, 0, "h - 3"], size = ["w", "d", 3], material = "sign", colour = [128, 128, 128], tint = true },
-]
-[kind."furniture/poster_box"]
-size = [1.3, 0.3, 2.6]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = [0.5, 0.2, 0.6], colour = [56, 62, 66] },
-  { shape = "box", at = [0, 0, 0.6], size = ["w", "d", "h - 0.6"], colour = [56, 62, 66] },
-  { shape = "box", at = [0, 0, 0.75], size = [1.2, "d + 0.02", 1.76], material = "sign", colour = [220, 220, 215] },
-]
-[kind."furniture/column"]
-size = [1.2, 1.2, 3.6]
-material = "prop"
-parts = [
-  { shape = "post", r = "w/2", size = [0, 0, "h - 0.6"], sides = 16, material = "sign", colour = [220, 215, 200] },
-  { shape = "cone", at = [0, 0, "h - 0.6"], r = "w/2 + 0.08", r1 = 0.05, size = [0, 0, 0.6], sides = 16, colour = [0, 100, 70], tint = true },
-]
-[kind."furniture/board"]
-size = [1.2, 0.08, 1.9]
-material = "frame"
-parts = [
-  { shape = "post", at = ["-w/2", 0, 0], r = 0.04, size = [0, 0, "h"], material = "prop", colour = [56, 62, 66], repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "text", at = [0, 0, "h - 0.9"], size = ["w", "d", 0.9], colour = [241, 240, 234], ink = [30, 30, 30] },
-]
-[kind.information_board]
-size = [1.2, 0.08, 1.9]
-material = "frame"
-parts = [
-  { shape = "post", at = ["-w/2", 0, 0], r = 0.04, size = [0, 0, "h"], material = "prop", colour = [56, 62, 66], repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "text", at = [0, 0, "h - 0.9"], size = ["w", "d", 0.9], colour = [241, 240, 234], ink = [30, 30, 30] },
-]
-[kind.guidepost]
-size = [0.6, 0.03, 2.4]
-material = "frame"
-parts = [
-  { shape = "post", r = 0.05, size = [0, 0, "h"], material = "prop", colour = [140, 105, 70] },
-  { shape = "text", at = [0, 0.06, "h - 0.4"], size = ["w", "d", 0.15], colour = [241, 240, 234], ink = [30, 30, 30] },
-]
-[kind."furniture/milestone"]
-size = [0.4, 0.25, 0.6]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [175, 170, 160] }]
-
-[kind.fire_hydrant]
-size = [0.3, 0.3, 0.8]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.13, size = [0, 0, "h * 0.82"], colour = [128, 128, 128], tint = true },
-  { shape = "blob", at = [0, 0, "h * 0.8"], r = 0.13, size = [0, 0, "h * 0.2"], colour = [128, 128, 128], tint = true },
-  { shape = "tube", at = [-0.12, 0, "h * 0.6"], path = [[-0.22, 0, "h * 0.6"]], r = 0.045, colour = [128, 128, 128], tint = true },
-  { shape = "tube", at = [0.12, 0, "h * 0.6"], path = [[0.22, 0, "h * 0.6"]], r = 0.045, colour = [128, 128, 128], tint = true },
-  { shape = "tube", at = [0, 0.1, "h * 0.5"], path = [[0, 0.24, "h * 0.5"]], r = 0.07, colour = [128, 128, 128], tint = true },
-]
-
-[kind.bollard]
-size = [0.15, 0.15, 1.0]
-material = "prop"
-parts = [
-  { shape = "post", r = "w/2", size = [0, 0, "h"], colour = [128, 128, 128], tint = true },
-  { shape = "blob", at = [0, 0, "h - 0.04"], r = "w/2", size = [0, 0, 0.08], colour = [128, 128, 128], tint = true },
-]
-
-[kind.bench]
-size = [1.8, 0.6, 0.85]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, -0.10, 0.42], size = ["w", 0.12, 0.04], material = "deck", colour = [142, 104, 68], tint = true, repeat = { n = 3, step = [0, 0.145, 0] } },
-  { shape = "box", at = [0, -0.22, 0.56], size = ["w", 0.035, 0.11], material = "deck", colour = [142, 104, 68], tint = true, repeat = { n = 2, step = [0, 0, 0.14] } },
-  { shape = "box", at = ["-w/2 + 0.12", -0.02, 0], size = [0.055, 0.52, 0.42], colour = [46, 52, 56], repeat = { n = 2, step = ["w - 0.24", 0, 0] } },
-  { shape = "box", at = ["-w/2 + 0.12", -0.23, 0.42], size = [0.045, 0.05, "h - 0.42"], colour = [46, 52, 56], repeat = { n = 2, step = ["w - 0.24", 0, 0] } },
-  { shape = "box", at = ["-w/2 + 0.04", 0.0, 0.58], size = [0.045, 0.46, 0.035], colour = [46, 52, 56], repeat = { n = 2, step = ["w - 0.08", 0, 0] } },
-]
-[kind."furniture/picnic_table"]
-size = [1.8, 1.6, 0.76]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, "h - 0.05"], size = ["w", 0.75, 0.05], colour = [140, 105, 70] },
-  { shape = "box", at = [0, -0.6, 0.42], size = ["w", 0.3, 0.04], colour = [140, 105, 70], repeat = { n = 2, step = [0, 1.2, 0] } },
-  { shape = "box", at = ["-w/2 + 0.2", 0, 0], size = [0.08, "d", 0.08], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.4", 0, 0] } },
-  { shape = "box", at = ["-w/2 + 0.2", 0, 0], size = [0.08, 0.08, "h - 0.05"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.4", 0, 0] } },
-]
 [kind.furniture]
 size = [1.5, 0.55, 0.8]
 material = "prop"
@@ -337,244 +98,12 @@ parts = [
   { shape = "box", at = [0, "-d/2 + 0.04", 0.49], size = ["w", 0.05, "h - 0.49"], colour = [140, 105, 70], tint = true },
   { shape = "box", at = ["-w/2 + 0.14", 0, 0], size = [0.07, "d - 0.08", 0.44], colour = [56, 62, 66], repeat = { n = 2, step = ["w - 0.28", 0, 0] } },
 ]
-[kind.charging_station]
-size = [0.38, 0.26, 1.35]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w + 0.06", "d + 0.06", 0.08], material = "concrete", colour = [168, 166, 160] },
-  { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h - 0.14"], colour = [54, 60, 66], tint = true },
-  { shape = "box", at = [0, 0, "h - 0.06"], size = ["w + 0.02", "d + 0.02", 0.06], colour = [175, 180, 184] },
-  { shape = "box", at = [0, "d/2 + 0.005", "h * 0.62"], size = ["w * 0.62", 0.01, "h * 0.2"], colour = [22, 26, 30] },
-  { shape = "box", at = [0, "d/2 + 0.008", "h * 0.86"], size = ["w * 0.65", 0.012, 0.045], material = "signal", colour = [32, 195, 110] },
-]
-[kind.trash_can]
-size = [0.5, 0.5, 1.0]
-material = "prop"
-parts = [
-  { shape = "post", r = "w/2 + 0.02", size = [0, 0, 0.08], sides = 12, colour = [52, 56, 60] },
-  { shape = "post", at = [0, 0, 0.08], r = "w/2", size = [0, 0, "h - 0.30"], sides = 12, colour = [96, 104, 100], tint = true },
-  { shape = "post", at = [0, 0, "h - 0.22"], r = "w/2 - 0.03", size = [0, 0, 0.12], sides = 12, colour = [28, 30, 32] },
-  { shape = "box", at = ["-w/2 + 0.04", 0, "h - 0.22"], size = [0.04, 0.06, 0.14], colour = [52, 56, 60], repeat = { n = 2, step = ["w - 0.08", 0, 0] } },
-  { shape = "cone", at = [0, 0, "h - 0.10"], r = "w/2 + 0.03", r1 = "w/3", size = [0, 0, 0.10], sides = 12, colour = [52, 56, 60] },
-]
-[kind.wheelie_bin]
-size = [0.58, 0.74, 1.07]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0.05], size = ["w", "d", "h - 0.1"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, 0.03, "h - 0.05"], size = ["w + 0.03", "d + 0.06", 0.05], colour = [128, 128, 128], tint = true, when = "!open" },
-  { shape = "disc", at = ["-w/2", "-d/2 + 0.1", 0.1], r = 0.1, axis = "x", size = [0.05, 0, 0], colour = [30, 30, 30], repeat = { n = 2, step = ["w", 0, 0] } },
-]
-[kind.wheelie_bin.form]
-open = [{ shape = "box", at = [0, "-d/2 - 0.03", "h - 0.05"], size = ["w + 0.03", 0.05, "d + 0.06"], colour = [128, 128, 128], tint = true }]
-[kind.dumpster]
-size = [1.37, 1.07, 1.33]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0.15], size = ["w", "d", "h - 0.2"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, 0, "h - 0.05"], size = ["w + 0.04", "d + 0.04", 0.05], colour = [56, 62, 66], when = "!open" },
-  { shape = "post", at = ["-w/2 + 0.12", "-d/2 + 0.12", 0], r = 0.06, size = [0, 0, 0.15], colour = [30, 30, 30], repeat = { n = 2, step = ["w - 0.24", 0, 0] } },
-  { shape = "post", at = ["-w/2 + 0.12", "d/2 - 0.12", 0], r = 0.06, size = [0, 0, 0.15], colour = [30, 30, 30], repeat = { n = 2, step = ["w - 0.24", 0, 0] } },
-]
-[kind.dumpster.form]
-open = [{ shape = "box", at = [0, "-d/2 - 0.03", "h - 0.05"], size = ["w + 0.04", 0.05, "d + 0.04"], colour = [56, 62, 66] }]
-[kind."furniture/recycling"]
-size = [1.5, 1.5, 1.6]
-material = "prop"
-parts = [
-  { shape = "blob", r = "w/2", size = [0, 0, "h * 2"], sides = 12, colour = [128, 128, 128], tint = true },
-  { shape = "post", at = [0, 0, 0], r = "w/2", size = [0, 0, 0.02], sides = 12, colour = [128, 128, 128], tint = true },
-]
-[kind.recycling]
-size = [1.5, 1.5, 1.6]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w + 0.04", "d + 0.04", 0.12], colour = [56, 60, 64] },
-  { shape = "box", at = [0, 0, 0.12], size = ["w", "d", "h - 0.42"], colour = [88, 118, 96], tint = true },
-  { shape = "profile", at = [0, 0, "h - 0.30"], size = ["w", "d", 0.30], profile = [[-0.5, 0.0], [0.5, 0.0], [0.36, 1.0], [-0.36, 1.0]], colour = [64, 72, 74] },
-  { shape = "box", at = [0, "d/2 + 0.01", "h - 0.54"], size = ["w * 0.46", 0.03, 0.18], colour = [26, 28, 30] },
-  { shape = "box", at = [0, "d/2 + 0.02", "h - 0.35"], size = ["w * 0.52", 0.05, 0.04], colour = [52, 56, 60] },
-]
-[kind.underground_container]
-size = [1.6, 1.6, 1.1]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", 0.03], colour = [150, 152, 150] },
-  { shape = "post", r = 0.3, size = [0, 0, "h"], colour = [128, 128, 128], tint = true },
-]
+
 [kind.grit_bin]
 size = [0.9, 0.6, 0.8]
 material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
-[kind.mailbox]
-size = [0.42, 0.32, 1.25]
-material = "prop"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "post", at = [0, 0, "-drop"], r = 0.035, size = [0, 0, "h * 0.56 + drop"], colour = [70, 74, 78] },
-  { shape = "box", at = [0, 0, "h * 0.52"], size = ["w", "d", "h * 0.44"], colour = [78, 86, 92], tint = true },
-  { shape = "box", at = [0, 0.015, "h * 0.96"], size = ["w + 0.04", "d + 0.05", 0.04], colour = [58, 64, 68] },
-  { shape = "box", at = [0, "d/2 + 0.012", "h * 0.84"], size = ["w * 0.68", 0.02, 0.045], colour = [24, 24, 26] },
-  { shape = "box", at = [0, "d/2 + 0.008", "h * 0.72"], size = ["w * 0.42", 0.012, 0.06], material = "frame", colour = [228, 226, 220] },
-]
-[kind.mailbox.form]
-pillar = [{ shape = "blob", at = [0, 0, "h - 0.15"], r = "w/2", size = [0, 0, 0.3], colour = [128, 128, 128], tint = true }]
-[kind.cctv]
-size = [0.12, 0.5, 5.0]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0.1, "h - 0.1"], size = [0.04, 0.2, 0.04], colour = [200, 200, 200] },
-  { shape = "box", at = [0, 0.3, "h - 0.14"], size = ["w", 0.3, "w"], colour = [225, 225, 225] },
-]
-[kind.post_box]
-size = [0.5, 0.5, 1.6]
-material = "prop"
-parts = [
-  { shape = "post", r = "w/2", size = [0, 0, "h - 0.15"], sides = 12, colour = [128, 128, 128], tint = true },
-  { shape = "blob", at = [0, 0, "h - 0.3"], r = "w/2 + 0.02", size = [0, 0, 0.3], sides = 12, colour = [128, 128, 128], tint = true },
-]
-[kind.rural_mailbox]
-size = [0.2, 0.5, 1.28]
-material = "prop"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "box", at = [0, -0.04, "-drop"], size = [0.095, 0.095, "h - 0.22 + drop"], colour = [136, 102, 68] },
-  { shape = "box", at = [0, 0.04, "h - 0.25"], size = [0.095, 0.34, 0.055], colour = [136, 102, 68] },
-  { shape = "box", at = [0, 0.04, "h - 0.20"], size = ["w", "d", 0.13], colour = [48, 52, 56], tint = true },
-  { shape = "box", at = [0, 0.04, "h - 0.07"], size = ["w * 0.84", "d", 0.05], colour = [48, 52, 56], tint = true },
-  { shape = "box", at = [0, 0.04, "h - 0.02"], size = ["w * 0.56", "d", 0.025], colour = [48, 52, 56], tint = true },
-  { shape = "box", at = [0, "0.04 + d/2 + 0.008", "h - 0.20"], size = ["w + 0.01", 0.016, 0.18], colour = [38, 42, 46] },
-  { shape = "box", at = [0, "0.04 + d/2 + 0.02", "h - 0.055"], size = [0.032, 0.016, 0.024], colour = [185, 188, 190] },
-  { shape = "box", at = ["w/2 + 0.01", 0.10, "h - 0.14"], size = [0.012, 0.02, 0.12], colour = [192, 42, 34] },
-  { shape = "box", at = ["w/2 + 0.01", 0.13, "h - 0.045"], size = [0.012, 0.065, 0.042], colour = [192, 42, 34] },
-]
-[kind.telephone]
-size = [0.9, 0.9, 2.5]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", 0.1], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, 0, 0.1], size = ["w - 0.05", "d - 0.05", "h - 0.3"], material = "glass/clear", colour = [170, 195, 205] },
-  { shape = "box", at = [0, 0, "h - 0.2"], size = ["w", "d", 0.2], colour = [128, 128, 128], tint = true },
-]
-[kind.bicycle_parking]
-size = [1.0, 0.05, 0.75]
-material = "prop"
-vars = { capacity = 2 }
-parts = [
-  { shape = "tube", at = ["-w/2", 0, 0], path = [["-w/2", 0, "h - 0.15"], ["-w/2 + 0.15", 0, "h"], ["w/2 - 0.15", 0, "h"], ["w/2", 0, "h - 0.15"], ["w/2", 0, 0]], r = 0.024, sides = 6, colour = [150, 152, 150], repeat = { n = "max(floor(capacity / 2), 1)", step = [0, 1.0, 0] } },
-]
-[kind.cycle_barrier]
-size = [1.5, 1.5, 1.0]
-material = "prop"
-parts = [
-  { shape = "tube", at = ["-w/2", "-d/2", 0], path = [["-w/2", "-d/2", "h"], [0.25, "-d/2", "h"], [0.25, "-d/2", 0]], r = 0.03, colour = [150, 152, 150] },
-  { shape = "tube", at = ["w/2", "d/2", 0], path = [["w/2", "d/2", "h"], [-0.25, "d/2", "h"], [-0.25, "d/2", 0]], r = 0.03, colour = [150, 152, 150] },
-]
-[kind.lift_gate]
-size = [4.0, 0.3, 1.0]
-material = "prop"
-parts = [
-  { shape = "box", at = ["-w/2", 0, 0], size = [0.3, 0.3, "h"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0.15, 0, "h - 0.1"], size = ["w - 0.3", 0.08, 0.08], colour = [241, 240, 234] },
-]
-[kind.kissing_gate]
-size = [1.5, 1.2, 1.1]
-material = "prop"
-parts = [
-  { shape = "post", at = ["-w/2", 0, 0], r = 0.06, size = [0, 0, "h + 0.1"], sides = 4, colour = [140, 105, 70], repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "box", at = [0, "-d/2", "h * 0.5"], size = ["w", 0.05, 0.1], colour = [140, 105, 70], repeat = { n = 2, step = [0, 0, "h * 0.45"] } },
-]
-[kind.field_gate]
-size = [3.6, 0.1, 1.1]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0.15], size = ["w", 0.06, 0.08], colour = [140, 105, 70], repeat = { n = 5, step = [0, 0, "(h - 0.25) / 4"] } },
-  { shape = "post", at = ["-w/2", 0, 0], r = 0.08, size = [0, 0, "h + 0.1"], sides = 4, colour = [140, 105, 70], repeat = { n = 2, step = ["w", 0, 0] } },
-]
-[kind.cabinet]
-size = [0.8, 0.4, 1.2]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", 0.1], colour = [180, 178, 170] },
-  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [128, 128, 128], tint = true },
-]
-[kind."cabinet/street_cabinet"]
-size = [0.8, 0.4, 1.2]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", 0.1], colour = [180, 178, 170] },
-  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [128, 128, 128], tint = true },
-]
-[kind.transformer]
-size = [1.8, 1.6, 1.5]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w + 0.2", "d + 0.2", 0.1], colour = [180, 178, 170] },
-  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [128, 128, 128], tint = true },
-]
-[kind.telecom_mast]
-size = [2.0, 2.0, 20.0]
-material = "prop"
-parts = [
-  { shape = "cone", r = 0.4, r1 = 0.25, size = [0, 0, "h"], colour = [150, 152, 150] },
-  { shape = "box", at = [0, 0, "h - 2.5"], size = ["w", "d", 2.0], colour = [150, 152, 150] },
-]
-[kind."furniture/surveillance"]
-size = [0.15, 0.35, 4.0]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0.05, "h - 0.15"], size = [0.05, 0.25, 0.05], colour = [56, 62, 66] },
-  { shape = "box", at = [0, 0.2, "h - 0.25"], size = ["w", 0.3, 0.12], colour = [220, 220, 215] },
-]
-[kind."furniture/vending_machine"]
-size = [0.9, 0.8, 1.83]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", 0.08], colour = [42, 46, 50] },
-  { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h - 0.08"], colour = [68, 74, 82], tint = true },
-  { shape = "box", at = [-0.08, "d/2 + 0.005", 0.58], size = ["w * 0.62", 0.012, 1.05], material = "sign", colour = [205, 222, 232] },
-  { shape = "box", at = ["w * 0.32", "d/2 + 0.008", 0.92], size = ["w * 0.18", 0.016, 0.38], colour = [32, 36, 40] },
-  { shape = "box", at = [-0.08, "d/2 + 0.008", 0.22], size = ["w * 0.58", 0.02, 0.24], colour = [24, 26, 28] },
-]
-[kind."furniture/atm"]
-size = [0.7, 0.8, 1.6]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, "d/2", 1.1], size = ["w * 0.6", 0.01, 0.3], material = "window", colour = [40, 60, 70] },
-]
-[kind."furniture/parcel_locker"]
-size = [2.0, 0.6, 2.0]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = ["-w/2 + 0.2", "d/2", 0.1], size = [0.02, 0.01, "h - 0.2"], colour = [56, 62, 66], repeat = { n = "floor(w / 0.4)", step = [0.4, 0, 0] } },
-]
-[kind.ticket_machine]
-size = [0.4, 0.3, 1.6]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
-[kind.parking_meter]
-size = [0.3, 0.25, 1.4]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.04, size = [0, 0, "h - 0.4"], colour = [56, 62, 66] },
-  { shape = "box", at = [0, 0, "h - 0.4"], size = ["w", "d", 0.4], colour = [128, 128, 128], tint = true },
-]
-[kind.ev_charger]
-size = [0.5, 0.3, 1.5]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
-[kind."furniture/drinking_water"]
-size = [0.35, 0.35, 0.95]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.15, size = [0, 0, 0.10], sides = 12, colour = [64, 70, 74] },
-  { shape = "cone", at = [0, 0, 0.10], r = 0.11, r1 = 0.09, size = [0, 0, "h - 0.22"], sides = 12, colour = [78, 86, 88], tint = true },
-  { shape = "cone", at = [0, 0, "h - 0.12"], r = 0.11, r1 = "w/2", size = [0, 0, 0.10], sides = 12, colour = [165, 170, 172] },
-  { shape = "post", at = [0, 0, "h - 0.02"], r = "w/2 - 0.03", size = [0, 0, 0.01], sides = 12, colour = [48, 56, 62] },
-  { shape = "tube", at = [0, -0.09, "h - 0.02"], path = [[0, -0.09, "h + 0.08"], [0, -0.02, "h + 0.10"]], r = 0.012, colour = [195, 200, 204] },
-]
+
 [kind.bridge_pier]
 size = [1.6, 1.0, 5.0]
 material = "bridge"
@@ -584,54 +113,7 @@ parts = [
   { shape = "box", at = [0, 0, 0.45], size = ["w", "d", "h - 0.95"], colour = [168, 166, 160], tint = true },
   { shape = "box", at = [0, 0, "h - 0.50"], size = ["w + 0.35", "d + 0.20", 0.50], colour = [158, 156, 150] },
 ]
-[kind."furniture/fountain"]
-size = [3.0, 3.0, 2.0]
-material = "wall/stone"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "post", at = [0, 0, "-drop"], r = "w/2", size = [0, 0, "0.5 + drop"], sides = 16, colour = [175, 170, 160] },
-  { shape = "post", at = [0, 0, 0.5], r = "w/2 - 0.18", size = [0, 0, 0.015], sides = 16, material = "water", colour = [70, 110, 140] },
-  { shape = "cone", at = [0, 0, 0.5], r = 0.28, r1 = 0.18, size = [0, 0, "max(h - 0.5, 0.3)"], sides = 12, colour = [175, 170, 160] },
-  { shape = "cone", at = [0, 0, "max(h * 0.65, 0.75)"], r = 0.22, r1 = "min(w * 0.28, 0.65)", size = [0, 0, 0.14], sides = 12, colour = [182, 178, 168] },
-]
-[kind.fountain]
-size = [3.0, 3.0, 1.5]
-material = "wall/stone"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "post", at = [0, 0, "-drop"], r = "w/2", size = [0, 0, "0.48 + drop"], sides = 16, colour = [175, 170, 160] },
-  { shape = "post", at = [0, 0, 0.48], r = "w/2 - 0.18", size = [0, 0, 0.015], sides = 16, material = "water", colour = [70, 110, 140] },
-  { shape = "cone", at = [0, 0, 0.48], r = 0.26, r1 = 0.16, size = [0, 0, "max(h - 0.48, 0.35)"], sides = 12, colour = [175, 170, 160] },
-  { shape = "cone", at = [0, 0, "max(h * 0.68, 0.72)"], r = 0.20, r1 = "min(w * 0.26, 0.6)", size = [0, 0, 0.14], sides = 12, colour = [184, 180, 172] },
-]
-[kind.shelter]
-size = [3.6, 2.4, 2.6]
-material = "prop"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "box", at = [0, 0, "-drop"], size = ["w + 0.16", "d + 0.16", "0.08 + drop"], material = "concrete", colour = [165, 163, 156] },
-  { shape = "post", at = ["-w/2 + 0.14", "-d/2 + 0.14", 0.08], r = 0.055, size = [0, 0, "h * 0.82 - 0.08"], colour = [64, 70, 74], tint = true, repeat = { n = 2, step = ["w - 0.28", 0, 0] } },
-  { shape = "post", at = ["-w/2 + 0.14", "d/2 - 0.14", 0.08], r = 0.055, size = [0, 0, "h * 0.82 - 0.08"], colour = [64, 70, 74], tint = true, repeat = { n = 2, step = ["w - 0.28", 0, 0] } },
-  { shape = "profile", at = [0, 0, "h * 0.80"], size = ["w + 0.36", "d + 0.36", "h * 0.22"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], material = "roof/asphalt", colour = [78, 82, 86] },
-  { shape = "box", at = [0, "-d/2 + 0.42", 0.48], size = ["w * 0.65", 0.42, 0.05], material = "deck", colour = [142, 108, 74] },
-  { shape = "box", at = ["-w * 0.24", "-d/2 + 0.42", 0.08], size = [0.06, 0.36, 0.40], colour = [64, 70, 74], repeat = { n = 2, step = ["w * 0.48", 0, 0] } },
-]
-[kind.water_tap]
-size = [0.2, 0.2, 1.0]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.06, size = [0, 0, "h"], colour = [128, 128, 128], tint = true },
-  { shape = "tube", at = [0, 0, "h - 0.1"], path = [[0, 0.15, "h - 0.1"], [0, 0.15, "h - 0.2"]], r = 0.02, colour = [150, 152, 150] },
-]
-[kind."furniture/flagpole"]
-size = [1.5, 0.02, 8.0]
-material = "prop"
-parts = [
-  { shape = "cone", r = 0.06, r1 = 0.035, size = [0, 0, "h"], colour = [220, 220, 215] },
-  { shape = "blob", at = [0, 0, "h"], r = 0.06, size = [0, 0, 0.12], colour = [200, 170, 60] },
-]
-[kind."furniture/flagpole".form]
-flag = [{ shape = "box", at = ["-w/2 - 0.05", 0, "h - 1.1"], size = ["w", "d", 1.0], material = "fabric", colour = [128, 128, 128], tint = true }]
+
 [kind.flagpole]
 size = [1.5, 0.02, 8.0]
 material = "prop"
@@ -639,6 +121,7 @@ parts = [
   { shape = "cone", r = 0.06, r1 = 0.035, size = [0, 0, "h"], colour = [220, 220, 215] },
   { shape = "blob", at = [0, 0, "h"], r = 0.06, size = [0, 0, 0.12], colour = [200, 170, 60] },
 ]
+
 [kind.artwork]
 size = [1.0, 1.0, 2.5]
 material = "prop"
@@ -646,13 +129,7 @@ parts = [
   { shape = "box", size = ["w", "d", 1.0], colour = [175, 170, 160] },
   { shape = "box", at = [0, 0, 1.0], size = ["w * 0.6", "d * 0.6", "h - 1"], colour = [128, 128, 128], tint = true },
 ]
-[kind.memorial]
-size = [0.8, 0.3, 1.2]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", "h"], colour = [150, 148, 142] },
-  { shape = "text", at = [0, "d/2", "h * 0.3"], size = ["w * 0.8", 0.0, "h * 0.5"], colour = [150, 148, 142], ink = [60, 60, 60] },
-]
+
 [kind.defibrillator]
 size = [0.4, 0.2, 1.7]
 material = "prop"
@@ -660,6 +137,7 @@ parts = [
   { shape = "post", r = 0.04, size = [0, 0, "h - 0.5"], colour = [150, 152, 150] },
   { shape = "box", at = [0, 0, "h - 0.5"], size = ["w", "d", 0.5], colour = [0, 131, 81] },
 ]
+
 [kind.speed_hump]
 size = [6.0, 3.7, 0.075]
 material = "asphalt"
@@ -668,6 +146,7 @@ parts = [
   { shape = "box", at = ["-w/4", 0, "h"], size = [0.3, 0.9, 0.005], material = "marking", colour = [235, 235, 230] },
   { shape = "box", at = ["w/4", 0, "h"], size = [0.3, 0.9, 0.005], material = "marking", colour = [235, 235, 230] },
 ]
+
 [kind.speed_table]
 size = [6.0, 6.0, 0.075]
 material = "asphalt"
@@ -675,10 +154,12 @@ parts = [
   { shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 0.0], [-0.3, 1.0], [0.3, 1.0], [0.5, 0.0]], colour = [70, 70, 72] },
   { shape = "box", at = [0, "-d * 0.4", "h"], size = [0.3, 0.9, 0.005], material = "marking", colour = [235, 235, 230] },
 ]
+
 [kind.speed_cushion]
 size = [1.9, 3.0, 0.075]
 material = "asphalt"
 parts = [{ shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 0.0], [-0.35, 1.0], [0.35, 1.0], [0.5, 0.0]], colour = [90, 60, 55] }]
+
 [kind.rumble_strip]
 size = [6.0, 3.0, 0.01]
 material = "asphalt"
@@ -687,105 +168,17 @@ parts = [
   { shape = "box", at = [0, 0, 0], size = ["w", 0.3, "h"], colour = [60, 60, 62] },
   { shape = "box", at = [0, 1.0, 0], size = ["w", 0.3, "h"], colour = [60, 60, 62] },
 ]
+
 [kind.pothole]
 size = [0.6, 0.6, 0.004]
 material = "asphalt"
 parts = [{ shape = "disc", at = [0, 0, 0.002], r = "w/2", axis = "z", sides = 9, size = [0, 0, "h"], colour = [28, 27, 26] }]
-[kind.manhole]
-size = [0.65, 0.65, 0.01]
-material = "prop"
-parts = [{ shape = "disc", at = [0, 0, 0.005], r = "w/2", axis = "z", sides = 16, size = [0, 0, "h"], colour = [60, 60, 60] }]
-[kind.storm_inlet]
-size = [0.75, 0.35, 0.01]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [25, 25, 25] },
-  { shape = "box", at = ["-w/2 + 0.03", 0, "h"], size = [0.03, "d", 0.005], colour = [70, 70, 70], repeat = { n = "floor(w / 0.06)", step = [0.06, 0, 0] } },
-]
-[kind.planter]
-size = [1.2, 0.6, 0.6]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, 0, "h"], size = ["w - 0.1", "d - 0.1", 0.005], colour = [90, 70, 50] },
-]
-[kind.planter.form]
-planted = [{ shape = "blob", at = [0, 0, "h - 0.1"], r = "d/2", size = [0, 0, 0.5], material = "foliage", colour = [70, 125, 45] }]
+
 [kind.toilets]
 size = [2.5, 2.0, 2.6]
 material = "prop"
 parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
-[kind."furniture/elevator"]
-size = [2.0, 2.0, 3.0]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", "h - 0.2"], material = "glass/clear", colour = [170, 195, 205] },
-  { shape = "box", at = [0, 0, "h - 0.2"], size = ["w + 0.1", "d + 0.1", 0.2], colour = [56, 62, 66] },
-]
-[kind."furniture/parking_entrance"]
-size = [0.0, 0.0, 0.0]
-material = "prop"
-parts = []
 
-[kind."furniture/playground"]
-size = [2.0, 2.0, 2.0]
-material = "prop"
-parts = [
-  { shape = "post", at = ["-w/2", "-d/2", 0], r = 0.05, size = [0, 0, "h"], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "post", at = ["-w/2", "d/2", 0], r = 0.05, size = [0, 0, "h"], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "box", at = [0, 0, "h * 0.5"], size = ["w", "d", 0.05], colour = [140, 105, 70] },
-  { shape = "box", at = [0, 0, "h"], size = ["w", "d", 0.05], colour = [128, 128, 128], tint = true },
-]
-[kind.swing]
-size = [3.0, 1.8, 2.4]
-material = "prop"
-parts = [
-  { shape = "tube", at = ["-w/2", "-d/2", 0], path = [["-w/2", 0, "h"], ["-w/2", "d/2", 0]], r = 0.05, colour = [128, 128, 128], tint = true },
-  { shape = "tube", at = ["w/2", "-d/2", 0], path = [["w/2", 0, "h"], ["w/2", "d/2", 0]], r = 0.05, colour = [128, 128, 128], tint = true },
-  { shape = "tube", at = ["-w/2", 0, "h"], path = [["w/2", 0, "h"]], r = 0.05, colour = [128, 128, 128], tint = true },
-  { shape = "tube", at = ["-w/4 - 0.2", 0, "h"], path = [["-w/4 - 0.2", 0, 0.4]], r = 0.01, colour = [150, 152, 150], repeat = { n = 2, step = [0.4, 0, 0] } },
-  { shape = "tube", at = ["w/4 - 0.2", 0, "h"], path = [["w/4 - 0.2", 0, 0.4]], r = 0.01, colour = [150, 152, 150], repeat = { n = 2, step = [0.4, 0, 0] } },
-  { shape = "box", at = ["-w/4", 0, 0.38], size = [0.45, 0.18, 0.03], colour = [30, 30, 30], repeat = { n = 2, step = ["w/2", 0, 0] } },
-]
-[kind.slide]
-size = [0.6, 4.0, 1.5]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, "-d/2 + 0.4", "h - 0.05"], size = [0.8, 0.8, 0.05], colour = [140, 105, 70] },
-  { shape = "post", at = [-0.4, "-d/2", 0], r = 0.05, size = [0, 0, "h + 0.8"], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = [0.8, 0, 0] } },
-  { shape = "tube", at = [0, "-d/2 + 0.8", "h"], path = [[0, "d/2 - 0.4", 0.3], [0, "d/2", 0.3]], r = 0.25, sides = 4, colour = [128, 128, 128], tint = true },
-]
-[kind.seesaw]
-size = [3.0, 0.3, 0.6]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = [0.3, 0.3, "h - 0.1"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, 0, "h - 0.1"], size = ["w", 0.25, 0.08], colour = [140, 105, 70] },
-]
-[kind.springer]
-size = [0.3, 0.8, 0.8]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.08, size = [0, 0, 0.35], colour = [150, 152, 150] },
-  { shape = "blob", at = [0, 0, 0.35], r = 0.25, size = [0, 0, "h - 0.35"], colour = [128, 128, 128], tint = true },
-]
-[kind.sandpit]
-size = [3.0, 3.0, 0.3]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, "-d/2", 0], size = ["w", 0.1, "h"], colour = [140, 105, 70], repeat = { n = 2, step = [0, "d", 0] } },
-  { shape = "box", at = ["-w/2", 0, 0], size = [0.1, "d", "h"], colour = [140, 105, 70], repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h - 0.08"], colour = [210, 190, 140] },
-]
-[kind.climbing_frame]
-size = [2.0, 2.0, 2.0]
-material = "prop"
-parts = [
-  { shape = "tube", at = ["-w/2", "-d/2", 0], path = [["-w/2", "-d/2", "h"]], r = 0.03, colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "tube", at = ["-w/2", "d/2", 0], path = [["-w/2", "d/2", "h"]], r = 0.03, colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "tube", at = ["-w/2", "-d/2", 0.5], path = [["w/2", "-d/2", 0.5]], r = 0.025, colour = [128, 128, 128], tint = true, repeat = { n = 4, step = [0, 0, 0.5] } },
-  { shape = "tube", at = ["-w/2", "d/2", 0.5], path = [["w/2", "d/2", 0.5]], r = 0.025, colour = [128, 128, 128], tint = true, repeat = { n = 4, step = [0, 0, 0.5] } },
-]
 [kind.zipline]
 size = [0.3, 25.0, 3.0]
 material = "prop"
@@ -794,261 +187,27 @@ parts = [
   { shape = "post", at = [0, "d/2", 0], r = 0.1, size = [0, 0, "h - 0.5"], colour = [140, 105, 70] },
   { shape = "tube", at = [0, "-d/2", "h"], path = [[0, "d/2", "h - 0.5"]], r = 0.01, colour = [150, 152, 150] },
 ]
+
 [kind.skate_ramp]
 size = [4.0, 3.0, 1.2]
 material = "prop"
 parts = [{ shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 0.0], [0.5, 0.0], [0.5, 1.0], [0.3, 1.0], [-0.1, 0.25]], colour = [180, 178, 170] }]
-[kind.goal]
-size = [7.32, 2.0, 2.44]
-material = "prop"
-parts = [
-  { shape = "post", at = ["-w/2", 0, 0], r = 0.06, size = [0, 0, "h"], colour = [241, 240, 234], repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "tube", at = ["-w/2", 0, "h"], path = [["w/2", 0, "h"]], r = 0.06, colour = [241, 240, 234] },
-]
-[kind.basketball_hoop]
-size = [1.8, 1.2, 3.05]
-material = "prop"
-parts = [
-  { shape = "post", at = [0, "-d", 0], r = 0.08, size = [0, 0, "h + 0.6"], colour = [56, 62, 66] },
-  { shape = "box", at = [0, "-d/2 - 0.2", "h - 0.15"], size = ["w", 0.03, 1.05], colour = [241, 240, 234] },
-  { shape = "disc", at = [0, "-d/2 + 0.05", "h"], r = 0.23, axis = "z", sides = 12, size = [0, 0, 0.02], colour = [200, 80, 30] },
-]
-[kind.table_tennis]
-size = [2.74, 1.525, 0.76]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, "h - 0.05"], size = ["w", "d", 0.05], colour = [0, 100, 70], tint = true },
-  { shape = "box", at = [0, 0, 0], size = [0.3, "d * 0.8", "h - 0.05"], colour = [180, 178, 170] },
-  { shape = "box", at = [0, 0, "h"], size = [0.02, "d", 0.15], colour = [30, 30, 30] },
-]
-[kind.fitness_station]
-size = [2.0, 0.2, 2.2]
-material = "prop"
-parts = [
-  { shape = "post", at = ["-w/2", 0, 0], r = 0.06, size = [0, 0, "h"], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "tube", at = ["-w/2", 0, "h"], path = [["w/2", 0, "h"]], r = 0.025, colour = [150, 152, 150] },
-]
-[kind.trampoline]
-size = [3.66, 3.66, 0.9]
-material = "prop"
-parts = [
-  { shape = "disc", at = [0, 0, "h - 0.05"], r = "w/2", axis = "z", sides = 16, size = [0, 0, 0.05], colour = [56, 62, 66] },
-  { shape = "disc", at = [0, 0, "h"], r = "w/2 - 0.2", axis = "z", sides = 16, size = [0, 0, 0.01], colour = [30, 30, 30] },
-  { shape = "post", at = ["-w/2 + 0.1", 0, 0], r = 0.03, size = [0, 0, "h"], colour = [150, 152, 150], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
-  { shape = "post", at = [0, "-w/2 + 0.1", 0], r = 0.03, size = [0, 0, "h"], colour = [150, 152, 150], repeat = { n = 2, step = [0, "w - 0.2", 0] } },
-]
-[kind.trampoline.form]
-net = [{ shape = "cone", at = [0, 0, "h"], r = "w/2", r1 = "w/2", size = [0, 0, 1.8], sides = 16, material = "glass/clear", colour = [40, 40, 40] }]
-[kind.play_set]
-size = [5.0, 2.0, 2.8]
-material = "prop"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "post", at = ["-w/2", "-0.6", "-drop"], r = 0.06, size = [0, 0, "h + drop"], sides = 4, colour = [140, 105, 70], repeat = { n = 2, step = [1.5, 0, 0] } },
-  { shape = "post", at = ["-w/2", "0.6", "-drop"], r = 0.06, size = [0, 0, "h + drop"], sides = 4, colour = [140, 105, 70], repeat = { n = 2, step = [1.5, 0, 0] } },
-  { shape = "box", at = ["-w/2 + 0.75", 0, 1.2], size = [1.5, 1.2, 0.05], colour = [140, 105, 70] },
-  { shape = "profile", at = ["-w/2 + 0.75", 0, "h - 0.6"], size = [1.6, 1.4, 0.6], profile = [[-0.5, 0.0], [0.5, 0.0], [0.0, 1.0]], material = "fabric", colour = [128, 128, 128], tint = true },
-  { shape = "tube", at = ["-w/2 + 1.5", 0, "h - 0.6"], path = [["w/2", 0, "h - 0.6"], ["w/2", -1.0, "-drop"]], r = 0.06, sides = 4, colour = [140, 105, 70] },
-  { shape = "tube", at = ["w/2", 0, "h - 0.6"], path = [["w/2", 1.0, "-drop"]], r = 0.06, sides = 4, colour = [140, 105, 70] },
-]
 
-[kind.swimming_pool]
-size = [8.0, 4.0, 0.0]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, -0.15], size = ["w", "d", 0.005], material = "water", colour = [90, 160, 190] },
-  { shape = "box", at = [0, "-d/2 - 0.15", 0], size = ["w + 0.6", 0.3, 0.03], colour = [210, 205, 195], repeat = { n = 2, step = [0, "d + 0.3", 0] } },
-  { shape = "box", at = ["-w/2 - 0.15", 0, 0], size = [0.3, "d", 0.03], colour = [210, 205, 195], repeat = { n = 2, step = ["w + 0.3", 0, 0] } },
-]
-[kind.swimming_pool.form]
-ladder = [{ shape = "tube", at = ["w/2 - 0.5", "d/2 + 0.2", 0], path = [["w/2 - 0.5", "d/2 + 0.2", 0.8], ["w/2 - 0.5", "d/2 - 0.1", 0.8], ["w/2 - 0.5", "d/2 - 0.1", -0.5]], r = 0.025, colour = [200, 200, 200], repeat = { n = 2, step = [-0.5, 0, 0] } }]
-[kind.above_ground_pool]
-size = [5.5, 5.5, 1.32]
-material = "prop"
-parts = [
-  { shape = "post", r = "w/2", size = [0, 0, "h"], sides = 20, colour = [128, 128, 128], tint = true },
-  { shape = "post", at = [0, 0, "h"], r = "w/2 - 0.1", size = [0, 0, 0.002], sides = 20, material = "water", colour = [90, 160, 190] },
-]
-[kind.hot_tub]
-size = [2.1, 2.1, 0.9]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, 0, "h"], size = ["w", "d", 0.1], colour = [70, 70, 70] },
-]
-[kind.deck]
-size = [4.0, 3.0, 0.5]
-material = "prop"
-parts = [
-  { shape = "box", at = ["-w/2 + 0.07", 0, "h - 0.03"], size = [0.135, "d", 0.03], colour = [140, 105, 70], tint = true, repeat = { n = "floor(w / 0.14)", step = [0.14, 0, 0] } },
-  { shape = "box", at = [0, 0, "h - 0.2"], size = ["w", "d", 0.17], colour = [110, 85, 60] },
-  { shape = "post", at = ["-w/2 + 0.1", "-d/2 + 0.1", 0], r = 0.05, size = [0, 0, "h - 0.2"], sides = 4, colour = [110, 85, 60], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
-  { shape = "post", at = ["-w/2 + 0.1", "d/2 - 0.1", 0], r = 0.05, size = [0, 0, "h - 0.2"], sides = 4, colour = [110, 85, 60], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
-]
-[kind.pergola]
-size = [3.0, 3.0, 2.4]
-material = "prop"
-parts = [
-  { shape = "post", at = ["-w/2", "-d/2", 0], r = 0.075, size = [0, 0, "h"], sides = 4, colour = [140, 105, 70], repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "post", at = ["-w/2", "d/2", 0], r = 0.075, size = [0, 0, "h"], sides = 4, colour = [140, 105, 70], repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "box", at = [0, "-d/2", "h"], size = ["w + 0.4", 0.07, 0.15], colour = [140, 105, 70], repeat = { n = 2, step = [0, "d", 0] } },
-  { shape = "box", at = ["-w/2", 0, "h + 0.15"], size = [0.05, "d + 0.4", 0.15], colour = [140, 105, 70], repeat = { n = "floor(w / 0.4) + 1", step = [0.4, 0, 0] } },
-]
-[kind.trellis]
-size = [1.8, 0.03, 1.8]
-material = "prop"
-parts = [
-  { shape = "box", at = ["-w/2", 0, 0], size = [0.025, "d", "h"], colour = [140, 105, 70], repeat = { n = "floor(w / 0.15) + 1", step = [0.15, 0, 0] } },
-  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", 0.025], colour = [140, 105, 70], repeat = { n = "floor(h / 0.15)", step = [0, 0, 0.15] } },
-]
-[kind.raised_bed]
-size = [2.4, 1.2, 0.4]
-material = "deck"
-parts = [
-  { shape = "box", at = [0, "d/2 - 0.04", 0], size = ["w", 0.08, "h"], colour = [138, 102, 68] },
-  { shape = "box", at = [0, "-d/2 + 0.04", 0], size = ["w", 0.08, "h"], colour = [138, 102, 68] },
-  { shape = "box", at = ["-w/2 + 0.04", 0, 0], size = [0.08, "d - 0.16", "h"], colour = [132, 98, 64] },
-  { shape = "box", at = ["w/2 - 0.04", 0, 0], size = [0.08, "d - 0.16", "h"], colour = [132, 98, 64] },
-  { shape = "box", at = ["-w/2 + 0.05", "-d/2 + 0.05", 0], size = [0.11, 0.11, "h + 0.02"], colour = [115, 84, 54] },
-  { shape = "box", at = ["w/2 - 0.05", "-d/2 + 0.05", 0], size = [0.11, 0.11, "h + 0.02"], colour = [115, 84, 54] },
-  { shape = "box", at = ["-w/2 + 0.05", "d/2 - 0.05", 0], size = [0.11, 0.11, "h + 0.02"], colour = [115, 84, 54] },
-  { shape = "box", at = ["w/2 - 0.05", "d/2 - 0.05", 0], size = [0.11, 0.11, "h + 0.02"], colour = [115, 84, 54] },
-  { shape = "box", at = [0, 0, "h - 0.06"], size = ["w - 0.14", "d - 0.14", 0.03], material = "soil", colour = [86, 68, 52] },
-]
-[kind.woodpile]
-size = [2.0, 0.6, 1.2]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 115, 75] }]
-[kind.compost]
-size = [0.8, 0.8, 1.0]
-material = "prop"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "post", at = [0, 0, "-drop"], r = "w/2", sides = 12, size = [0, 0, "drop + 0.06"], colour = [62, 68, 60], tint = true },
-  { shape = "cone", r = "w/2", r1 = "w/2 - 0.10", sides = 12, size = [0, 0, "h - 0.07"], colour = [68, 76, 66], tint = true },
-  { shape = "cone", at = [0, 0, "h * 0.34"], r = "w/2 - 0.01", r1 = "w/2 - 0.01", sides = 12, size = [0, 0, 0.035], colour = [52, 58, 50] },
-  { shape = "cone", at = [0, 0, "h * 0.66"], r = "w/2 - 0.04", r1 = "w/2 - 0.04", sides = 12, size = [0, 0, 0.035], colour = [52, 58, 50] },
-  { shape = "box", at = [0, "w/2 - 0.02", 0.06], size = [0.34, 0.05, 0.24], colour = [46, 52, 46] },
-  { shape = "cone", at = [0, 0, "h - 0.07"], r = "w/2 - 0.06", r1 = "w/2 - 0.10", sides = 12, size = [0, 0, 0.065], colour = [50, 56, 48], tint = true, when = "!open" },
-  { shape = "box", at = [0, 0, "h - 0.005"], size = [0.16, 0.04, 0.03], colour = [40, 44, 38], when = "!open" },
-]
-[kind.compost.form]
-open = [{ shape = "cone", at = [0, "-w/2 - 0.03", "h - 0.05"], r = 0.02, r1 = 0.02, size = [0, 0, "w - 0.2"], colour = [128, 128, 128], tint = true }]
-[kind.bbq]
-size = [0.6, 0.6, 0.95]
-material = "prop"
-parts = [
-  { shape = "blob", at = [0, 0, "h - 0.45"], r = "w/2", sides = 12, size = [0, 0, 0.44], colour = [34, 36, 38] },
-  { shape = "cone", at = [0, 0, "h - 0.24"], r = "w/2 + 0.01", r1 = "w/2 + 0.01", sides = 12, size = [0, 0, 0.025], material = "rail", colour = [180, 184, 188] },
-  { shape = "box", at = [0, 0, "h - 0.01"], size = [0.16, 0.035, 0.04], material = "rail", colour = [175, 178, 182] },
-  { shape = "disc", at = [0, 0, 0.22], r = "w * 0.34", axis = "z", sides = 12, size = [0, 0, 0.018], material = "rail", colour = [165, 168, 172] },
-  { shape = "tube", at = [-0.20, 0.14, 0], path = [[-0.14, 0.08, "h - 0.38"]], r = 0.014, material = "rail", colour = [170, 174, 178] },
-  { shape = "tube", at = [0.20, 0.14, 0], path = [[0.14, 0.08, "h - 0.38"]], r = 0.014, material = "rail", colour = [170, 174, 178] },
-  { shape = "tube", at = [0.0, -0.22, 0], path = [[0.0, -0.14, "h - 0.38"]], r = 0.014, material = "rail", colour = [170, 174, 178] },
-]
-[kind.washing_line]
-size = [3.0, 3.0, 1.8]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.02, size = [0, 0, "h"], colour = [150, 152, 150] },
-  { shape = "tube", at = ["-w/2", 0, "h - 0.1"], path = [["w/2", 0, "h - 0.1"]], r = 0.01, colour = [150, 152, 150] },
-  { shape = "tube", at = [0, "-d/2", "h - 0.1"], path = [[0, "d/2", "h - 0.1"]], r = 0.01, colour = [150, 152, 150] },
-]
-[kind.garden_chair]
-size = [0.5, 0.5, 0.85]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0.42], size = ["w", "d", 0.04], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, "-d/2", 0.45], size = ["w", 0.04, "h - 0.45"], colour = [128, 128, 128], tint = true },
-  { shape = "post", at = ["-w/2 + 0.03", "-d/2 + 0.03", 0], r = 0.015, size = [0, 0, 0.42], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w - 0.06", 0, 0] } },
-  { shape = "post", at = ["-w/2 + 0.03", "d/2 - 0.03", 0], r = 0.015, size = [0, 0, 0.42], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w - 0.06", 0, 0] } },
-]
-[kind.garden_table]
-size = [1.2, 0.8, 0.74]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", "d", 0.03], colour = [128, 128, 128], tint = true },
-  { shape = "post", at = ["-w/2 + 0.05", "-d/2 + 0.05", 0], r = 0.02, size = [0, 0, "h - 0.03"], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
-  { shape = "post", at = ["-w/2 + 0.05", "d/2 - 0.05", 0], r = 0.02, size = [0, 0, "h - 0.03"], colour = [128, 128, 128], tint = true, repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
-]
-[kind.parasol]
-size = [2.7, 2.7, 2.4]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.02, size = [0, 0, "h"], colour = [150, 152, 150] },
-  { shape = "cone", at = [0, 0, "h - 0.4"], r = "w/2", r1 = 0.05, size = [0, 0, 0.4], material = "fabric", colour = [128, 128, 128], tint = true },
-]
-[kind.kennel]
-size = [0.9, 0.7, 0.8]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", "h * 0.65"], colour = [140, 105, 70] },
-  { shape = "profile", at = [0, 0, "h * 0.65"], size = ["w + 0.1", "d + 0.1", "h * 0.35"], profile = [[-0.5, 0.0], [0.5, 0.0], [0.0, 1.0]], colour = [90, 70, 55] },
-  { shape = "plate", at = [0, "d/2", 0], size = [0.3, 0.01, 0.4], colour = [30, 25, 20] },
-]
-[kind.bird_bath]
-size = [0.5, 0.5, 0.75]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.08, size = [0, 0, "h - 0.08"], colour = [175, 170, 160] },
-  { shape = "cone", at = [0, 0, "h - 0.08"], r = 0.1, r1 = "w/2", size = [0, 0, 0.08], colour = [175, 170, 160] },
-]
-[kind.coop]
-size = [1.5, 1.0, 1.4]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0.5], size = ["w", "d", "h - 0.8"], colour = [140, 105, 70] },
-  { shape = "profile", at = [0, 0, "h - 0.3"], size = ["w + 0.1", "d + 0.1", 0.3], profile = [[-0.5, 0.0], [0.5, 0.0], [0.0, 1.0]], colour = [90, 70, 55] },
-  { shape = "post", at = ["-w/2 + 0.05", 0, 0], r = 0.03, size = [0, 0, 0.5], sides = 4, colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
-]
-
-[kind.balcony]
-size = [3.0, 1.2, 1.1]
-material = "wall"
-parts = [
-  { shape = "box", at = [0, "d/2", -0.18], size = ["w", "d", 0.18], colour = [180, 178, 170], tint = true },
-  { shape = "box", at = [0, "d - 0.025", "h - 0.05"], size = ["w", 0.05, 0.05], material = "prop", colour = [56, 62, 66] },
-  { shape = "box", at = ["-w/2 + 0.025", "d/2", "h - 0.05"], size = [0.05, "d", 0.05], material = "prop", colour = [56, 62, 66], repeat = { n = 2, step = ["w - 0.05", 0, 0] } },
-  { shape = "box", at = ["-w/2 + 0.06", "d - 0.02", 0], size = [0.015, 0.015, "h - 0.05"], material = "prop", colour = [56, 62, 66], repeat = { n = "floor(w / 0.11)", step = [0.11, 0, 0] } },
-]
-[kind.balcony.form]
-juliet = [{ shape = "box", at = [0, 0.15, 0], size = ["w", 0.02, "h"], material = "prop", colour = [56, 62, 66] }]
-glass = [{ shape = "box", at = [0, "d - 0.03", 0], size = ["w", 0.012, "h - 0.05"], material = "glass/clear", colour = [170, 195, 205] }]
-concrete = [{ shape = "box", at = [0, "d - 0.08", 0], size = ["w", 0.15, "h"], colour = [180, 178, 170] }]
-timber = [{ shape = "box", at = [0, "d/2", -0.25], size = [0.08, "d", 0.07], material = "prop", colour = [140, 105, 70], repeat = { n = "floor(w / 0.6) + 1", step = [0.6, 0, 0] } }]
-[kind.canopy]
-size = [2.0, 1.0, 0.15]
-material = "wall"
-parts = [
-  { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [180, 178, 170], tint = true },
-  { shape = "tube", at = ["-w/2 + 0.1", 0, -0.4], path = [["-w/2 + 0.1", "d - 0.1", 0]], r = 0.02, material = "prop", colour = [56, 62, 66], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
-]
-[kind.awning]
-size = [3.0, 1.5, 0.6]
-material = "fabric"
-parts = [
-  { shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 1.0], [-0.5, 0.92], [0.5, 0.0], [0.5, 0.08]], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, "d - 0.01", -0.25], size = ["w", 0.02, 0.25], colour = [128, 128, 128], tint = true },
-]
-[kind.awning.form]
-lettered = [{ shape = "text", at = [0, "d", -0.25], size = ["w * 0.9", 0.0, 0.25], colour = [128, 128, 128], tint = true, ink = [241, 240, 234] }]
 [kind."wall/sign"]
 size = [3.0, 0.08, 0.6]
 material = "sign"
-parts = [{ shape = "text", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [40, 40, 40], tint = true, ink = [241, 240, 234] }]
+parts = [
+  { shape = "box", at = [0, "d * 0.35", -0.05], size = ["w + 0.14", "d * 0.70", "h + 0.10"], material = "frame", colour = [38, 42, 48] },
+  { shape = "box", at = [0, "d * 0.55", "h + 0.04"], size = ["w + 0.18", "d + 0.04", 0.04], material = "frame", colour = [52, 56, 62] },
+  { shape = "box", at = [0, "d * 0.55", -0.07], size = ["w + 0.18", "d + 0.04", 0.035], material = "frame", colour = [52, 56, 62] },
+  { shape = "text", at = [0, "d * 0.56", 0], size = ["w", "d * 0.85", "h"], colour = [40, 40, 40], tint = true, ink = [241, 240, 234] },
+]
+
 [kind.house_number]
 size = [0.3, 0.02, 0.1]
 material = "frame"
 parts = [{ shape = "text", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [30, 30, 30], tint = true, ink = [241, 240, 234] }]
-[kind.letterbox]
-size = [0.26, 0.10, 0.34]
-material = "prop"
-parts = [
-  { shape = "box", at = [0.64, "d/2", 0], size = ["w", "d", "h"], colour = [52, 58, 64], tint = true },
-  { shape = "box", at = [0.64, "d/2 + 0.014", "h"], size = ["w + 0.03", "d + 0.04", 0.032], colour = [40, 44, 48] },
-  { shape = "box", at = [0.64, "d + 0.005", "h - 0.075"], size = ["w * 0.72", 0.012, 0.03], colour = [20, 22, 24] },
-  { shape = "box", at = [0.64, "d + 0.006", "h * 0.42"], size = ["w * 0.44", 0.01, 0.045], colour = [210, 212, 208] },
-]
+
 [kind.letter_boxes]
 size = [0.65, 0.12, 0.75]
 material = "prop"
@@ -1056,107 +215,40 @@ parts = [
   { shape = "box", at = [0.85, "d/2", 0], size = ["w", "d", "h"], colour = [74, 80, 86], tint = true },
   { shape = "box", at = [0.85, "d + 0.006", "h * 0.2"], size = ["w * 0.82", 0.012, 0.022], colour = [22, 24, 26], repeat = { n = 3, step = [0, 0, "h * 0.25"] } },
 ]
-[kind.doormat]
-size = [0.76, 0.46, 0.022]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h * 0.72"], colour = [46, 44, 42] },
-  { shape = "box", at = [0, 0, "h * 0.72"], size = ["w - 0.07", "d - 0.07", "h * 0.28"], colour = [152, 114, 72] },
-]
-[kind.blade_sign]
-size = [0.06, 0.7, 0.7]
-material = "sign"
-parts = [
-  { shape = "tube", at = [0, 0, "h + 0.05"], path = [[0, "d + 0.1", "h + 0.05"]], r = 0.015, material = "prop", colour = [56, 62, 66] },
-  { shape = "box", at = [0, "d/2 + 0.1", 0], size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
-]
-[kind.dormer]
-size = [1.4, 2.0, 1.6]
-material = "wall"
-parts = [
-  { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h * 0.65"], colour = [180, 178, 170], tint = true },
-  { shape = "profile", at = [0, "d/2", "h * 0.65"], size = ["w + 0.2", "d + 0.1", "h * 0.35"], profile = [[-0.5, 0.0], [0.5, 0.0], [0.0, 1.0]], material = "roof", colour = [110, 90, 80] },
-  { shape = "box", at = [0, "d", "h * 0.1"], size = ["w * 0.6", 0.04, "h * 0.45"], material = "window", colour = [50, 62, 72] },
-]
-[kind.bay_window]
-size = [2.4, 0.8, 3.0]
-material = "wall"
-parts = [
-  { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [180, 178, 170], tint = true },
-  { shape = "box", at = [0, "d", 0.9], size = ["w * 0.7", 0.04, 1.3], material = "window", colour = [50, 62, 72], repeat = { n = "max(floor(h / 3), 1)", step = [0, 0, 3] } },
-  { shape = "profile", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.4], profile = [[-0.5, 0.0], [0.5, 0.0], [0.5, 0.1], [-0.5, 1.0]], material = "roof", colour = [110, 90, 80] },
-]
-[kind.porch]
-size = [3.0, 2.0, 3.0]
-material = "wall"
-vars = { floor_h = 0.6, drop = 0.0 }
-parts = [
-  { shape = "box", at = [0, "d/2", "floor_h - 0.05"], size = ["w", "d", 0.05], material = "prop", colour = [140, 105, 70] },
-  { shape = "box", at = [0, "d/2", "-drop"], size = ["w", "d - 0.1", "floor_h - 0.05 + drop"], colour = [150, 148, 142] },
-  { shape = "box", at = [0, "d + 0.14 + 0.28 * i", "-drop"], size = [1.2, 0.28, "floor_h - (i + 1) * floor_h / max(floor(floor_h / 0.17 + 0.5), 1) + drop"], colour = [150, 148, 142], repeat = { n = "floor(floor_h / 0.17 + 0.5) - 1" } },
-  { shape = "post", at = ["-w/2 + 0.1", "d - 0.1", "floor_h"], r = 0.07, size = [0, 0, "h - floor_h - 0.25"], material = "prop", colour = [230, 228, 220], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
-  { shape = "box", at = [0, "d/2", "h - 0.25"], size = ["w + 0.2", "d + 0.2", 0.25], material = "roof", colour = [110, 90, 80] },
-]
+
 [kind.steps]
 size = [1.2, 0.84, 0.51]
-material = "wall"
+material = "wall/concrete"
 vars = { tread = 0.28, drop = 0.0 }
 parts = [
   { shape = "box", at = [0, "(d - (risers - 1) * tread) / 2", "-drop"], size = ["w", "d - (risers - 1) * tread", "h + drop"], colour = [175, 170, 160], tint = true, when = "risers" },
+  { shape = "box", at = [0, "(d - (risers - 1) * tread) / 2 + 0.01", "h - 0.03"], size = ["w + 0.02", "d - (risers - 1) * tread + 0.025", 0.032], material = "trim", colour = [194, 190, 182], when = "risers" },
   { shape = "box", at = [0, "d - (risers - 1) * tread + tread * (i + 0.5)", "-drop"], size = ["w", "tread", "h - (i + 1) * h / risers + drop"], colour = [175, 170, 160], tint = true, when = "risers", repeat = { n = "risers - 1" } },
+  { shape = "box", at = [0, "d - (risers - 1) * tread + tread * (i + 0.5) + 0.01", "h - (i + 1) * h / risers - 0.03"], size = ["w + 0.02", "tread + 0.025", 0.032], material = "trim", colour = [194, 190, 182], when = "risers", repeat = { n = "risers - 1" } },
   { shape = "box", at = [0, "tread / 2 + tread * i", "-drop"], size = ["w", "tread", "h - i * h / max(floor(h / 0.17 + 0.5), 1) + drop"], colour = [175, 170, 160], tint = true, when = "!risers", repeat = { n = "max(floor(h / 0.17 + 0.5), 1)" } },
+  { shape = "box", at = [0, "tread / 2 + tread * i + 0.01", "h - i * h / max(floor(h / 0.17 + 0.5), 1) - 0.03"], size = ["w + 0.02", "tread + 0.025", 0.032], material = "trim", colour = [194, 190, 182], when = "!risers", repeat = { n = "max(floor(h / 0.17 + 0.5), 1)" } },
 ]
-[kind.stoop]
-size = [1.4, 1.5, 0.9]
-material = "wall"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "box", at = [0, 0.5, "-drop"], size = ["w", 1.0, "h + drop"], colour = [175, 170, 160], tint = true },
-  { shape = "box", at = [0, "1.14 + 0.28 * i", "-drop"], size = ["w", 0.28, "h - (i + 1) * h / max(floor(h / 0.17 + 0.5), 1) + drop"], colour = [175, 170, 160], tint = true, repeat = { n = "floor(h / 0.17 + 0.5) - 1" } },
-]
-[kind.fire_escape]
-size = [3.0, 1.2, 12.0]
-material = "prop"
-vars = { storey = 3.0 }
-parts = [
-  { shape = "box", at = [0, "d/2", "storey * (i + 1)"], size = ["w", "d", 0.05], colour = [40, 40, 40], repeat = { n = "max(floor(h / storey) - 1, 1)" } },
-  { shape = "box", at = [0, "d - 0.02", "storey * (i + 1) + 0.95"], size = ["w", 0.03, 0.03], colour = [40, 40, 40], repeat = { n = "max(floor(h / storey) - 1, 1)" } },
-  { shape = "box", at = ["-w/2 + 0.06 + 0.12 * (i - floor(i / floor(w / 0.12)) * floor(w / 0.12))", "d - 0.02", "storey * (floor(i / floor(w / 0.12)) + 1)"], size = [0.015, 0.015, 0.95], colour = [40, 40, 40], repeat = { n = "floor(w / 0.12) * max(floor(h / storey) - 1, 1)" } },
-  { shape = "tube", at = ["-w/2 + 0.3", "d/2", "storey * (i + 2)"], path = [["w/2 - 0.3", "d/2", "storey * (i + 1)"]], r = 0.12, sides = 4, colour = [40, 40, 40], repeat = { n = "max(floor(h / storey) - 2, 0)" } },
-  { shape = "tube", at = ["w/2 - 0.4", "d/2", 0.9], path = [["w/2 - 0.4", "d/2", "storey"]], r = 0.02, colour = [40, 40, 40] },
-]
-[kind.loading_dock]
-size = [4.0, 3.0, 1.2]
-material = "wall"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "box", at = [0, "d/2", "-drop"], size = ["w", "d", "h + drop"], colour = [180, 178, 170] },
-  { shape = "box", at = ["-w/4", "d + 0.06", "h - 0.4"], size = [0.25, 0.12, 0.25], material = "prop", colour = [30, 30, 30], repeat = { n = 2, step = ["w/2", 0, 0] } },
-]
-[kind.chimney]
-size = [0.6, 0.6, 1.2]
-material = "wall"
-parts = [
-  { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [150, 85, 65], tint = true },
-  { shape = "box", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.08], colour = [180, 178, 170] },
-  { shape = "cone", at = ["-w/2 + w / pots * (i + 0.5)", "d/2", "h + 0.08"], r = 0.13, r1 = 0.1, size = [0, 0, 0.6], colour = [170, 95, 65], when = "pots", repeat = { n = "pots" } },
-]
+
 [kind.gutter]
 size = [10.0, 0.12, 0.12]
 material = "prop"
 parts = [{ shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 1.0], [-0.5, 0.5], [-0.35, 0.15], [0.0, 0.0], [0.35, 0.15], [0.5, 0.5], [0.5, 1.0]], colour = [128, 128, 128], tint = true }]
+
 [kind.downpipe]
 size = [0.07, 0.1, 6.0]
 material = "prop"
 parts = [{ shape = "post", at = [0, "d/2", 0], r = "w/2", size = [0, 0, "h"], colour = [128, 128, 128], tint = true }]
+
 [kind.cornice]
 size = [10.0, 0.35, 0.45]
 material = "trim"
 parts = [{ shape = "profile", size = ["w", "d", "h"], profile = [[-0.5, 0.0], [-0.2, 0.0], [-0.2, 0.3], [0.2, 0.55], [0.5, 0.8], [0.5, 1.0], [-0.5, 1.0]], colour = [216, 210, 198], tint = true }]
+
 [kind.string_course]
 size = [10.0, 0.08, 0.2]
 material = "trim"
 parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [216, 210, 198], tint = true }]
+
 [kind.quoins]
 size = [0.6, 0.05, 6.0]
 material = "wall/stone"
@@ -1164,6 +256,7 @@ parts = [
   { shape = "box", at = [0, "d/2", 0], size = ["w", "d", 0.28], colour = [212, 206, 194], tint = true, repeat = { n = "floor(h / 0.6)", step = [0, 0, 0.6] } },
   { shape = "box", at = ["-w/6", "d/2", 0.3], size = ["w * 0.66", "d", 0.28], colour = [212, 206, 194], tint = true, repeat = { n = "floor(h / 0.6)", step = [0, 0, 0.6] } },
 ]
+
 [kind.pilaster]
 size = [0.5, 0.1, 6.0]
 material = "wall/stone"
@@ -1172,10 +265,12 @@ parts = [
   { shape = "box", at = [0, "d/2", 0.3], size = ["w", "d", "h - 0.6"], colour = [208, 202, 190], tint = true },
   { shape = "box", at = [0, "d/2", "h - 0.3"], size = ["w + 0.1", "d + 0.04", 0.3], colour = [214, 208, 196], tint = true },
 ]
+
 [kind.rustication]
 size = [10.0, 0.02, 3.5]
 material = "wall"
 parts = [{ shape = "box", at = [0, "d/2", "0.5 * i"], size = ["w", "d", 0.46], colour = [190, 185, 175], tint = true, repeat = { n = "floor(h / 0.5)" } }]
+
 [kind.parapet]
 size = [10.0, 0.2, 0.76]
 material = "wall"
@@ -1183,6 +278,7 @@ parts = [
   { shape = "box", at = [0, "-d/2", 0], size = ["w", "d", "h"], colour = [198, 192, 182], tint = true },
   { shape = "box", at = [0, "-d/2", "h"], size = ["w", "d + 0.12", 0.06], material = "trim", colour = [218, 212, 200] },
 ]
+
 [kind.bracket]
 size = [10.0, 0.45, 0.45]
 vars = { spacing = 1.3, piece = 0.15 }
@@ -1191,499 +287,106 @@ parts = [
   { shape = "box", at = ["-w/2 + spacing * (i + 0.5)", "d/2", "h/2"], size = ["piece", "d", "h/2"], colour = [190, 185, 175], tint = true, repeat = { n = "floor(w / spacing)" } },
   { shape = "box", at = ["-w/2 + spacing * (i + 0.5)", "d/4", 0], size = ["piece", "d/2", "h/2"], colour = [190, 185, 175], tint = true, repeat = { n = "floor(w / spacing)" } },
 ]
+
 [kind.rafter_tail]
 size = [10.0, 0.45, 0.14]
 vars = { spacing = 0.406, piece = 0.038 }
 material = "trim"
 parts = [{ shape = "box", at = ["-w/2 + spacing * (i + 0.5)", "d/2", 0], size = ["piece", "d", "h"], colour = [236, 234, 228], tint = true, repeat = { n = "floor(w / spacing)" } }]
+
 [kind.viga]
 size = [10.0, 0.6, 0.2]
 vars = { spacing = 0.61, piece = 0.2 }
 material = "trim"
 parts = [{ shape = "box", at = ["-w/2 + spacing * (i + 0.5)", "d/2", 0], size = ["piece", "d", "h"], colour = [140, 105, 70], tint = true, repeat = { n = "floor(w / spacing)" } }]
+
 [kind.corner_board]
 size = [0.09, 0.025, 6.0]
 material = "trim"
 parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [236, 234, 228], tint = true }]
+
 [kind.dado]
 size = [10.0, 0.02, 2.1]
 material = "wall"
 parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [180, 178, 170], tint = true }]
+
 [kind.dock_bumper]
 size = [0.25, 0.11, 0.51]
 material = "prop"
 parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [30, 30, 30] }]
+
 [kind.vestibule]
-size = [2.0, 2.1, 2.4]
-material = "glass/clear"
+size = [2.0, 0.85, 2.4]
+material = "trim"
 parts = [
-  { shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [170, 195, 205] },
-  { shape = "box", at = [0, "d/2", "h"], size = ["w + 0.1", "d + 0.1", 0.15], material = "trim", colour = [56, 62, 66] },
+  { shape = "box", at = [0, "d/2", "h"], size = ["w + 0.12", "d + 0.12", 0.12], colour = [56, 62, 66] },
+  { shape = "box", at = ["-w/2 + 0.04", "d - 0.04", 0], size = [0.08, 0.08, "h"], colour = [56, 62, 66] },
+  { shape = "box", at = ["w/2 - 0.04", "d - 0.04", 0], size = [0.08, 0.08, "h"], colour = [56, 62, 66] },
+  { shape = "box", at = ["-w/2 + 0.04", "d/2", 0], size = [0.08, "d", 0.16], colour = [64, 68, 72] },
+  { shape = "box", at = ["w/2 - 0.04", "d/2", 0], size = [0.08, "d", 0.16], colour = [64, 68, 72] },
+  { shape = "box", at = [0, "d - 0.04", "h - 0.14"], size = ["w", 0.08, 0.14], colour = [56, 62, 66] },
+  { shape = "box", at = ["-w/2 + 0.04", "d/2", 0.16], size = [0.03, "d - 0.08", "h - 0.30"], material = "glass/clear", colour = [170, 195, 205] },
+  { shape = "box", at = ["w/2 - 0.04", "d/2", 0.16], size = [0.03, "d - 0.08", "h - 0.30"], material = "glass/clear", colour = [170, 195, 205] },
 ]
-[kind.condenser]
-size = [0.9, 0.35, 0.6]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, "d/2 + 0.05", 0], size = ["w", "d", "h"], colour = [225, 225, 220] },
-  { shape = "disc", at = [-0.1, "d + 0.06", "h/2"], r = "h * 0.38", sides = 12, size = [0, 0.01, 0], colour = [60, 60, 60] },
-]
-[kind.meter_box]
-size = [0.4, 0.2, 0.6]
-material = "prop"
-parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [200, 200, 195], tint = true }]
-[kind.hose_reel]
-size = [0.4, 0.25, 0.4]
-material = "prop"
-parts = [{ shape = "disc", at = [0, "d/2", "h/2"], r = "h/2", axis = "x", sides = 12, size = [0.15, 0, 0], colour = [0, 110, 60] }]
-[kind.lantern]
-size = [0.2, 0.25, 0.35]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0.05, "h/2"], size = [0.04, 0.1, 0.04], colour = [40, 40, 40] },
-  { shape = "box", at = [0, "d - 0.1", 0], size = ["w", "w", "h"], material = "lamp", colour = [255, 226, 175] },
-]
+
 [kind.ivy]
 size = [3.0, 0.08, 4.0]
 material = "foliage"
 parts = [{ shape = "box", at = [0, "d/2", 0], size = ["w", "d", "h"], colour = [50, 95, 40] }]
 
-[kind."den/roof"]
-size = [0.3, 0.05, 0.15]
-material = "prop"
-parts = [{ shape = "plate", at = [0, "d", 0], size = ["w", 0.01, "h"], colour = [20, 18, 15] }]
-[kind."den/chimney"]
-size = [0.3, 0.3, 0.05]
-material = "prop"
-parts = [{ shape = "blob", r = "w/2", size = [0, 0, 0.2], colour = [110, 90, 70] }]
-[kind."den/hollow"]
-size = [0.2, 0.05, 0.3]
-material = "prop"
-parts = [{ shape = "plate", at = [0, "d", 0], size = ["w", 0.01, "h"], sides = 10, colour = [20, 18, 15] }]
-[kind."den/drey"]
-size = [0.5, 0.5, 0.35]
-material = "prop"
-parts = [{ shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [95, 75, 50] }]
-[kind."den/nest"]
-size = [0.3, 0.3, 0.12]
-material = "prop"
-parts = [{ shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [120, 100, 70] }]
-[kind."den/earth"]
-size = [0.75, 0.75, 0.16]
-material = "soil"
-parts = [
-  { shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [96, 78, 56] },
-  { shape = "disc", at = [0, "w * 0.42", 0.08], r = 0.11, sides = 10, size = [0, 0.01, 0], material = "prop", colour = [18, 16, 14] },
-]
-[kind."den/burrow"]
-size = [0.25, 0.25, 0.0]
-material = "prop"
-parts = [{ shape = "disc", at = [0, 0, 0.01], r = "w/2", axis = "z", sides = 10, size = [0, 0, 0.005], colour = [20, 18, 15] }]
-[kind."den/under"]
-size = [0.4, 0.05, 0.2]
-material = "prop"
-parts = [{ shape = "plate", size = ["w", 0.01, "h"], colour = [20, 18, 15] }]
-
-[kind."den/sett"]
-size = [1.1, 1.1, 0.24]
-material = "soil"
-parts = [
-  { shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [94, 76, 54] },
-  { shape = "disc", at = [0, "w * 0.42", 0.10], r = 0.16, sides = 10, size = [0, 0.02, 0], material = "prop", colour = [18, 16, 14] },
-]
-[kind."den/bed"]
-size = [0.65, 0.65, 0.1]
-material = "litter"
-parts = [{ shape = "blob", r = "w/2", size = [0, 0, "h"], colour = [112, 88, 56] }]
-
-[kind.bed_double]
-size = [1.5, 2.0, 0.5]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [140, 105, 70] },
-  { shape = "box", at = [0, 0.05, "h"], size = ["w - 0.06", "d - 0.16", 0.06], colour = [235, 235, 230] },
-  { shape = "box", at = [0, "-d/2 + 0.03", 0], size = ["w", 0.06, "h + 0.5"], colour = [140, 105, 70] },
-]
-[kind.bed_single]
-size = [0.9, 2.0, 0.5]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [140, 105, 70] },
-  { shape = "box", at = [0, 0.05, "h"], size = ["w - 0.06", "d - 0.16", 0.06], colour = [235, 235, 230] },
-  { shape = "box", at = [0, "-d/2 + 0.03", 0], size = ["w", 0.06, "h + 0.5"], colour = [140, 105, 70] },
-]
-[kind.nightstand]
-size = [0.45, 0.4, 0.55]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [140, 105, 70] }]
-[kind.wardrobe]
-size = [1.0, 0.6, 2.0]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [140, 105, 70] }]
-[kind.sofa]
-size = [2.0, 0.9, 0.85]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0.1, 0], size = ["w", "d - 0.2", 0.45], colour = [110, 115, 125] },
-  { shape = "box", at = [0, "-d/2 + 0.1", 0], size = ["w", 0.2, "h"], colour = [110, 115, 125] },
-  { shape = "box", at = ["-w/2 + 0.1", 0, 0], size = [0.2, "d", 0.6], colour = [110, 115, 125], repeat = { n = 2, step = ["w - 0.2", 0, 0] } },
-]
-[kind.coffee_table]
-size = [1.0, 0.5, 0.45]
-material = "prop"
-parts = [{ shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [140, 105, 70] }, { shape = "box", at = [0, 0, 0], size = ["w - 0.1", "d - 0.1", "h - 0.04"], colour = [140, 105, 70] }]
-[kind.rug]
-size = [2.0, 1.4, 0.01]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 60, 50] }]
-[kind.tv]
-size = [1.2, 0.4, 0.6]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", 0.5], colour = [140, 105, 70] },
-  { shape = "box", at = [0, 0, 0.5], size = ["w * 0.9", 0.05, "h"], colour = [20, 20, 22] },
-]
-[kind.dining_table]
-size = [1.6, 0.9, 0.75]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [140, 105, 70] },
-  { shape = "box", at = ["-w/2 + 0.05", "-d/2 + 0.05", 0], size = [0.06, 0.06, "h - 0.04"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
-  { shape = "box", at = ["-w/2 + 0.05", "d/2 - 0.05", 0], size = [0.06, 0.06, "h - 0.04"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.1", 0, 0] } },
-]
-[kind.table]
-size = [0.8, 0.8, 0.75]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [140, 105, 70] },
-  { shape = "post", r = 0.04, size = [0, 0, "h - 0.04"], colour = [56, 62, 66] },
-]
-[kind.chair]
-size = [0.45, 0.45, 0.9]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0.42], size = ["w", "d", 0.04], colour = [140, 105, 70] },
-  { shape = "box", at = [0, "-d/2 + 0.02", 0.46], size = ["w", 0.04, "h - 0.46"], colour = [140, 105, 70] },
-  { shape = "box", at = [0, 0, 0], size = ["w - 0.08", "d - 0.08", 0.42], colour = [140, 105, 70] },
-]
-[kind.office_chair]
-size = [0.6, 0.6, 1.0]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.03, size = [0, 0, 0.45], colour = [56, 62, 66] },
-  { shape = "box", at = [0, 0, 0.45], size = [0.48, 0.48, 0.06], colour = [56, 62, 66] },
-  { shape = "box", at = [0, -0.22, 0.51], size = [0.45, 0.04, "h - 0.51"], colour = [56, 62, 66] },
-]
-[kind.kitchen_counter]
-size = [2.4, 0.6, 0.9]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d - 0.02", "h - 0.04"], colour = [235, 235, 230] },
-  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [200, 195, 185] },
-]
-[kind.kitchen_counter_short]
-size = [1.8, 0.6, 0.9]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d - 0.02", "h - 0.04"], colour = [235, 235, 230] },
-  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [200, 195, 185] },
-]
-[kind.kitchen_island]
-size = [1.8, 0.9, 0.9]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d - 0.02", "h - 0.04"], colour = [235, 235, 230] },
-  { shape = "box", at = [0, 0, "h - 0.04"], size = ["w", "d", 0.04], colour = [200, 195, 185] },
-]
-[kind.cooker]
-size = [0.6, 0.6, 0.9]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 152, 150] }, { shape = "box", at = [0, 0, "h"], size = ["w - 0.04", "d - 0.04", 0.01], colour = [20, 20, 22] }]
-[kind.fridge]
-size = [0.7, 0.65, 1.8]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [235, 235, 230] }]
-[kind.toilet]
-size = [0.4, 0.7, 0.8]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0.1, 0], size = ["w", "d - 0.2", 0.4], colour = [235, 235, 230] },
-  { shape = "box", at = [0, "-d/2 + 0.1", 0], size = ["w", 0.2, "h"], colour = [235, 235, 230] },
-]
-[kind.basin]
-size = [0.6, 0.45, 0.85]
-material = "prop"
-parts = [{ shape = "post", r = 0.08, size = [0, 0, "h - 0.15"], colour = [235, 235, 230] }, { shape = "box", at = [0, 0, "h - 0.15"], size = ["w", "d", 0.15], colour = [235, 235, 230] }]
-[kind.bathtub]
-size = [1.7, 0.7, 0.55]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [235, 235, 230] }]
-[kind.shower]
-size = [0.9, 0.9, 2.0]
-material = "prop"
-parts = [
-  { shape = "box", size = ["w", "d", 0.08], colour = [235, 235, 230] },
-  { shape = "box", at = ["w/2 - 0.01", 0, 0.08], size = [0.02, "d", "h - 0.08"], material = "glass/clear", colour = [170, 195, 205] },
-]
-[kind.desk]
-size = [1.6, 0.8, 0.75]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", "d", 0.03], colour = [200, 195, 185] },
-  { shape = "box", at = ["-w/2 + 0.03", 0, 0], size = [0.04, "d", "h - 0.03"], colour = [150, 152, 150], repeat = { n = 2, step = ["w - 0.06", 0, 0] } },
-]
-[kind.school_desk]
-size = [1.2, 0.6, 0.71]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", "d", 0.03], colour = [200, 195, 185] },
-  { shape = "box", at = ["-w/2 + 0.03", 0, 0], size = [0.04, "d", "h - 0.03"], colour = [150, 152, 150], repeat = { n = 2, step = ["w - 0.06", 0, 0] } },
-  { shape = "box", at = [0, "d/2 + 0.25", 0], size = [0.4, 0.4, 0.43], colour = [150, 152, 150] },
-]
-[kind.shop_shelf]
-size = [2.0, 0.5, 2.0]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, "-d/2 + 0.02", 0], size = ["w", 0.04, "h"], colour = [150, 152, 150] },
-  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", 0.03], colour = [150, 152, 150], repeat = { n = 5, step = [0, 0, "(h - 0.2) / 4"] } },
-]
-[kind.shelving]
-size = [1.8, 0.45, 1.8]
-material = "prop"
-parts = [
-  { shape = "box", at = ["-w/2 + 0.02", 0, 0], size = [0.04, "d", "h"], colour = [150, 152, 150], repeat = { n = 2, step = ["w - 0.04", 0, 0] } },
-  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", 0.03], colour = [150, 152, 150], repeat = { n = 4, step = [0, 0, "(h - 0.2) / 3"] } },
-]
-[kind.shop_counter]
-size = [1.8, 0.6, 1.0]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [140, 105, 70] }]
-[kind.workbench]
-size = [1.8, 0.6, 0.9]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, "h - 0.05"], size = ["w", "d", 0.05], colour = [140, 105, 70] },
-  { shape = "box", at = ["-w/2 + 0.04", 0, 0], size = [0.06, "d", "h - 0.05"], colour = [140, 105, 70], repeat = { n = 2, step = ["w - 0.08", 0, 0] } },
-]
-[kind.furnace]
-size = [0.6, 0.75, 1.2]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [150, 152, 150] }]
-[kind.water_heater]
-size = [0.55, 0.55, 1.5]
-material = "prop"
-parts = [{ shape = "post", r = "w/2", size = [0, 0, "h"], colour = [235, 235, 230] }]
-[kind.ceiling_light]
-size = [0.3, 0.3, 0.15]
-material = "prop"
-parts = [{ shape = "post", r = "w/2", size = [0, 0, "h"], colour = [245, 240, 225] }]
-
-[kind.solar_panel]
-size = [3.4, 2.0, 0.0]
-material = "frame"
-parts = [
-  { shape = "box", at = [0, 0, 0.06], size = ["w", "d", 0.035], colour = [170, 172, 175] },
-  { shape = "box", at = [0, 0, 0.095], size = ["w - 0.04", "d - 0.04", 0.01], material = "window", colour = [28, 34, 52] },
-  { shape = "box", at = ["-w/2 + 1.0 * (i + 1)", 0, 0.1], size = [0.02, "d", 0.005], colour = [170, 172, 175], repeat = { n = "floor(w / 1.0) - 1" } },
-]
-[kind.rooftop_unit]
-size = [2.0, 1.5, 1.2]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w + 0.1", "d + 0.1", 0.1], colour = [150, 152, 150] },
-  { shape = "box", at = [0, 0, 0.1], size = ["w", "d", "h - 0.1"], colour = [190, 190, 185], tint = true },
-  { shape = "disc", at = [0, 0, "h"], r = 0.3, axis = "z", size = [0, 0, 0.02], colour = [60, 60, 60] },
-]
-[kind.hvac]
-size = [1.4, 1.0, 1.0]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w + 0.08", "d + 0.08", 0.08], colour = [150, 152, 150] },
-  { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h - 0.08"], colour = [192, 192, 186], tint = true },
-  { shape = "disc", at = [0, 0, "h"], r = "min(w, d) * 0.28", axis = "z", size = [0, 0, 0.02], colour = [55, 58, 60] },
-  { shape = "box", at = [0, "d/2 + 0.005", "h * 0.22"], size = ["w * 0.7", 0.01, "h * 0.55"], colour = [135, 138, 140] },
-]
-[kind.vent]
-size = [0.3, 0.3, 0.6]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.075, size = [0, 0, "h"], colour = [150, 152, 150] },
-  { shape = "cone", at = [0, 0, "h"], r = "w/2", r1 = 0.02, size = [0, 0, 0.12], colour = [150, 152, 150] },
-]
-[kind.skylight]
-size = [1.0, 1.0, 0.15]
-material = "frame"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [200, 200, 198] },
-  { shape = "box", at = [0, 0, "h"], size = ["w - 0.08", "d - 0.08", 0.02], material = "window", colour = [170, 195, 205] },
-]
-[kind.stair_penthouse]
-size = [3.0, 5.0, 2.4]
-material = "wall"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w", "d", "h"], colour = [128, 128, 128], tint = true },
-  { shape = "box", at = [0, "d/2", 0], size = [0.9, 0.04, 2.0], material = "door", colour = [90, 90, 95] },
-]
-
-[kind.log]
-size = [4.0, 0.4, 0.4]
-material = "bark"
-parts = [{ shape = "disc", at = [0, 0, "h/2"], r = "h/2", axis = "x", size = ["w", 0, 0], colour = [110, 85, 60] }]
-[kind.bramble]
-size = [2.0, 2.0, 1.0]
-material = "foliage"
-parts = [{ shape = "blob", at = [0, 0, 0], r = "w/2", size = [0, 0, "h"], colour = [60, 85, 40] }]
-[kind.rock_pile]
-size = [1.5, 1.5, 0.6]
-material = "plinth"
-parts = [{ shape = "blob", at = [0, 0, "-h/4"], r = "w/2", size = [0, 0, "h * 1.25"], sides = 7, colour = [145, 140, 132] }]
-
-[kind.pot]
-size = [0.4, 0.4, 0.4]
-material = "prop"
-parts = [
-  { shape = "cone", r = "w/2 - 0.06", r1 = "w/2", size = [0, 0, "h"], colour = [170, 95, 65], tint = true },
-  { shape = "blob", at = [0, 0, "h - 0.05"], r = "w/2", size = [0, 0, "h"], material = "foliage", colour = [70, 110, 50] },
-]
-[kind.garden_pond]
-size = [2.5, 1.8, 0.05]
-material = "plinth"
-parts = [
-  { shape = "disc", at = [0, 0, "h/2"], r = "w/2", axis = "z", size = [0, 0, "h"], sides = 12, colour = [160, 155, 145] },
-  { shape = "disc", at = [0, 0, "h + 0.005"], r = "w/2 - 0.3", axis = "z", size = [0, 0, 0.01], sides = 12, material = "water", colour = [70, 110, 140] },
-]
-[kind.pallet]
-size = [1.2, 0.8, 0.144]
-material = "prop"
-parts = [{ shape = "box", at = [0, 0, "0.144 * i"], size = ["w", "d", 0.13], colour = [175, 150, 110], repeat = { n = "max(floor(h / 0.144), 1)", step = [0, 0, 0] } }]
-[kind.crate]
-size = [0.6, 0.4, 0.3]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [128, 128, 128], tint = true }]
-[kind.grease_trap]
-size = [0.6, 0.6, 0.02]
-material = "prop"
-parts = [{ shape = "box", size = ["w", "d", "h"], colour = [80, 80, 80] }]
-[kind.pet_bowl]
-size = [0.2, 0.2, 0.06]
-material = "prop"
-parts = [{ shape = "cone", r = 0.08, r1 = "w/2", size = [0, 0, "h"], colour = [128, 128, 128], tint = true }]
-[kind.bicycle]
-size = [1.75, 0.5, 1.0]
-material = "vehicle"
-parts = [
-  { shape = "disc", at = [-0.52, 0, 0.335], r = 0.335, axis = "y", size = [0, 0.03, 0], colour = [30, 30, 30], repeat = { n = 2, step = [1.05, 0, 0] } },
-  { shape = "tube", at = [-0.52, 0, 0.335], path = [[0.0, 0, 0.335], [0.1, 0, 0.85], [-0.25, 0, 0.8], [-0.52, 0, 0.335]], r = 0.015, colour = [128, 128, 128], tint = true },
-  { shape = "tube", at = [0.0, 0, 0.335], path = [[0.53, 0, 0.335], [0.45, 0, "h"]], r = 0.015, colour = [128, 128, 128], tint = true },
-]
-[kind.fuel_pump]
-size = [1.0, 0.5, 2.0]
-material = "prop"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = [1.2, 0.6, 0.15], material = "concrete", colour = [180, 178, 170] },
-  { shape = "box", at = [0, 0, 0.15], size = ["w", "d", "h - 0.15"], colour = [128, 128, 128], tint = true },
-]
-[kind.bird_feeder]
-size = [0.1, 0.1, 1.8]
-material = "prop"
-parts = [
-  { shape = "post", r = 0.012, size = [0, 0, "h"], colour = [40, 40, 40] },
-  { shape = "post", at = [0, 0, 1.2], r = 0.04, size = [0, 0, 0.3], material = "glass/clear", colour = [170, 195, 205] },
-]
-
-[kind.shed]
-size = [2.4, 1.8, 2.25]
-material = "wall/wood"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "box", at = [0, 0, "-drop"], size = ["w + 0.12", "d + 0.12", "0.08 + drop"], material = "concrete", colour = [160, 158, 152] },
-  { shape = "box", at = [0, 0, 0.08], size = ["w", "d", "h * 0.72 - 0.08"], colour = [138, 106, 74], tint = true },
-  { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w", "d", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [138, 106, 74], tint = true },
-  { shape = "profile", at = [0, 0, "h * 0.70"], size = ["w + 0.24", "d + 0.28", "h * 0.31"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], material = "roof/slate", colour = [72, 74, 78] },
-  { shape = "box", at = ["-w/2", "-d/2", 0.08], size = [0.07, 0.07, "h * 0.72 - 0.08"], material = "trim", colour = [96, 74, 52], repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "box", at = ["-w/2", "d/2", 0.08], size = [0.07, 0.07, "h * 0.72 - 0.08"], material = "trim", colour = [96, 74, 52], repeat = { n = 2, step = ["w", 0, 0] } },
-  { shape = "box", at = [0, 0, "h - 0.01"], size = ["w + 0.26", 0.10, 0.06], material = "trim", colour = [58, 60, 64] },
-  { shape = "box", at = [0, "d/2 + 0.008", 0.08], size = [0.86, 0.03, "min(h * 0.67, 1.78)"], material = "trim", colour = [88, 66, 46] },
-  { shape = "box", at = [0, "d/2 + 0.014", 0.08], size = [0.76, 0.03, "min(h * 0.64, 1.72)"], material = "door", colour = [108, 78, 52] },
-  { shape = "box", at = [0.28, "d/2 + 0.036", 0.96], size = [0.03, 0.03, 0.12], material = "rail", colour = [175, 170, 155] },
-  { shape = "box", at = ["w/2 + 0.01", 0, "h * 0.36"], size = [0.03, 0.60, 0.60], material = "frame", colour = [230, 226, 218] },
-  { shape = "box", at = ["w/2 + 0.018", 0, "h * 0.39"], size = [0.02, 0.50, 0.50], material = "window", colour = [36, 46, 56] },
-  { shape = "box", at = ["w/2 + 0.024", 0, "h * 0.39"], size = [0.015, 0.03, 0.50], material = "frame", colour = [230, 226, 218] },
-  { shape = "box", at = ["w/2 + 0.024", 0, "h * 0.50"], size = [0.015, 0.50, 0.03], material = "frame", colour = [230, 226, 218] },
-]
-[kind.greenhouse]
-size = [2.4, 3.0, 2.3]
-material = "glass/clear"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "box", at = [0, 0, "-drop"], size = ["w", "d", "0.55 + drop"], material = "wall/brick", colour = [152, 108, 88] },
-  { shape = "box", at = [0, 0, 0.55], size = ["w + 0.03", "d + 0.03", 0.04], material = "trim", colour = [184, 188, 192] },
-  { shape = "box", at = [0, 0, 0.59], size = ["w - 0.06", "d - 0.06", "h * 0.72 - 0.59"], colour = [64, 84, 96] },
-  { shape = "profile", at = [0, 0, "h * 0.72"], size = ["w - 0.06", "d - 0.06", "h * 0.28"], profile = [[-0.5, 0.0], [0.0, 1.0], [0.5, 0.0]], colour = [64, 84, 96] },
-  { shape = "box", at = ["-w/2 + 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 5, step = ["(w - 0.04) / 4", 0, 0] } },
-  { shape = "box", at = ["-w/2 + 0.02", "d/2 - 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 5, step = ["(w - 0.04) / 4", 0, 0] } },
-  { shape = "box", at = ["-w/2 + 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 4, step = [0, "(d - 0.04) / 3", 0] } },
-  { shape = "box", at = ["w/2 - 0.02", "-d/2 + 0.02", 0.55], size = [0.04, 0.04, "h * 0.72 - 0.55"], material = "frame", colour = [186, 192, 196], repeat = { n = 4, step = [0, "(d - 0.04) / 3", 0] } },
-  { shape = "box", at = [0, "-d/2 + 0.02", "h * 0.46"], size = ["w", 0.03, 0.03], material = "frame", colour = [186, 192, 196] },
-  { shape = "box", at = [0, "d/2 - 0.02", "h * 0.46"], size = ["w", 0.03, 0.03], material = "frame", colour = [186, 192, 196] },
-  { shape = "box", at = [0, "-d/2 + 0.02", "h * 0.72"], size = ["w", 0.045, 0.045], material = "frame", colour = [186, 192, 196] },
-  { shape = "box", at = [0, "d/2 - 0.02", "h * 0.72"], size = ["w", 0.045, 0.045], material = "frame", colour = [186, 192, 196] },
-  { shape = "box", at = ["-w/2 + 0.02", 0, "h * 0.72"], size = [0.045, "d", 0.045], material = "frame", colour = [186, 192, 196] },
-  { shape = "box", at = ["w/2 - 0.02", 0, "h * 0.72"], size = [0.045, "d", 0.045], material = "frame", colour = [186, 192, 196] },
-  { shape = "tube", at = ["-w/2 + 0.02", "-d/2 + 0.02", "h * 0.72"], path = [["-w/2 + 0.02", 0, "h - 0.02"], ["-w/2 + 0.02", "d/2 - 0.02", "h * 0.72"]], r = 0.02, sides = 4, material = "frame", colour = [186, 192, 196], repeat = { n = 5, step = ["(w - 0.04) / 4", 0, 0] } },
-  { shape = "box", at = [0, 0, "h - 0.03"], size = ["w", 0.055, 0.055], material = "frame", colour = [186, 192, 196] },
-  { shape = "box", at = [-0.36, "d/2 + 0.01", 0.0], size = [0.045, 0.045, "h * 0.72"], material = "frame", colour = [174, 180, 184], repeat = { n = 2, step = [0.72, 0, 0] } },
-]
-[kind.pool]
-size = [6.0, 3.5, 0.06]
-material = "concrete"
-vars = { drop = 0.0 }
-parts = [
-  { shape = "box", at = [0, 0, "-drop"], size = ["w", "d", "h + drop"], colour = [198, 194, 186] },
-  { shape = "box", at = [0, 0, "h + 0.002"], size = ["w - 0.5", "d - 0.5", 0.008], material = "water/pool", colour = [80, 155, 190] },
-]
-
 [kind.daisy]
 size = [0.12, 0.12, 0.05]
-material = "foliage/oval"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w", 0.0, 0.024], turn = "i / 2", colour = [82, 124, 56], repeat = { n = 2 } },
-  { shape = "disc", axis = "z", at = [0.022, 0.012, 0.036], r = 0.013, sides = 4, size = [0, 0, 0], material = "foliage", colour = [245, 245, 238] },
-  { shape = "disc", axis = "z", at = [0.022, 0.012, 0.039], r = 0.005, sides = 3, size = [0, 0, 0], material = "foliage", colour = [235, 195, 45] },
-  { shape = "disc", axis = "z", at = [-0.020, -0.014, 0.031], r = 0.011, sides = 4, size = [0, 0, 0], material = "foliage", colour = [245, 245, 238] },
-  { shape = "disc", axis = "z", at = [-0.020, -0.014, 0.034], r = 0.0045, sides = 3, size = [0, 0, 0], material = "foliage", colour = [235, 195, 45] },
-]
+material = "foliage"
+parts = []
+
 [kind.clover]
 size = [0.22, 0.22, 0.055]
-material = "foliage/oval"
-parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w", 0.0, 0.036], turn = "i / 2", colour = [78, 122, 58], repeat = { n = 2 } },
-  { shape = "disc", axis = "z", at = [0.04, 0.024, 0.042], r = 0.011, sides = 4, size = [0, 0, 0], material = "foliage", colour = [238, 236, 224] },
-  { shape = "disc", axis = "z", at = [-0.045, -0.018, 0.038], r = 0.010, sides = 4, size = [0, 0, 0], material = "foliage", colour = [238, 236, 224] },
-]
+material = "foliage"
+parts = []
+
 [kind.kerb_weed]
 size = [0.18, 0.18, 0.18]
-material = "foliage/oval"
-parts = [{ shape = "box", at = [0, 0, 0], size = ["w", 0.0, "h"], turn = "i / 3", colour = [86, 124, 54], repeat = { n = 3 } }]
-[kind.fern]
-size = [0.6, 0.6, 0.4]
-material = "foliage/oval"
-parts = [{ shape = "box", at = [0, 0, 0], size = ["w", 0.0, "h"], turn = "i / 3", colour = [78, 122, 56], repeat = { n = 3 } }]
+material = "foliage"
+parts = []
+
 [kind.puddle]
 size = [1.2, 0.8, 0.003]
 material = "water"
 parts = []
+
 [kind.leaf_litter]
 size = [0.0, 0.0, 0.0]
 material = "foliage"
 parts = []
 
-[kind.culvert_end]
-size = [2.0, 0.6, 0.8]
-material = "wall/concrete"
+[kind.catenary_mast]
+size = [0.3, 0.3, 6.2]
+material = "prop"
 parts = [
-  { shape = "box", at = [0, 0, 0], size = ["w", 0.28, "h"], colour = [152, 150, 144] },
-  { shape = "box", at = [0, 0, "h"], size = ["w + 0.08", 0.34, 0.07], colour = [164, 162, 156] },
-  { shape = "box", at = ["-w/2 + 0.12", 0.26, 0], size = [0.22, 0.36, "h * 0.65"], colour = [146, 144, 138] },
-  { shape = "box", at = ["w/2 - 0.12", 0.26, 0], size = [0.22, 0.36, "h * 0.65"], colour = [146, 144, 138] },
-  { shape = "disc", axis = "y", at = [0, 0.15, "h * 0.36"], r = "min(h * 0.32, w * 0.26)", size = [0, 0.06, 0], sides = 12, material = "prop", colour = [24, 24, 26] },
+  { shape = "box", at = [0, 0, 0], size = [0.36, 0.36, 0.25], colour = [132, 134, 130] },
+  { shape = "post", at = [0, 0, 0.25], r = 0.09, size = [0, 0, "h - 0.25"], colour = [92, 98, 104] },
+  { shape = "box", at = [0, 0.85, "h - 0.35"], size = [0.08, 1.7, 0.08], colour = [92, 98, 104] },
+]
+
+[kind.speed_camera]
+size = [0.32, 0.38, 3.4]
+material = "prop"
+parts = [
+  { shape = "post", at = [0, 0, 0], r = 0.055, size = [0, 0, "h - 0.35"], colour = [136, 140, 144] },
+  { shape = "box", at = [0, 0.04, "h - 0.45"], size = [0.28, 0.36, 0.48], colour = [232, 190, 48] },
+  { shape = "box", at = [0, 0.23, "h - 0.26"], size = [0.16, 0.02, 0.14], colour = [24, 28, 32] },
+  { shape = "box", at = [0, 0.23, "h - 0.42"], size = [0.10, 0.02, 0.08], material = "glass/clear", colour = [32, 42, 52] },
+]
+
+[kind.clock]
+size = [0.65, 0.22, 3.5]
+material = "prop"
+parts = [
+  { shape = "post", at = [0, 0, 0], r = 0.09, size = [0, 0, 0.65], colour = [46, 52, 56] },
+  { shape = "post", at = [0, 0, 0.65], r = 0.055, size = [0, 0, "h - 1.15"], colour = [46, 52, 56] },
+  { shape = "disc", at = [0, 0, "h - 0.32"], r = "w * 0.46", size = ["w", "d", "w"], axis = "y", sides = 16, colour = [46, 52, 56] },
+  { shape = "disc", at = [0, "d * 0.5 + 0.008", "h - 0.32"], r = "w * 0.38", size = ["w", 0.014, "w"], axis = "y", sides = 16, colour = [238, 234, 224] },
+  { shape = "disc", at = [0, "-d * 0.5 - 0.008", "h - 0.32"], r = "w * 0.38", size = ["w", 0.014, "w"], axis = "y", sides = 16, colour = [238, 234, 224] },
+  { shape = "box", at = [0, "d * 0.5 + 0.018", "h - 0.22"], size = [0.028, 0.01, "w * 0.26"], colour = [24, 26, 30] },
+  { shape = "box", at = ["w * 0.09", "d * 0.5 + 0.018", "h - 0.32"], size = ["w * 0.20", 0.01, 0.028], colour = [24, 26, 30] },
 ]

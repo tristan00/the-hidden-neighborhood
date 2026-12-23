@@ -1,0 +1,76 @@
+{
+ "id": "landuse_gb_os_openmap",
+ "name": "OS OpenMap Local Functional Sites (Great Britain, Ordnance Survey ArcGIS)",
+ "license": "Open Government Licence v3 (Crown copyright and database right, Ordnance Survey)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   49.7,
+   -8.7,
+   61.0,
+   2.0
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  51.59533,
+  -0.03358
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/qHLhLQrcvEnxjtPr/arcgis/rest/services/OS_OpenMap_Local_Functional_Sites/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ID,DISTNAME,SITETHEME&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ID": "*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "name": "DISTNAME",
+    "use": "SITETHEME"
+   },
+   "codes": {
+    "use": [
+     [
+      "Education",
+      "school"
+     ],
+     [
+      "Medical Care",
+      "hospital"
+     ],
+     [
+      "Sport And Leisure",
+      "recreation_ground"
+     ],
+     [
+      "Road Transport",
+      "parking"
+     ],
+     [
+      "Rail Transport",
+      "railway"
+     ],
+     [
+      "Utility",
+      "industrial"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

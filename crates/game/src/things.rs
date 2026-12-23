@@ -34,6 +34,7 @@ fn in_bb(p: Pt, bb: [f64; 4]) -> bool {
 pub struct KindDef {
     pub props: Vec<String>,
     pub surfaces: Vec<String>,
+    pub yard_objects: Vec<String>,
     pub trees: String,
     pub shrubs: bool,
     pub doors: Vec<String>,
@@ -171,6 +172,8 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     }
     let mut out: Vec<Thing> = vec![];
     let mk = |kind: &str, k: &KindDef, p: Pt, z: f64, from: String, home: Option<usize>, facing: Option<Pt>, st: String| Thing { kind: kind.into(), p, z, facing, home, from, state: st, stock: k.food.max(k.water), range: k.range, cone: k.cone, at: None };
+    let mut placed_grid: FastMap<(i64, i64), Vec<usize>> = FastMap::default();
+    let placed_cell = |p: Pt| ((p[0] * 0.5).floor() as i64, (p[1] * 0.5).floor() as i64);
     let mut unknown_genus = 0;
     c.grid()?;
     let g = c.grid.as_ref().expect("checked above");
@@ -190,6 +193,12 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 out.push(mk(name, k, q, ground(q), format!("surface:{i}"), None, None, String::new()));
             }
         }
+        if !k.yard_objects.is_empty() {
+            for (i, y) in map.yard_objects.iter().enumerate().filter(|(_, y)| k.yard_objects.contains(&y.kind)) {
+                let q = centroid(&y.rings);
+                out.push(mk(name, k, q, ground(q), format!("yard_object:{i}"), None, None, String::new()));
+            }
+        }
         if k.trees == "fruit" {
             for (i, t) in map.trees.iter().enumerate() {
                 if t.genus.is_empty() {
@@ -202,7 +211,7 @@ pub fn run(c: &mut Ctx) -> Result<()> {
         if k.shrubs {
             for (i, s) in map.shrubs.iter().enumerate() {
                 let q = centroid(&s.rings);
-                let q = if inside(q, &s.rings) { q } else { s.rings.first().and_then(|r| r.first()).copied().unwrap_or(q) };
+                let Some(q) = (if inside(q, &s.rings) { Some(q) } else { map::ground::shrub_interior(&s.rings) }) else { continue };
                 out.push(mk(name, k, q, ground(q), format!("shrub:{i}"), None, None, String::new()));
             }
         }
@@ -299,12 +308,48 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                     continue;
                 }
                 let b = &map.buildings[s.building];
-                let q = centroid(&b.rings);
-                out.push(mk(name, k, q, ground(q) + b.floor.unwrap_or(0.0), format!("building:{}", s.building), None, None, String::new()));
+                let anchored = map.interiors.iter().enumerate().find(|(_, it)| it.building == s.building).and_then(|(ii, it)| {
+                    let base = interior_bases[ii];
+                    let (li, lv) = it.levels.iter().enumerate().filter(|(_, l)| l.z >= 0.0).min_by(|(_, a), (_, c)| a.z.total_cmp(&c.z))?;
+                    let shelf = lv.furniture.iter().enumerate().find(|(_, f)| matches!(f.kind.as_str(), "shop_shelf" | "shop_counter" | "service_counter" | "counter" | "shelving"))?;
+                    Some((shelf.1.p, base + lv.z, format!("interior:{ii}/{li}/furniture:{}", shelf.0)))
+                });
+                let (q, z, from) = anchored.unwrap_or_else(|| {
+                    let q = centroid(&b.rings);
+                    (q, ground(q) + b.floor.unwrap_or(0.0), format!("building:{}", s.building))
+                });
+                out.push(mk(name, k, q, z, from, None, None, String::new()));
             }
         }
         if k.per_home > 0 || !k.per_pet.is_empty() {
+            placed_grid.clear();
+            for (idx, t) in out.iter().enumerate() {
+                if !t.from.starts_with("interior:") {
+                    placed_grid.entry(placed_cell(t.p)).or_default().push(idx);
+                }
+            }
             let open = |cell: usize| g.bld[cell] == 0 && g.water[cell] == 0.0 && g.bar[cell] == 0;
+            let spot_clear = |grid: &FastMap<(i64, i64), Vec<usize>>, out: &[Thing], q: Pt, qz: f64, my_r: f64, min_sep: f64| -> bool {
+                let (cx, cy) = placed_cell(q);
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        if let Some(bucket) = grid.get(&(cx + dx, cy + dy)) {
+                            for &oi in bucket {
+                                let o = &out[oi];
+                                if (o.z - qz).abs() > 1.2 {
+                                    continue;
+                                }
+                                let orad = d.kind.get(&o.kind).map_or(0.2, |ok| ok.radius);
+                                let req = (orad + my_r + 0.15).max(min_sep);
+                                if (o.p[0] - q[0]).hypot(o.p[1] - q[1]) < req {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+                true
+            };
             let mut last_key: Option<(usize, bool, [u64; 2])> = None;
             let mut cached_spots: Vec<Pt> = vec![];
             for (hi, h) in c.layer.homes.iter().enumerate() {
@@ -342,11 +387,46 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                     last_key = Some(cache_key);
                 }
                 let base = cached_spots.first().copied().unwrap_or(aim);
+                let mut ring_spots: Vec<Pt> = Vec::new();
+                for r in [1.35, 1.85, 2.45, 3.1] {
+                    for s in 0..12 {
+                        let ang = std::f64::consts::TAU * s as f64 / 12.0;
+                        let cand = [base[0] + ang.cos() * r, base[1] + ang.sin() * r];
+                        if g.f.at(cand).is_some_and(open) {
+                            ring_spots.push(cand);
+                        }
+                    }
+                }
+                let strict_sep = (k.radius + 0.55).max(1.2);
                 for j in 0..n {
-                    let cand = [base[0] + j as f64 * k.radius * 2.0, base[1]];
-                    let q = if g.f.at(cand).is_some_and(open) { cand } else { cached_spots.get(j).copied().unwrap_or(base) };
+                    let q = cached_spots
+                        .iter()
+                        .chain(ring_spots.iter())
+                        .copied()
+                        .find(|&pt| spot_clear(&placed_grid, &out, pt, ground(pt), k.radius, strict_sep))
+                        .or_else(|| {
+                            cached_spots
+                                .iter()
+                                .chain(ring_spots.iter())
+                                .copied()
+                                .find(|&pt| spot_clear(&placed_grid, &out, pt, ground(pt), k.radius, 0.0))
+                        })
+                        .unwrap_or_else(|| [base[0] + (j + 1) as f64 * (k.radius * 2.0 + 1.25), base[1]]);
                     let st = k.states.first().cloned().unwrap_or_default();
-                    out.push(mk(name, k, q, ground(q), String::new(), Some(hi), None, st));
+                    let qz = ground(q);
+                    let idx = out.len();
+                    out.push(mk(name, k, q, qz, String::new(), Some(hi), None, st));
+                    placed_grid.entry(placed_cell(q)).or_default().push(idx);
+                }
+                if name == "pet_bowl" {
+                    if let Some((ii, it)) = map.interiors.iter().enumerate().find(|(_, it)| it.building == h.building) {
+                        if let Some((li, lv)) = it.levels.iter().enumerate().filter(|(_, l)| l.z >= 0.0).min_by(|(_, a), (_, c)| a.z.total_cmp(&c.z)) {
+                            if let Some((ri, rm)) = lv.rooms.iter().enumerate().find(|(_, r)| matches!(r.kind.as_str(), "kitchen" | "utility" | "hall")) {
+                                let q = centroid(&rm.rings);
+                                out.push(mk(name, k, q, interior_bases[ii] + lv.z, format!("interior:{ii}/{li}/room:{ri}"), Some(hi), None, String::new()));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -609,5 +689,53 @@ mod tests {
         let water_count = ctx.layer.things.iter().filter(|t| td.kind.get(&t.kind).is_some_and(|k| k.water > 0.0)).count();
         assert!(water_count > 0, "dry residential map must synthesize realistic urban water access");
         assert!(ctx.layer.things.iter().any(|t| t.kind == "bird_bath" || t.kind == "drain_inlet"));
+    }
+
+    #[test]
+    fn home_bin_and_pet_bowl_are_spatially_separated_and_outside_footprints() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let map = Map {
+            meta: Meta { lat: 52.0, lon: 5.9, half_size: 40.0, label: "sep_test".into(), ..Meta::default() },
+            ..Map::default()
+        };
+        let mut layer = GameLayer {
+            homes: vec![Home {
+                building: 0,
+                door: [10.0, 10.0],
+                kerb: [10.0, 15.0],
+                garden: vec![vec![[5.0, 2.0], [15.0, 2.0], [15.0, 8.0], [5.0, 8.0], [5.0, 2.0]]],
+                share: vec![vec![[0.0, 0.0], [20.0, 0.0], [20.0, 15.0], [0.0, 15.0], [0.0, 0.0]]],
+                residents: vec![map::game::Resident { role: "dog".into(), age: 4, ..map::game::Resident::default() }],
+                ..Home::default()
+            }],
+            ..GameLayer::default()
+        };
+        let mut ledger = Ledger::default();
+        let mut ctx = Ctx { map: &map, layer: &mut layer, ledger: &mut ledger, grid: None };
+        crate::grid::run(&mut ctx).expect("grid");
+        run(&mut ctx).expect("things");
+        let td = td().expect("things def");
+        let bins: Vec<_> = ctx.layer.things.iter().filter(|t| t.kind == "home_bin").collect();
+        let bowls: Vec<_> = ctx.layer.things.iter().filter(|t| t.kind == "pet_bowl" && !t.from.starts_with("interior:")).collect();
+        assert!(!bins.is_empty());
+        assert!(!bowls.is_empty());
+        let bowl_r = td.kind["pet_bowl"].radius;
+        for b in &bins {
+            for p in &bowls {
+                let d = (b.p[0] - p.p[0]).hypot(b.p[1] - p.p[1]);
+                assert!(d >= 1.2, "home_bin and pet_bowl too close: {d}m at {:?} vs {:?}", b.p, p.p);
+            }
+        }
+        for p in &bowls {
+            for other in &ctx.layer.things {
+                if other.from.starts_with("interior:") || std::ptr::eq(*p, other) {
+                    continue;
+                }
+                let orad = td.kind.get(&other.kind).map_or(0.2, |k| k.radius);
+                let d = (other.p[0] - p.p[0]).hypot(other.p[1] - p.p[1]);
+                assert!(d >= orad + bowl_r, "pet_bowl inside {} footprint: d={d}, min={}", other.kind, orad + bowl_r);
+            }
+        }
     }
 }

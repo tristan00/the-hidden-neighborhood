@@ -1,0 +1,40 @@
+{
+ "id": "dem_it_tinitaly",
+ "name": "INGV TINITALY 1.1 10 m Digital Terrain Model (Italy, WCS)",
+ "license": "CC BY 4.0 (Istituto Nazionale di Geofisica e Vulcanologia)",
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 10,
+ "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
+ "coverage": [
+  [
+   36.6,
+   6.6,
+   47.1,
+   18.6
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "sample": [
+  41.899,
+  12.473
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://tinitaly.pi.ingv.it/TINItaly_1_1/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE=TINItaly_1_1:tinitaly_dem&CRS=EPSG:3857&RESPONSE_CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=GeoTIFF",
+  "format": "tiff",
+  "bands": [
+   "dtm"
+  ],
+  "pixel_m": 10.0,
+  "max_px": 1000,
+  "nodata": -9999.0,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

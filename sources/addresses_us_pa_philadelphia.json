@@ -1,0 +1,47 @@
+{
+ "id": "addresses_us_pa_philadelphia",
+ "name": "Philadelphia AIS Address Points (City of Philadelphia)",
+ "license": "Public Domain (City of Philadelphia Open Data)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   39.86,
+   -75.29,
+   40.14,
+   -74.95
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.0188,
+  -75.04738
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/AIS_Address_Points/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=id,address_full,street_name,unit_num,zip_code&f=geojson&orderByFields=objectid&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "address_full": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "register_id": "id",
+    "housenumber": "address_full",
+    "street": "street_name",
+    "unit": "unit_num",
+    "postcode": "zip_code"
+   }
+  }
+ ]
+}

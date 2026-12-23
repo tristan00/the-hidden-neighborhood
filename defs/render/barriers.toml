@@ -4,7 +4,7 @@ gate_frame = 0.07
 sides = 8
 
 [material]
-wood = [150, 115, 80]
+wood = [148, 120, 88]
 metal = [62, 64, 66]
 vinyl = [232, 232, 226]
 brick = [150, 85, 65]
@@ -12,10 +12,19 @@ stone = [165, 158, 145]
 concrete = [182, 182, 176]
 glass = [175, 200, 210]
 plant = [40, 95, 40]
-unstated = [128, 128, 128]
+unstated = [148, 120, 88]
 
 [form.unstated]
-slab = 0.1
+post = 0.1
+spacing = 1.83
+post_cap = 0.025
+rails = [0.18, 0.5, 0.84]
+rail = 0.075
+rail_depth = 0.038
+rail_offset = 0.026
+board = 0.145
+board_depth = 0.02
+board_gap = 0.008
 [form.wall]
 slab = 0.215
 coping = [0.03, 0.06]
@@ -26,29 +35,42 @@ pier = 0.33
 pier_spacing = 3.0
 pier_rise = 0.1
 [form.solid]
-slab = 0.1
+slab = 0.14
+coping = [0.025, 0.05]
+pier = 0.22
+pier_spacing = 3.0
+pier_rise = 0.04
 [form.panel]
-slab = 0.03
 post = 0.1
 spacing = 1.83
+post_cap = 0.025
+rails = [0.18, 0.5, 0.84]
+rail = 0.075
+rail_depth = 0.038
+rail_offset = 0.026
+board = 0.145
+board_depth = 0.02
+board_gap = 0.008
 [form.picket]
 post = 0.1
 spacing = 2.44
+post_cap = 0.022
 rails = [0.2, 0.75]
 rail = 0.09
 rail_depth = 0.04
+rail_offset = 0.022
 bar = 0.09
 bar_depth = 0.02
 gap = 0.06
 point = 0.06
 [form.chain_link]
-post = 0.06
-spacing = 3.05
-rails = [1.0]
-rail = 0.04
-rail_depth = 0.04
-mesh = 0.3
-wire = 0.012
+post = 0.055
+spacing = 2.8
+rails = [0.04, 1.0]
+rail = 0.032
+rail_depth = 0.032
+mesh = 0.14
+wire = 0.0055
 [form.railing]
 post = 0.05
 spacing = 2.0
@@ -76,12 +98,9 @@ gap = 0.25
 [form.hedge]
 plant = true
 [form.guard_rail]
-post = 0.15
+post = 0.12
 spacing = 1.905
-rails = [0.8]
-rail = 0.31
-rail_depth = 0.08
-rail_offset = 0.2
+profile = [[-0.02, 0.62], [0.045, 0.66], [0.045, 0.74], [-0.01, 0.77], [0.045, 0.80], [0.045, 0.88], [-0.02, 0.92], [-0.04, 0.88], [-0.04, 0.66]]
 [form.jersey]
 profile = [[-0.305, 0.0], [0.305, 0.0], [0.255, 0.1], [0.075, 0.4], [0.075, 1.0], [-0.075, 1.0], [-0.075, 0.4], [-0.255, 0.1]]
 [form.chain]

@@ -1,0 +1,46 @@
+{
+ "id": "water_us_tx_hydro",
+ "name": "Texas NHD Hydrography Waterbodies (TxGIO)",
+ "license": "public domain / CC0 (Texas Geographic Information Office / USGS NHD)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   25.83,
+   -106.65,
+   36.51,
+   -93.51
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  32.83,
+  -96.72
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://feature.geographic.texas.gov/arcgis/rest/services/Hydrography/Tx_Rivers_Streams_Waterbodies/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,gnis_name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "set": {
+    "type": "water"
+   },
+   "attrs": {
+    "name": "gnis_name",
+    "register_id": "objectid"
+   }
+  }
+ ]
+}

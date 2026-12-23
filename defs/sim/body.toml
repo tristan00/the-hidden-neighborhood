@@ -1,15 +1,16 @@
 gravity = 9.80665
 
-froude_walk = 0.25
+froude_walk = 0.62
 froude_run = 2.5
-froude_sneak = 0.04
+froude_sneak = 0.16
 
 substep_m = 0.04
 
-climb_share = 0.5
+climb_share = 0.85
 mantle_s = 0.6
 fence_top_share = 0.08
 fatal_drops = 4.0
+raised_bed = [1.25, 0.64, 0.44]
 recover_s = 3.0
 rest_m = 30.0
 vault_share = 0.3
@@ -34,7 +35,7 @@ roof_step_m = 1.0
 flat_roofs = ["flat", ""]
 climb_elements = ["drainpipe", "downpipe"]
 swim_share = 0.4
-water_kinds = ["water"]
+water_kinds = ["water", "pool", "hot_tub"]
 
 wire_half = 0.01
 wire_grip = "pipe"
@@ -42,7 +43,7 @@ wire_grip = "pipe"
 bicycle_height = 1.05
 
 [grip]
-wall_material = { brick = "rough", stone = "rough", masonry = "rough", wood = "rough", timber = "rough", render = "none", plaster = "none", concrete = "none", glass = "none", metal = "none", unknown = "none" }
+wall_material = { brick = "none", stone = "none", masonry = "none", wood = "rough", timber = "rough", render = "none", plaster = "none", concrete = "none", glass = "none", metal = "none", unknown = "none" }
 barrier_form = { chain_link = "mesh", mesh = "mesh", wire = "mesh", railing = "rails", picket = "rails", rail = "rails", wall = "rough", panel = "none", solid = "none", open = "rails", hedge = "none", unknown = "none" }
 
 [gap]
@@ -72,7 +73,9 @@ bicycle_parking = 0.5
 bus_stop = 1.0
 furniture = 0.4
 billboard = 0.5
-pole = 0.12
+pole = 0.135
+utility_pole = 0.145
+power_pole = 0.145
 street_lamp = 0.12
 traffic_signal = 0.12
 bollard = 0.1
@@ -83,13 +86,21 @@ utility_pole = "pipe"
 power_pole = "pipe"
 flagpole = "pipe"
 mast = "pipe"
+telecom_mast = "pipe"
+power_tower = "rails"
+pylon = "rails"
 street_lamp = "pipe"
 transformer = "rough"
+swing = "rails"
+slide = "rails"
+climbing_frame = "rails"
+play_structure = "rails"
 
 [thickness]
 default = 0.04
 wall = 0.215
 hedge = 0.6
+panel = 0.1
 solid = 0.1
 railing = 0.02
 chain_link = 0.02
@@ -104,10 +115,50 @@ swim = 2.5
 max_nodes = 300000
 arrive_cells = 1.0
 snap_m = 2.0
+pocket_cells = 64
 
 [indoor]
 cell_m = 0.2
 tight_cost = 4.0
 max_nodes = 20000
-open_under = { table = 0.65, desk = 0.65, dining_table = 0.65, coffee_table = 0.35, bed = 0.25 }
+open_under = { table = 0.65, desk = 0.65, dining_table = 0.65, school_desk = 0.65, chair = 0.40, coffee_table = 0.35, workbench = 0.65, bed = 0.25 }
 furniture_radius = 0.4
+
+[den.under]
+shape = "box"
+size = [2.0, 2.0, 0.5]
+inward = 1.0
+drop = 0.5
+
+[den.earth]
+shape = "tunnel"
+size = [0.6, 0.8, 0.25]
+chamber = [1.2, 1.4, 2.0]
+inward = 1.5
+drop = 1.0
+
+[den.sett]
+shape = "tunnel"
+size = [1.0, 1.5, 0.3]
+chamber = [1.6, 2.0, 2.2]
+inward = 2.0
+drop = 1.5
+
+[den.burrow]
+shape = "tunnel"
+size = [0.25, 0.4, 0.08]
+chamber = [1.2, 1.4, 2.0]
+inward = 0.5
+drop = 0.4
+
+[den_build]
+line_grow = [1.3, 1.3]
+line_drop_m = 0.18
+line_stages = 2
+hole_len_m = [3.0, 9.0]
+hole_cone_deg = 60.0
+hole_steps = 3
+hedge_bonus = 4.0
+hole_clear_m = 1.1
+hole_roomy_m = 2.0
+roomy_bonus = 1.0

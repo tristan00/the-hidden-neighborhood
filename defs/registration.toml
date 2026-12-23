@@ -1,6 +1,7 @@
 max_shift_m = 10.0
 step_m = 0.5
 min_gain = 0.02
+min_corr = 0.25
 coarse_sample_m = 3.0
 refine_steps = 3
 

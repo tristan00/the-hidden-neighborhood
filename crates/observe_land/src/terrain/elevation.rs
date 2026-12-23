@@ -1,5 +1,5 @@
+use map::area::ObservedTerrain;
 use map::gx::P;
-use map::schema::Terrain;
 use map::raster::Raster;
 use observe::world::World;
 use anyhow::{bail, Result};
@@ -55,66 +55,35 @@ pub fn run(w: &mut World) -> Result<()> {
     let x0 = -w.half;
     let px = r.pixel_m();
     let smooth = px > d.cell;
-    let mut z = Vec::with_capacity(n * n);
-    let mut missing = 0;
+    let mut raw = Vec::with_capacity(n * n);
+    let mut sorted = Vec::with_capacity(n * n);
     for j in 0..n {
         for i in 0..n {
             let p = P { x: x0 + i as f64 * d.cell, y: x0 + j as f64 * d.cell };
-            let v = if smooth { bilinear(r, b, p) } else { boxed(r, b, p, d.cell) };
-            missing += v.is_none() as usize;
-            z.push(v.map_or(f32::NAN, |v| v as f32));
+            let v = if smooth { bilinear(r, b, p) } else { boxed(r, b, p, d.cell) }.filter(|x| x.is_finite());
+            if let Some(x) = v {
+                sorted.push(x as f32);
+            }
+            raw.push(v);
         }
     }
-    if missing == n * n {
+    if sorted.is_empty() {
         bail!("terrain: the {} raster covers no node of the map", src.raster);
     }
-    let filled = fill(&mut z, n, n);
-    if !filled.is_empty() {
-        w.ledger.infer(&format!("terrain nodes the {} raster does not cover, filled from their measured neighbours", src.raster), filled.len());
-    }
-    let mut sorted: Vec<f32> = z.iter().enumerate().filter(|(k, _)| filled.binary_search(&(*k as u32)).is_err()).map(|(_, v)| *v).collect();
     sorted.sort_by(|a, b| a.total_cmp(b));
     let datum = sorted[sorted.len() / 2] as f64;
-    let z: Vec<f32> = z.iter().map(|v| (*v as f64 - datum) as f32).collect();
-    w.ledger.param("terrain.raster", serde_json::json!(format!("{}/{}", src.raster, src.band)), true, n * n);
+    let missing = n * n - sorted.len();
+    let z: Vec<Option<f32>> = raw.into_iter().map(|v| v.map(|x| (x - datum) as f32)).collect();
+    let source = format!("{}/{}", src.raster, src.band);
+    w.ledger.observe(&format!("terrain nodes measured from {}", src.raster), sorted.len());
+    if missing > 0 {
+        w.ledger.gap("terrain nodes", format!("{missing} of {} nodes outside {} (left None)", n * n, src.raster));
+    }
+    w.ledger.param("terrain.raster", serde_json::json!(source), true, n * n);
     w.ledger.param("terrain.pixel_m", serde_json::json!(px), true, n * n);
     w.ledger.param("terrain.sampling", serde_json::json!(if smooth { "bilinear" } else { "cell mean" }), true, n * n);
     w.ledger.param("terrain.datum", serde_json::json!(datum), true, n * n);
     w.ledger.param("terrain.relief", serde_json::json!([sorted[0], sorted[sorted.len() - 1]]), true, n * n);
-    w.map.terrain = Some(Terrain { cell: d.cell, x0, y0: x0, nx: n, ny: n, datum, z, filled });
+    w.area.terrain = Some(ObservedTerrain { cell: d.cell, x0, y0: x0, nx: n, ny: n, datum, z, source });
     Ok(())
-}
-
-pub fn fill(z: &mut [f32], nx: usize, ny: usize) -> Vec<u32> {
-    let mut filled = vec![];
-    loop {
-        let todo: Vec<(usize, f32)> = (0..nx * ny)
-            .filter(|k| z[*k].is_nan())
-            .filter_map(|k| {
-                let (i, j) = ((k % nx) as i64, (k / nx) as i64);
-                let mut v = vec![];
-                for dj in -1..=1i64 {
-                    for di in -1..=1i64 {
-                        let (a, b) = (i + di, j + dj);
-                        if a >= 0 && b >= 0 && (a as usize) < nx && (b as usize) < ny {
-                            let x = z[b as usize * nx + a as usize];
-                            if x.is_finite() {
-                                v.push(x);
-                            }
-                        }
-                    }
-                }
-                (!v.is_empty()).then(|| (k, v.iter().sum::<f32>() / v.len() as f32))
-            })
-            .collect();
-        if todo.is_empty() {
-            break;
-        }
-        for (k, v) in todo {
-            z[k] = v;
-            filled.push(k as u32);
-        }
-    }
-    filled.sort();
-    filled
 }

@@ -1652,14 +1652,73 @@
   "kind": "parcel",
   "fields": {
    "use": "DOR_UC",
-   "building_start_date": "ACT_YR_BLT"
+   "building_start_date": "ACT_YR_BLT",
+   "building_units": "NO_RES_UNT",
+   "_living_area_sqft": "TOT_LVG_AR"
   },
   "words": {
    "use": [
     [
+     "vacant",
+     [
+      "=000",
+      "=0"
+     ]
+    ],
+    [
+     "common_area",
+     [
+      "=009",
+      "=9"
+     ]
+    ],
+    [
      "residential",
      [
       "<10"
+     ]
+    ],
+    [
+     "golf_course",
+     [
+      "=038",
+      "=38"
+     ]
+    ],
+    [
+     "commercial",
+     [
+      "<40"
+     ]
+    ],
+    [
+     "industrial",
+     [
+      "<50"
+     ]
+    ],
+    [
+     "agricultural",
+     [
+      "<70"
+     ]
+    ],
+    [
+     "institutional",
+     [
+      "<80"
+     ]
+    ],
+    [
+     "government",
+     [
+      "<90"
+     ]
+    ],
+    [
+     "open_space",
+     [
+      "<100"
      ]
     ],
     [

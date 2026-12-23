@@ -1,11 +1,25 @@
 use geo::{Contains, InteriorPoint};
 use observe::world::World;
 
-const KIND: &str = "waste_zone";
-const DAYS: &[&str] = &["waste_days", "recycling_days"];
+const KINDS: &[&str] = &["waste_zone", "waste_collection"];
+const DAYS: &[(&str, &str)] = &[
+    ("waste_days", "waste_days"),
+    ("refuse_days", "waste_days"),
+    ("recycling_days", "recycling_days"),
+];
 
 pub fn attach(w: &mut World) {
-    let zones: Vec<_> = w.facts.get(KIND).iter().filter_map(|c| Some((c.area()?.clone(), DAYS.iter().filter_map(|k| Some((k.to_string(), c.s(k)?.to_string()))).collect::<Vec<_>>()))).collect();
+    let zones: Vec<_> = KINDS
+        .iter()
+        .flat_map(|k| w.facts.get(k).iter())
+        .filter_map(|c| {
+            let days: Vec<_> = DAYS
+                .iter()
+                .filter_map(|&(src, dst)| Some((dst.to_string(), c.s(src)?.to_string())))
+                .collect();
+            Some((c.area()?.clone(), days))
+        })
+        .collect();
     if zones.is_empty() {
         return;
     }

@@ -25,10 +25,10 @@
   41.805,
   -87.6
  ],
- "tile_zoom": 16,
+ "tile_zoom": 0,
  "params": {
   "protocol": "wfs",
-  "url": "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/NHDPlus_High_Resolution_9March2023_view/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=gnis_name,ftype&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "url": "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/NHDPlus_High_Resolution_9March2023_view/FeatureServer/0/query?where=ftype%20IN%20(460,336,428)&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=gnis_name,ftype,fcode&f=geojson&resultOffset={start}&resultRecordCount={count}",
   "page": 1000,
   "max_pages": 20,
   "axis": "lonlat"
@@ -41,7 +41,20 @@
    "kind": "waterway",
    "geom": "line",
    "attrs": {
-    "name": "gnis_name"
+    "name": "gnis_name",
+    "intermittent": "fcode"
+   },
+   "codes": {
+    "intermittent": [
+     [
+      "46003|46007",
+      "yes"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
    },
    "set": {
     "type": "stream"

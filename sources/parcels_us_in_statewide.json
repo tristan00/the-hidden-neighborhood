@@ -1,0 +1,42 @@
+{
+ "id": "parcels_us_in_statewide",
+ "name": "Indiana IGIO IndianaMap Statewide Parcels",
+ "license": "public domain (Indiana Geographic Information Office)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 44,
+ "coverage": [
+  [
+   37.77,
+   -88.1,
+   41.76,
+   -84.78
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  39.7684,
+  -86.1581
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gisdata.in.gov/server/rest/services/Hosted/Parcel_Boundaries_of_Indiana_2025/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=parcel_id,state_parcel_id,dlgf_prop_class_code&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "parcel_id|state_parcel_id",
+    "use_code": "dlgf_prop_class_code"
+   }
+  }
+ ]
+}

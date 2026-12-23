@@ -32,6 +32,15 @@ impl Hasher {
     }
 }
 
+impl std::hash::Hasher for Hasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.bytes(bytes);
+    }
+}
+
 pub fn of_bytes(b: &[u8]) -> u64 {
     let mut h = Hasher::default();
     h.bytes(b);

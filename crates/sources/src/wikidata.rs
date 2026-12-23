@@ -201,16 +201,33 @@ pub fn fetch(m: &Manifest, _proj: &Proj, _half: f64, given: &[Claim]) -> Result<
     let dir = net::cache_root().join(&m.id);
     let mut rs = vec![];
     let mut hit = true;
+    let mut ok_chunks = 0usize;
+    let mut first_err = None;
     for ch in list.chunks(p.chunk) {
-        let (r, h) = match api {
-            Some(a) => entities(a, ch, &p.props, &p.key, &dir)?,
+        let got = match api {
+            Some(a) => entities(a, ch, &p.props, &p.key, &dir),
             None => {
                 let values: Vec<String> = ch.iter().map(|q| format!("wd:{q}")).collect();
-                sparql(&p.endpoints, &p.query.replace("{values}", &values.join(" ")), &dir)?
+                sparql(&p.endpoints, &p.query.replace("{values}", &values.join(" ")), &dir)
             }
         };
-        hit &= h;
-        rs.extend(r);
+        match got {
+            Ok((r, h)) => {
+                ok_chunks += 1;
+                hit &= h;
+                rs.extend(r);
+            }
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+    }
+    if ok_chunks == 0 {
+        if let Some(e) = first_err {
+            return Err(e);
+        }
     }
     let facts = merge(&rs, &p.key);
     let claims = attach(m, &p, given, &facts);

@@ -55,6 +55,10 @@ hydrant = 1.0
 junction = 5.0
 crossing = 5.0
 hydrant = 1.0
+[no_parking.GBR]
+junction = 10.0
+crossing = 5.0
+hydrant = 1.0
 
 [aadt]
 motorway = 50000.0

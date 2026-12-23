@@ -73,6 +73,11 @@ impl Wall<'_> {
         };
         let upright = |s: f64, width: f64, z1: f64, out: &mut Vec<Element>| {
             let (p, _, n, edge, along) = run.at(s);
+            let edge_len = run.edge(edge).2;
+            let margin = width / 2.0 + 0.08;
+            if edge_len < width + 0.16 || along < margin || along > edge_len - margin {
+                return;
+            }
             let free = self.spans(run, ops, edge, f64::INFINITY, body.base, z1).iter().any(|(a, b)| *a <= along - width / 2.0 && *b >= along + width / 2.0);
             if free {
                 out.push(element(o, p, n, body.base, [width, d, z1 - body.base]));
@@ -100,8 +105,26 @@ impl Wall<'_> {
             }
             "frame_bays" => {
                 let n = (run.len() / o.spacing).floor() as usize;
+                let z1 = if h > 0.0 { body.base + h } else { top };
                 for q in 1..n {
-                    upright(q as f64 * run.len() / n as f64, w, if h > 0.0 { body.base + h } else { top }, out);
+                    let s = q as f64 * run.len() / n as f64;
+                    let (p, _, n_dir, edge, along) = run.at(s);
+                    let edge_len = run.edge(edge).2;
+                    let spans = self.spans(run, ops, edge, edge_len, body.base, z1);
+                    if spans.iter().any(|(a, b)| *a <= along - w / 2.0 && *b >= along + w / 2.0) {
+                        upright(s, w, z1, out);
+                    } else if let Some((a, b)) = spans
+                        .into_iter()
+                        .filter(|(a, b)| *b - *a >= w + 0.16 && *a >= 0.08 && *b <= edge_len - 0.08)
+                        .min_by(|(a0, b0), (a1, b1)| (((a0 + b0) * 0.5 - along).abs()).total_cmp(&((a1 + b1) * 0.5 - along).abs()))
+                    {
+                        let mid_along = (a + b) * 0.5;
+                        let (ep, eax, _) = run.edge(edge);
+                        let qp = add(ep, mul(eax, mid_along));
+                        out.push(element(o, qp, n_dir, body.base, [w, d, z1 - body.base]));
+                    } else {
+                        let _ = p;
+                    }
                 }
             }
             _ => {}

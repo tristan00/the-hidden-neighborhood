@@ -1,0 +1,49 @@
+{
+ "id": "trees_nz_dunedin",
+ "name": "Dunedin District Plan Heritage and Significant Trees (New Zealand)",
+ "license": "CC BY 4.0 (Dunedin City Council)",
+ "notes": [
+  "Dunedin City Council Public/DP_TreeHeritage/MapServer/0 notable trees with species and common name."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   -46.05,
+   170.15,
+   -45.55,
+   170.75
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -45.87355,
+  170.51757
+ ],
+ "tile_zoom": 0,
+ "radius_m": 1500.0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://apps.dunedin.govt.nz/arcgis/rest/services/Public/DP_TreeHeritage/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=DPLAN_ID,SPECIES,COMMON_NAM&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "DPLAN_ID": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "register_id": "DPLAN_ID",
+    "species": "SPECIES|COMMON_NAM",
+    "common": "COMMON_NAM"
+   }
+  }
+ ]
+}

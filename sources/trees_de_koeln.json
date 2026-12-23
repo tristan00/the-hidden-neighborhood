@@ -1,0 +1,46 @@
+{
+ "id": "trees_de_koeln",
+ "name": "Koeln Baumkataster (Germany)",
+ "license": "CC BY 3.0 DE (Stadt Koeln)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.83,
+   6.8,
+   51.08,
+   7.14
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  50.94,
+  6.95
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/jUpNdisbWqRpMo35/arcgis/rest/services/K%C3%B6ln_Baumkataster/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,baumnr,KRONE,H_HE,PFLANZJAH&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "objectid": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "crown": "KRONE",
+    "height": "H_HE",
+    "start_date": "PFLANZJAH",
+    "register_id": "baumnr|objectid"
+   }
+  }
+ ]
+}

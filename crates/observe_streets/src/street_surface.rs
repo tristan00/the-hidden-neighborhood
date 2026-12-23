@@ -1,17 +1,15 @@
+use map::area::{ObservedCurb, ObservedSurface};
 use map::claims::matches;
 use map::gx::{self, P};
-use map::schema::Curb;
 use observe::world::World;
 use anyhow::Result;
-use geo::{Contains, Intersects, MultiPolygon};
+use geo::{Intersects, MultiPolygon};
 
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Def {
     carriage: String,
-    carriage_by_surface: Vec<(String, String)>,
     verge: String,
     verge_paved: String,
     paved_cover: String,
@@ -19,11 +17,6 @@ struct Def {
     sidewalk: String,
     shared_surface: String,
     min_curb: f64,
-    curb_reach: f64,
-    cut_reach: f64,
-    curb_step: f64,
-    lowered_height: f64,
-    ramp_run: f64,
     kerb: KerbDef,
     crossing: CrossingDef,
     parking: ParkingDef,
@@ -33,30 +26,16 @@ struct Def {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct KerbDef {
-    node_kind: String,
     line_kind: String,
     kind_type: String,
     lowered: String,
     raised: String,
-    reach: f64,
     height_valid: [f64; 2],
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct CrossingDef {
-    kind: String,
-    line_kind: String,
-    width: f64,
-    reach: f64,
-    infer_share: f64,
-    min_samples: usize,
-    island: String,
-    island_length: f64,
-    island_width: f64,
-    island_pass: f64,
     island_surface: String,
 }
 
@@ -72,10 +51,8 @@ struct ParkingDef {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct TrackDef {
     values: String,
-    width: f64,
     width_valid: [f64; 2],
     surface: String,
 }
@@ -111,28 +88,56 @@ fn kerb_state(v: Option<&str>, d: &KerbDef) -> Option<bool> {
     }
 }
 
-fn push(w: &mut World, kind: &str, m: &MultiPolygon, lift: f64, inferred: bool, source: &str) {
-    let n = w.map.surfaces.len();
-    w.surface(kind, m, None, inferred, source);
-    if w.map.surfaces.len() > n {
-        w.map.surfaces.last_mut().unwrap().lift = lift;
+fn push(w: &mut World, kind: &str, material: Option<String>, m: &MultiPolygon, lift: Option<f64>, source: &str, clip_blds: &gx::PolyBoxes) {
+    let clipped = if m.0.is_empty() {
+        gx::empty()
+    } else {
+        gx::clean(clip_blds.subtract_from(m.clone()))
+    };
+    if clipped.0.is_empty() {
+        return;
     }
+    w.area.surfaces.push(ObservedSurface {
+        kind: kind.to_string(),
+        rings: gx::rings_of(&clipped),
+        lot: None,
+        source: source.to_string(),
+        lift,
+        area_use: None,
+        material,
+        colour: None,
+    });
 }
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("street_surface")?;
-    let n0 = w.map.surfaces.len();
+    let n0 = w.area.surfaces.len();
+    let bridge_mask = gx::union_all(
+        &w.net
+            .edges
+            .iter()
+            .filter(|e| e.bridge && e.hw[0].is_some() && e.hw[1].is_some())
+            .map(|e| gx::strip(&e.pts, e.hw[0].unwrap_or(0.0), e.hw[1].unwrap_or(0.0)))
+            .collect::<Vec<_>>(),
+    );
+    let ground_blds = if w.bld.is_empty() {
+        gx::empty()
+    } else {
+        let all_blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
+        if bridge_mask.0.is_empty() {
+            all_blds
+        } else {
+            gx::minus(&all_blds, &bridge_mask)
+        }
+    };
+    let bld_clip = gx::PolyBoxes::of(&ground_blds);
     let carriage = w.net.carriage.clone();
-    let kind_of = |s: &str| d.carriage_by_surface.iter().find(|(p, _)| matches(Some(s), p)).map(|(_, k)| k.clone());
-    let usual = kind_of(&d.tone.usual_carriage).unwrap_or_else(|| d.carriage.clone());
-    let (mut by_seen, mut by_usual) = (0, 0);
-    let curb_h = w.map.meta.curb_height;
+    let mut by_seen = 0;
     let mut by_kind: std::collections::BTreeMap<String, Vec<geo::MultiPolygon>> = Default::default();
     let mut unread: std::collections::BTreeSet<String> = Default::default();
     enum EdgeSurf {
         Skip,
-        Seen(String, MultiPolygon),
-        Usual(String, MultiPolygon),
+        Unstated(String, MultiPolygon),
         Stated(String, MultiPolygon),
         DefaultCarriage,
         Unread(String),
@@ -143,47 +148,39 @@ pub fn run(w: &mut World) -> Result<()> {
             .edges
             .par_iter()
             .map(|e| {
+                let (Some(hw0), Some(hw1)) = (e.hw[0], e.hw[1]) else {
+                    return EdgeSurf::Skip;
+                };
                 if e.shared {
                     return EdgeSurf::Skip;
                 }
-                let stated = w.map.streets.get(e.street).map(|s| s.surface.as_str()).unwrap_or("");
-                if stated.is_empty() {
-                    if w.cover.is_none() && usual == d.carriage {
-                        return EdgeSurf::Usual(usual.clone(), gx::empty());
-                    }
-                    let strip = gx::strip(&e.pts, e.hw[0], e.hw[1]);
+                let street = &w.area.streets[e.street];
+                let Some(stated) = street.surface.as_deref() else {
+                    let strip = gx::strip(&e.pts, hw0, hw1);
                     let piece = gx::inter(&strip, &gx::parts_near(&carriage, &strip));
-                    match crate::street_tone::seen_material(w, &d.tone, &piece).and_then(|m| kind_of(&m)) {
-                        Some(k) => EdgeSurf::Seen(k, piece),
-                        None => EdgeSurf::Usual(usual.clone(), piece),
+                    let key = match street.name.as_deref() {
+                        None => format!("#{}", e.street),
+                        Some(nm) => format!("{}:{}", street.class, nm.to_lowercase()),
+                    };
+                    return EdgeSurf::Unstated(key, piece);
+                };
+                match map::surface::normalize_carriageway_surface(stated) {
+                    Some(k) if k != d.carriage => {
+                        let strip = gx::strip(&e.pts, hw0, hw1);
+                        EdgeSurf::Stated(k.to_string(), gx::inter(&strip, &gx::parts_near(&carriage, &strip)))
                     }
-                } else {
-                    match d.carriage_by_surface.iter().find(|(p, _)| matches(Some(stated), p)) {
-                        Some((_, k)) if *k != d.carriage => {
-                            let strip = gx::strip(&e.pts, e.hw[0], e.hw[1]);
-                            EdgeSurf::Stated(k.clone(), gx::inter(&strip, &gx::parts_near(&carriage, &strip)))
-                        }
-                        Some(_) => EdgeSurf::DefaultCarriage,
-                        None => EdgeSurf::Unread(stated.to_string()),
-                    }
+                    Some(_) => EdgeSurf::DefaultCarriage,
+                    None => EdgeSurf::Unread(stated.to_string()),
                 }
             })
             .collect()
     };
+    let mut unstated: std::collections::BTreeMap<String, Vec<MultiPolygon>> = Default::default();
     for res in edge_res {
         match res {
             EdgeSurf::Skip | EdgeSurf::DefaultCarriage => {}
-            EdgeSurf::Seen(k, piece) => {
-                by_seen += 1;
-                if k != d.carriage {
-                    by_kind.entry(k).or_default().push(piece);
-                }
-            }
-            EdgeSurf::Usual(k, piece) => {
-                by_usual += 1;
-                if k != d.carriage {
-                    by_kind.entry(k).or_default().push(piece);
-                }
+            EdgeSurf::Unstated(key, piece) => {
+                unstated.entry(key).or_default().push(piece);
             }
             EdgeSurf::Stated(k, piece) => {
                 by_kind.entry(k).or_default().push(piece);
@@ -193,12 +190,23 @@ pub fn run(w: &mut World) -> Result<()> {
             }
         }
     }
-    w.ledger.observe("carriageways stating no surface, given the one the imagery shows", by_seen);
-    w.ledger.infer("carriageways stating no surface and unseen, given the place's usual one", by_usual);
-    if !unread.is_empty() {
-        w.ledger.gap("street surfaces no pattern names (street_surface.carriage_by_surface)", format!("{unread:?}"));
+    let mut strict_tone = d.tone.clone();
+    strict_tone.min_seen = strict_tone.min_seen.max(0.72);
+    for (_, parts) in unstated {
+        let count = parts.len();
+        let merged = gx::union_all(&parts);
+        if let Some(k) = crate::street_tone::seen_material(w, &strict_tone, &merged).and_then(|m| map::surface::normalize_carriageway_surface(&m)) {
+            by_seen += count;
+            if k != d.carriage {
+                by_kind.entry(k.to_string()).or_default().push(merged);
+            }
+        }
     }
-    let mapped = crate::street_areas::area_surfaces(w, &d.areas, &carriage, &kind_of);
+    w.ledger.observe("carriageways stating no surface, given the one the imagery shows", by_seen);
+    if !unread.is_empty() {
+        w.ledger.gap("street surfaces not in canonical surface normalizer (map::surface)", format!("{unread:?}"));
+    }
+    let mapped = crate::street_areas::area_surfaces(w, &d.areas, &carriage);
     w.ledger.observe("mapped carriageway areas drawn in their stated surface", mapped.len());
     for (k, m) in mapped {
         by_kind.entry(k).or_default().push(m);
@@ -208,56 +216,48 @@ pub fn run(w: &mut World) -> Result<()> {
         let m = gx::union_all(&parts);
         w.ledger.observe(&format!("carriageway drawn as its stated surface: {k}"), parts.len());
         rest = gx::minus(&rest, &m);
-        w.surface(&k, &m, None, false, "street");
+        push(w, &k, Some(k.clone()), &m, Some(0.0), "street", &bld_clip);
     }
-    w.surface(&d.carriage, &rest, None, false, "street");
+    push(w, &d.carriage, None, &rest, Some(0.0), "street", &bld_clip);
     let shared = w.net.shared.clone();
-    let mut shared_by: std::collections::BTreeMap<(String, bool), Vec<MultiPolygon>> = Default::default();
+    let mut shared_by: std::collections::BTreeMap<Option<String>, Vec<MultiPolygon>> = Default::default();
     for e in w.net.edges.iter().filter(|e| e.shared) {
-        let stated = &w.map.streets[e.street].surface;
-        let (k, inferred) = match kind_of(stated) {
-            Some(k) => (k, false),
-            None => (kind_of(&d.shared_surface).unwrap_or_else(|| d.shared_surface.clone()), true),
-        };
-        shared_by.entry((k, inferred)).or_default().push(gx::strip(&e.pts, e.hw[0], e.hw[1]));
+        let (Some(hw0), Some(hw1)) = (e.hw[0], e.hw[1]) else { continue };
+        let k = w.area.streets[e.street].surface.as_deref().and_then(map::surface::normalize_surface).map(str::to_string);
+        shared_by.entry(k).or_default().push(gx::strip(&e.pts, hw0, hw1));
     }
+    let shared_default = map::surface::normalize_surface(&d.shared_surface).unwrap_or("paving").to_string();
     let mut shared_left = shared.clone();
-    let mut shared_inferred = 0;
-    for ((k, inferred), parts) in shared_by {
+    for (k, parts) in shared_by {
         let m = gx::inter(&gx::union_all(&parts), &shared_left);
         shared_left = gx::minus(&shared_left, &m);
-        if inferred {
-            shared_inferred += parts.len();
-        }
-        w.surface(&k, &m, None, inferred, "street");
+        let kind = k.as_deref().unwrap_or(&shared_default);
+        push(w, kind, k.clone(), &m, Some(0.0), "street", &bld_clip);
     }
-    w.ledger.infer("pedestrian and shared street pieces given the place's usual surface (none stated)", shared_inferred);
 
     let (mut lanes, mut bays) = (vec![], vec![]);
-    let (mut lane_n, mut bay_n, mut too_narrow, mut other_n) = (0, 0, 0, 0);
+    let (mut lane_n, mut bay_n, mut other_n) = (0, 0, 0);
     for e in &w.net.edges {
-        let st = &w.map.streets[e.street];
+        let st = &w.area.streets[e.street];
         let total = gx::length(&e.pts);
         if total <= 2.0 * d.parking.end_skip {
             continue;
         }
         let l = sub_line(&e.pts, d.parking.end_skip, total - d.parking.end_skip);
-        let in_lane = |s: usize| matches(Some(&st.parking[s].position), &d.parking.lane);
-        let taken: f64 = (0..2).filter(|&s| in_lane(s)).map(|s| st.parking[s].depth).sum();
+        let in_lane = |s: usize| st.parking[s].as_ref().is_some_and(|p| matches(Some(&p.position), &d.parking.lane));
         for s in 0..2 {
-            let p = &st.parking[s];
+            let Some(hw_s) = e.hw[s] else { continue };
+            let Some(p) = &st.parking[s] else { continue };
             if p.depth <= 0.0 {
                 continue;
             }
             if in_lane(s) {
-                if e.hw[0] + e.hw[1] - taken < 2.0 * e.floor_hw {
-                    too_narrow += 1;
-                    continue;
+                if hw_s > p.depth {
+                    lanes.push(band(&l, s, hw_s - p.depth, hw_s));
+                    lane_n += 1;
                 }
-                lanes.push(band(&l, s, e.hw[s] - p.depth, e.hw[s]));
-                lane_n += 1;
             } else if matches(Some(&p.position), &d.parking.bay) {
-                bays.push(band(&l, s, e.hw[s], e.hw[s] + p.depth));
+                bays.push(band(&l, s, hw_s, hw_s + p.depth));
                 bay_n += 1;
             } else {
                 other_n += 1;
@@ -268,10 +268,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let mut bays = gx::clean(gx::minus(&gx::inter(&gx::union_all(&bays), &w.net.outer), &carriage));
     w.ledger.observe("street sides with a stated parking lane drawn in the carriageway", lane_n);
     w.ledger.observe("street sides with stated parking bays beside the carriageway", bay_n);
-    w.ledger.observe("street sides with stated parking on the sidewalk or shoulder (cars stand on it; nothing drawn)", other_n);
-    if too_narrow > 0 {
-        w.ledger.gap("parking lanes", format!("{too_narrow} street sides state a parking lane the carriageway is too narrow for beside its lanes (not drawn)"));
-    }
+    w.ledger.observe("street sides with stated parking on the sidewalk or shoulder", other_n);
     let spaces: Vec<MultiPolygon> = w.facts.get(&d.parking.space_kind).iter().filter_map(|c| c.area().cloned()).collect();
     let mut bay_add: Vec<MultiPolygon> = Vec::new();
     let mut on_street = 0;
@@ -287,322 +284,63 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe("mapped parking spaces at the carriageway's edge", on_street);
     w.ledger.observe("mapped parking spaces", spaces.len());
-    let street_level = gx::union_all(&[carriage.clone(), bays.clone()]);
 
-    let edge_idx = {
-        let mut idx = gx::SegIndex::new();
-        for (ei, e) in w.net.edges.iter().enumerate() {
-            idx.add_line(&e.pts, ei);
-        }
-        idx
-    };
-    struct Cross {
-        strip: MultiPolygon,
-        kerb: Option<bool>,
-        island: bool,
-        at: Option<(P, usize)>,
-    }
-    let mut crossings: Vec<Cross> = vec![];
-    let (mut stated_low, mut stated_raised) = (0usize, 0usize);
-    for c in w.facts.get(&d.crossing.kind) {
-        let Some(p) = c.point() else { continue };
-        let kerb = kerb_state(c.s("kerb"), &d.kerb);
-        match kerb {
-            Some(true) => stated_low += 1,
-            Some(false) => stated_raised += 1,
-            None => {}
-        }
-        let Some((q, _, ei)) = edge_idx.near(p, d.curb_reach) else { continue };
-        let e = &w.net.edges[ei];
-        let (q, _, si) = gx::line_closest(q, &e.pts);
-        let t = gx::norm(gx::sub(e.pts[si + 1], e.pts[si]));
-        let n = gx::perp(t);
-        let a = gx::add(p, gx::mul(n, e.hw[0] + d.crossing.reach));
-        let b = gx::sub(p, gx::mul(n, e.hw[1] + d.crossing.reach));
-        crossings.push(Cross { strip: gx::strip(&[a, b], d.crossing.width / 2.0, d.crossing.width / 2.0), kerb, island: matches(c.s("island"), &d.crossing.island), at: Some((q, ei)) });
-    }
-    for c in w.facts.get(&d.crossing.line_kind) {
-        let Some(l) = c.line() else { continue };
-        let ls = geo::LineString::new(l.clone());
-        let lbb = geo::BoundingRect::bounding_rect(&ls);
-        if !lbb.is_some_and(|r| carriage.0.iter().any(|p| geo::BoundingRect::bounding_rect(p).is_some_and(|pr| pr.intersects(&r)) && ls.intersects(p))) {
-            continue;
-        }
-        let kerb = kerb_state(c.s("kerb"), &d.kerb);
-        match kerb {
-            Some(true) => stated_low += 1,
-            Some(false) => stated_raised += 1,
-            None => {}
-        }
-        let mut at = None;
-        'find: for (ei, e) in w.net.edges.iter().enumerate() {
-            for s in e.pts.windows(2) {
-                for m in l.windows(2) {
-                    if let Some((u, _)) = gx::seg_cross(s[0], s[1], m[0], m[1]) {
-                        at = Some((gx::lerp(s[0], s[1], u), ei));
-                        break 'find;
-                    }
-                }
-            }
-        }
-        crossings.push(Cross { strip: gx::strip(l, d.crossing.width / 2.0, d.crossing.width / 2.0), kerb, island: matches(c.s("island"), &d.crossing.island), at });
-    }
-    let mut kerb_nodes: Vec<(P, bool, Option<f64>)> = vec![];
-    for c in w.facts.get(&d.kerb.node_kind) {
-        if !matches(c.s("type"), &d.kerb.kind_type) {
-            continue;
-        }
-        let (Some(p), Some(k)) = (c.point(), kerb_state(c.s("kerb"), &d.kerb)) else { continue };
-        if k {
-            stated_low += 1;
-        } else {
-            stated_raised += 1;
-        }
-        let h = c.f("kerb_height").filter(|h| *h >= d.kerb.height_valid[0] && *h <= d.kerb.height_valid[1]);
-        kerb_nodes.push((p, k, h));
-    }
-    let stated = stated_low + stated_raised;
-    let share = if stated > 0 { stated_low as f64 / stated as f64 } else { 0.0 };
-    let infer = stated >= d.crossing.min_samples && share >= d.crossing.infer_share;
-    w.ledger.param("street_surface.crossing.lowered_share", serde_json::json!(share), stated >= d.crossing.min_samples, stated);
-    let mut drops: Vec<(MultiPolygon, Option<f64>, bool)> = w.cuts.iter().map(|c| (geo::Buffer::buffer(c, d.cut_reach), None, false)).collect();
-    let mut raised_at: Vec<MultiPolygon> = vec![];
-    for (p, low, h) in &kerb_nodes {
-        let disc = geo::Buffer::buffer(&geo::Point(*p), d.crossing.width / 2.0);
-        if *low {
-            drops.push((disc, *h, false));
-        } else {
-            raised_at.push(disc);
-        }
-    }
-    let (mut cross_low, mut cross_inferred, mut cross_raised) = (0, 0, 0);
-    for c in &crossings {
-        let node_says = kerb_nodes.iter().any(|(p, _, _)| c.strip.contains(&geo::Point(*p)));
-        match c.kerb {
-            Some(true) => {
-                drops.push((c.strip.clone(), None, false));
-                cross_low += 1;
-            }
-            Some(false) => {
-                raised_at.push(c.strip.clone());
-                cross_raised += 1;
-            }
-            None if node_says => {}
-            None if infer => {
-                drops.push((c.strip.clone(), None, true));
-                cross_inferred += 1;
-            }
-            None => {}
-        }
-    }
-    w.ledger.observe("crossings stating lowered kerbs", cross_low);
-    w.ledger.observe("crossings stating raised kerbs", cross_raised);
-    w.ledger.observe("kerb nodes stating lowered or flush kerbs", kerb_nodes.iter().filter(|k| k.1).count());
-    w.ledger.infer("crossings given lowered kerbs (most stated kerbs here are lowered)", cross_inferred);
-    let raised_at = gx::union_all(&raised_at);
-
-    let mut islands: Vec<MultiPolygon> = vec![];
-    let (mut island_oneway, mut island_narrow) = (0, 0);
-    for c in crossings.iter().filter(|c| c.island) {
-        let Some((q, ei)) = c.at else { continue };
-        let e = &w.net.edges[ei];
-        if w.map.streets[e.street].oneway {
-            island_oneway += 1;
-            continue;
-        }
-        if e.hw[0].min(e.hw[1]) - d.crossing.island_width / 2.0 < d.crossing.island_pass {
-            island_narrow += 1;
-            continue;
-        }
-        let (_, along, _) = gx::line_closest(q, &e.pts);
-        let (_, t) = gx::along(&e.pts, along);
-        let a = gx::sub(q, gx::mul(t, d.crossing.island_length / 2.0));
-        let b = gx::add(q, gx::mul(t, d.crossing.island_length / 2.0));
-        let rect = gx::strip(&[a, b], d.crossing.island_width / 2.0, d.crossing.island_width / 2.0);
-        islands.push(gx::minus(&rect, &c.strip));
-    }
-    let islands = gx::clean(gx::inter(&gx::union_all(&islands), &carriage));
-    w.ledger.infer("refuge islands where a crossing states one (size inferred)", islands.0.len());
-    let (more, n_mapped, n_medians) = crate::street_areas::islands(w, &d.areas);
+    let (more, n_mapped) = crate::street_areas::islands(w, &d.areas);
     w.ledger.observe("traffic islands mapped as areas", n_mapped);
-    w.ledger.observe("medians between the carriageways of divided roads", n_medians);
-    let islands = gx::clean(gx::union_all(&[islands, gx::inter(&gx::union_all(&more), &w.net.outer)]));
-    if island_oneway + island_narrow > 0 {
-        w.ledger.gap("crossing islands", format!("{island_oneway} on one-way carriageways (the island lies beside them), {island_narrow} on carriageways too narrow to pass it: not drawn"));
-    }
+    let islands = gx::clean(gx::inter(&gx::union_all(&more), &w.bounds));
 
-    let kerb_lines: Vec<(Vec<P>, Option<bool>, Option<f64>)> = w
+    let curbs: Vec<ObservedCurb> = w
         .facts
         .get(&d.kerb.line_kind)
         .iter()
         .filter(|c| matches(c.s("type"), &d.kerb.kind_type))
-        .filter_map(|c| Some((c.line()?.clone(), kerb_state(c.s("kerb"), &d.kerb), c.f("kerb_height").filter(|h| *h >= d.kerb.height_valid[0] && *h <= d.kerb.height_valid[1]))))
-        .collect();
-    let kerb_idx = {
-        let mut idx = gx::SegIndex::new();
-        for (i, k) in kerb_lines.iter().enumerate() {
-            idx.add_line(&k.0, i);
-        }
-        idx
-    };
-    let level = gx::minus(&street_level, &islands);
-    let clip = gx::inter(&level, &w.bounds);
-    type State = (bool, f64, bool, bool);
-    let eps_sq = gx::gd().eps_len.sqrt();
-    let islands_bb = geo::BoundingRect::bounding_rect(&islands);
-    let island_polys: Vec<(Option<geo::Rect>, &geo::Polygon)> = islands.0.iter().map(|p| (geo::BoundingRect::bounding_rect(p), p)).collect();
-    let raised_bb = geo::BoundingRect::bounding_rect(&raised_at);
-    let drop_bbs: Vec<Option<geo::Rect>> = drops.iter().map(|x| geo::BoundingRect::bounding_rect(&x.0)).collect();
-    let in_bb = |bb: Option<geo::Rect>, p: P, pad: f64| bb.is_some_and(|r| p.x >= r.min().x - pad && p.x <= r.max().x + pad && p.y >= r.min().y - pad && p.y <= r.max().y + pad);
-    use rayon::prelude::*;
-    let rings: Vec<&geo::LineString> = clip.0.iter().flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors())).collect();
-    let per_ring: Vec<(Vec<Curb>, usize, usize, usize)> = rings
-        .par_iter()
-        .map(|ring| {
-            use geo::{Distance, Euclidean};
-            let (mut curbs, mut from_line, mut low_n, mut low_inferred) = (vec![], 0, 0, 0);
-            let mut pts: Vec<P> = vec![];
-            for s in ring.0.windows(2) {
-                let n = (gx::dist(s[0], s[1]) / d.curb_step).ceil().max(1.0) as usize;
-                for k in 0..n {
-                    pts.push(gx::lerp(s[0], s[1], k as f64 / n as f64));
-                }
+        .filter_map(|c| {
+            let l = c.line()?;
+            if l.len() < 2 || gx::length(l) < d.min_curb {
+                return None;
             }
-            if let Some(l) = ring.0.last() {
-                pts.push(*l);
-            }
-            let mut cur: Vec<P> = vec![];
-            let mut cur_st: State = (false, 0.0, false, false);
-            let mut flush = |cur: &mut Vec<P>, st: State, curbs: &mut Vec<Curb>| {
-                if cur.len() >= 2 && gx::length(cur) >= d.min_curb {
-                    curbs.push(Curb { line: gx::line_of(cur), height: st.1, lowered: st.0, inferred: st.2, filled_by: String::new() });
-                    from_line += st.3 as usize;
-                    low_n += st.0 as usize;
-                    low_inferred += (st.0 && st.2) as usize;
-                }
-                cur.clear();
-            };
-            for s in pts.windows(2) {
-                let m = gx::lerp(s[0], s[1], 0.5);
-                let mp = geo::Point(m);
-                let on_edge = (m.x.abs() - w.half).abs() < eps_sq || (m.y.abs() - w.half).abs() < eps_sq;
-                let near_island = in_bb(islands_bb, m, eps_sq) && island_polys.iter().any(|(bb, p)| in_bb(*bb, m, eps_sq) && Euclidean.distance(&mp, *p) <= eps_sq);
-                let curbed = !on_edge && (near_island || edge_idx.near(m, d.curb_reach).is_some_and(|(_, _, ei)| w.net.edges[ei].curbed));
-                if !curbed {
-                    flush(&mut cur, cur_st, &mut curbs);
-                    continue;
-                }
-                let line = kerb_idx.near(m, d.kerb.reach).map(|(_, _, i)| &kerb_lines[i]);
-                let stated_raised = line.is_some_and(|k| k.1 == Some(false)) || (in_bb(raised_bb, m, 0.0) && raised_at.contains(&mp));
-                let drop = drops.iter().zip(&drop_bbs).filter(|(x, bb)| in_bb(**bb, m, 0.0) && x.0.contains(&mp)).map(|(x, _)| x).min_by_key(|x| x.2);
-                let st: State = match (line.and_then(|k| k.1), drop) {
-                    (Some(true), _) => (true, line.and_then(|k| k.2).unwrap_or(d.lowered_height), false, line.and_then(|k| k.2).is_some()),
-                    (_, Some(x)) if !(x.2 && stated_raised) && !(line.is_some_and(|k| k.1 == Some(false))) => (true, x.1.unwrap_or(d.lowered_height), x.2, false),
-                    _ => (false, line.and_then(|k| k.2).unwrap_or(curb_h), false, line.and_then(|k| k.2).is_some()),
-                };
-                if cur.is_empty() || st == cur_st {
-                    if cur.is_empty() {
-                        cur.push(s[0]);
-                        cur_st = st;
-                    }
-                    cur.push(s[1]);
-                } else {
-                    flush(&mut cur, cur_st, &mut curbs);
-                    cur.push(s[0]);
-                    cur.push(s[1]);
-                    cur_st = st;
-                }
-            }
-            flush(&mut cur, cur_st, &mut curbs);
-            (curbs, from_line, low_n, low_inferred)
+            Some(ObservedCurb {
+                line: gx::line_of(l),
+                height: c.f("kerb_height").filter(|h| *h >= d.kerb.height_valid[0] && *h <= d.kerb.height_valid[1]),
+                lowered: kerb_state(c.s("kerb"), &d.kerb),
+                source: c.source.clone(),
+            })
         })
         .collect();
-    let (mut curbs, mut from_line, mut low_n, mut low_inferred) = (vec![], 0, 0, 0);
-    for (cs, fl, ln, li) in per_ring {
-        curbs.extend(cs);
-        from_line += fl;
-        low_n += ln;
-        low_inferred += li;
-    }
-    w.ledger.observe("curb pieces along curbed streets", curbs.len());
-    w.ledger.observe("curb pieces lowered", low_n);
-    w.ledger.infer("curb pieces lowered at crossings that state no kerb", low_inferred);
-    w.ledger.observe("curb pieces whose height or kind a mapped kerb line states", from_line);
+    w.ledger.observe("curb lines mapped directly", curbs.len());
 
-    let (mut tracks, mut track_n, mut track_w_inferred) = (vec![], 0, 0);
+    let mut tracks = vec![];
+    let mut track_n = 0;
     for e in &w.net.edges {
-        let st = &w.map.streets[e.street];
+        let st = &w.area.streets[e.street];
         for s in 0..2 {
+            let (Some(hw_s), Some(tw)) = (e.hw[s], st.cycleway_width[s]) else { continue };
             if !matches(st.cycleway.get(s + 1).map(|x| x.as_str()), &d.track.values) {
                 continue;
             }
-            let stated = st.cycleway_width[s];
-            let tw = if stated >= d.track.width_valid[0] && stated <= d.track.width_valid[1] {
-                stated
-            } else {
-                track_w_inferred += 1;
-                d.track.width
-            };
-            tracks.push(band(&e.pts, s, e.hw[s], e.hw[s] + tw));
-            track_n += 1;
-        }
-    }
-    let tracks = gx::clean(gx::minus(&gx::inter(&gx::union_all(&tracks), &w.net.outer), &street_level));
-    w.ledger.observe("street sides with a stated cycle track beside the curb", track_n);
-    w.ledger.infer("cycle tracks given the standard width (none stated)", track_w_inferred);
-
-    let (curbed_band, open_band): (Vec<MultiPolygon>, Vec<MultiPolygon>) = {
-        let (mut a, mut b) = (vec![], vec![]);
-        for e in &w.net.edges {
-            let m = gx::strip(&e.pts, e.outer(0), e.outer(1));
-            if e.curbed {
-                a.push(m);
-            } else {
-                b.push(m);
+            if tw >= d.track.width_valid[0] && tw <= d.track.width_valid[1] {
+                tracks.push(band(&e.pts, s, hw_s, hw_s + tw));
+                track_n += 1;
             }
         }
-        (a, b)
-    };
-    let ((open_only, ramps_u), paved_u) = rayon::join(
-        || {
-            rayon::join(
-                || {
-                    let (ou, cu) = rayon::join(|| gx::union_all(&open_band), || gx::union_all(&curbed_band));
-                    gx::minus(&ou, &cu)
-                },
-                || {
-                    let ramps: Vec<MultiPolygon> = curbs
-                        .iter()
-                        .filter(|c| c.lowered)
-                        .map(|c| {
-                            let l: Vec<P> = c.line.iter().map(|p| P { x: p[0], y: p[1] }).collect();
-                            gx::strip(&l, (curb_h - c.height).max(0.0) * d.ramp_run, (curb_h - c.height).max(0.0) * d.ramp_run)
-                        })
-                        .collect();
-                    gx::union_all(&ramps)
-                },
-            )
-        },
-        || gx::union_all(&w.paved),
-    );
-    let flat = gx::union_all(&[ramps_u, paved_u, open_only, street_level.clone(), shared.clone()]);
-    let raised = gx::minus(&w.net.outer, &flat);
-    let lift = |m: &MultiPolygon| (gx::clean(gx::inter(m, &raised)), gx::clean(gx::minus(m, &raised)));
+    }
+    let street_level = gx::union_all(&[carriage.clone(), bays.clone()]);
+    let tracks = gx::clean(gx::minus(&gx::inter(&gx::union_all(&tracks), &w.net.outer), &street_level));
+    w.ledger.observe("street sides with a stated cycle track width", track_n);
 
     let (verge, walk) = rayon::join(
         || gx::clean(gx::minus(&gx::minus(&gx::minus(&gx::minus(&w.net.kerbside, &carriage), &shared), &bays), &tracks)),
         || gx::clean(gx::minus(&gx::minus(&gx::minus(&w.net.outer, &w.net.kerbside), &bays), &tracks)),
     );
-    let usual_walk = kind_of(&d.tone.usual_sidewalk).unwrap_or_else(|| d.sidewalk.clone());
-    let mut walk_by: std::collections::BTreeMap<(String, bool), Vec<MultiPolygon>> = Default::default();
-    let (mut w_stated, mut w_seen, mut w_usual) = (0, 0, 0);
-    let sides: Vec<(usize, usize)> = w.net.edges.iter().enumerate().flat_map(|(ei, e)| (0..2).filter(move |&s| e.walk[s] > 0.0).map(move |s| (ei, s))).collect();
+    let mut walk_by: std::collections::BTreeMap<Option<String>, Vec<MultiPolygon>> = Default::default();
+    let (mut w_stated, mut w_seen) = (0, 0);
+    let sides: Vec<(usize, usize)> = w.net.edges.iter().enumerate().flat_map(|(ei, e)| (0..2).filter(move |&s| e.hw[s].is_some() && e.walk[s].is_some_and(|w| w > 0.0)).map(move |s| (ei, s))).collect();
     let cut: Vec<MultiPolygon> = {
         use rayon::prelude::*;
         let edges = &w.net.edges;
         sides.par_iter().map(|&(ei, s)| {
             let e = &edges[ei];
-            let b = band(&e.pts, s, e.hw[s] + e.verge[s], e.outer(s));
+            let b = band(&e.pts, s, e.hw[s].unwrap_or(0.0) + e.verge[s].unwrap_or(0.0), e.outer(s));
             gx::inter(&b, &gx::parts_near(&walk, &b))
         }).collect()
     };
@@ -621,36 +359,39 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         side_pieces.push((ei, piece));
     }
-    let side_keys: Vec<(String, bool, u8)> = {
+    let distinct_concrete = crate::street_tone::has_distinct_concrete(w);
+    let side_keys: Vec<(Option<String>, u8)> = {
         use rayon::prelude::*;
         side_pieces
             .par_iter()
             .map(|(ei, piece)| {
                 let e = &w.net.edges[*ei];
-                let stated = w.map.streets[e.street].attrs.get("sidewalk_surface").and_then(|v| kind_of(v));
+                let stated = w.area.streets[e.street].attrs.get("sidewalk_surface").and_then(|v| map::surface::normalize_surface(v)).map(str::to_string);
                 match stated {
-                    Some(k) => (k, false, 0),
-                    None => match crate::street_tone::seen_material(w, &d.tone, piece).and_then(|m| kind_of(&m)) {
-                        Some(k) => (k, false, 1),
-                        None => (usual_walk.clone(), true, 2),
+                    Some(k) => (Some(k), 0),
+                    None if distinct_concrete => match crate::street_tone::seen_material(w, &d.tone, piece).and_then(|m| map::surface::normalize_surface(&m)).map(str::to_string) {
+                        Some(k) => (Some(k), 1),
+                        None => (None, 2),
                     },
+                    None => (None, 2),
                 }
             })
             .collect()
     };
-    for ((_, piece), (k, inf, tag)) in side_pieces.into_iter().zip(side_keys) {
-        match tag {
-            0 => w_stated += 1,
-            1 => w_seen += 1,
-            _ => w_usual += 1,
+    for ((_, piece), (k, tag)) in side_pieces.into_iter().zip(side_keys) {
+        if tag == 0 {
+            w_stated += 1;
+        } else if tag == 1 {
+            w_seen += 1;
         }
-        walk_by.entry((k, inf)).or_default().push(piece);
+        walk_by.entry(k).or_default().push(piece);
     }
     let walk_left = gx::minus(&walk, &gx::union_all(&taken.into_iter().map(|(_, m)| m).collect::<Vec<_>>()));
-    walk_by.entry((usual_walk.clone(), true)).or_default().push(walk_left);
+    if !walk_left.0.is_empty() {
+        walk_by.entry(None).or_default().push(walk_left);
+    }
     w.ledger.observe("sidewalk sides drawn in their stated surface", w_stated);
     w.ledger.observe("sidewalk sides drawn in the surface the imagery shows", w_seen);
-    w.ledger.infer("sidewalk sides given the place's usual sidewalk surface", w_usual);
     let verge_parts: Vec<(MultiPolygon, bool)> = {
         use rayon::prelude::*;
         verge
@@ -660,7 +401,9 @@ pub fn run(w: &mut World) -> Result<()> {
                 let part = geo::MultiPolygon::new(vec![part]);
                 let seen = w.cover.as_ref().map(|c| c.shares(&part).0).unwrap_or_default();
                 let share = |pat: &str| seen.iter().filter(|(k, _)| matches(Some(k), pat)).map(|(_, v)| v).sum::<f64>();
-                let is_paved = share(&d.paved_cover) > share(&d.open_cover);
+                let paved = share(&d.paved_cover);
+                let open = share(&d.open_cover);
+                let is_paved = paved >= 0.45 && paved > open * 2.0;
                 (part, is_paved)
             })
             .collect()
@@ -674,60 +417,72 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     w.ledger.observe("verge pieces the imagery shows paved", paved.len());
-    let mut raised_area = 0.0;
-    let mut raw_layers: Vec<(String, Vec<MultiPolygon>, bool, bool)> = vec![
-        (d.verge.clone(), planted, false, false),
-        (d.verge_paved.clone(), paved, false, false),
-    ];
-    raw_layers.extend(walk_by.into_iter().map(|((k, inf), v)| (k, v, inf, true)));
-    raw_layers.push((d.track.surface.clone(), vec![tracks], false, false));
-    let lifted: Vec<(String, MultiPolygon, MultiPolygon, bool)> = {
-        use rayon::prelude::*;
-        raw_layers
-            .into_par_iter()
-            .map(|(kind, parts, inferred, clean)| {
-                let m = if parts.len() == 1 && !clean {
-                    parts.into_iter().next().unwrap()
-                } else {
-                    let u = gx::union_all(&parts);
-                    if clean { gx::clean(u) } else { u }
-                };
-                let (up, down) = lift(&m);
-                (kind, up, down, inferred)
-            })
-            .collect()
-    };
-    for (kind, up, down, inferred) in lifted {
-        raised_area += geo::Area::unsigned_area(&up);
-        push(w, &kind, &up, curb_h, inferred, "street");
-        push(w, &kind, &down, 0.0, inferred, "street");
+    push(w, &d.verge, None, &gx::union_all(&planted), None, "street", &bld_clip);
+    push(w, &d.verge_paved, Some(d.verge_paved.clone()), &gx::union_all(&paved), None, "street", &bld_clip);
+    for (mat, parts) in walk_by {
+        let kind = mat.as_deref().unwrap_or(&d.sidewalk);
+        push(w, kind, mat.clone(), &gx::clean(gx::union_all(&parts)), None, "street", &bld_clip);
     }
-    w.ledger.observe("square metres of verge, sidewalk and track standing on a raised curb", raised_area.round() as usize);
-    push(w, &d.parking.lane_surface, &lanes, 0.0, false, "street");
-    push(w, &d.parking.bay_surface, &gx::union_all(&[bays, gx::union_all(&spaces)]), 0.0, false, "street");
-    push(w, &d.crossing.island_surface, &islands, curb_h, true, "street");
-    w.map.curbs = curbs;
+    push(w, &d.track.surface, Some(d.track.surface.clone()), &tracks, None, "street", &bld_clip);
+    push(w, &d.parking.lane_surface, None, &lanes, Some(0.0), "street", &bld_clip);
+    push(w, &d.parking.bay_surface, None, &gx::union_all(&[bays, gx::union_all(&spaces)]), Some(0.0), "street", &bld_clip);
+    push(w, &d.crossing.island_surface, None, &islands, None, "street", &bld_clip);
+    w.area.curbs = curbs;
     let cont = crate::street_areas::continuous(w, &d.areas);
     w.ledger.observe("continuous footways: mapped sidewalks carried across a side street's mouth", cont.0.len());
-    push(w, &usual_walk, &cont, curb_h, false, "street");
-    let shop = crate::street_areas::shopfront(w, &d.areas);
-    w.ledger.infer("shopfront paving between the sidewalk and the wall (imagery paved or hidden)", shop.0.len());
-    push(w, &usual_walk, &shop, 0.0, true, "street");
+    push(w, &d.sidewalk, None, &cont, None, "street", &bld_clip);
+    let _ = (&kerb_state, &w.paved, &w.cuts);
     let colours: Vec<Vec<u8>> = {
         use rayon::prelude::*;
-        (n0..w.map.surfaces.len())
+        (n0..w.area.surfaces.len())
             .into_par_iter()
             .map(|i| {
-                let m = gx::poly_of(&w.map.surfaces[i].rings);
+                let m = gx::poly_of(&w.area.surfaces[i].rings);
                 crate::street_tone::colour(w, &d.tone, &m)
             })
             .collect()
     };
     let mut coloured = 0;
-    for (i, c) in (n0..w.map.surfaces.len()).zip(colours) {
-        coloured += !c.is_empty() as usize;
-        w.map.surfaces[i].colour = c;
+    for (i, c) in (n0..w.area.surfaces.len()).zip(colours) {
+        if c.len() >= 3 {
+            w.area.surfaces[i].colour = Some([c[0], c[1], c[2]]);
+            coloured += 1;
+        }
     }
     w.ledger.observe("street surfaces given the colour the orthophoto measures", coloured);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::area::ObservedStreet;
+    use map::claims::ByKind;
+    use map::ledger::Ledger;
+    use observe::world::{Edge, Place};
+
+    #[test]
+    fn shared_and_stated_raw_osm_surfaces_normalize_to_canonical_palette_kinds() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let mut w = World::new(Place { lat: 52.21, lon: 5.39, half: 40.0, label: "nl_0013".into() }, ByKind::default(), vec![], Ledger::default());
+        let l0 = vec![P { x: -20.0, y: 0.0 }, P { x: 20.0, y: 0.0 }];
+        let l1 = vec![P { x: -20.0, y: 12.0 }, P { x: 20.0, y: 12.0 }];
+        w.area.streets.push(ObservedStreet { id: 0, class: "residential".into(), surface: Some("concrete:plates;gravel".into()), line: gx::line_of(&l0), ..Default::default() });
+        w.area.streets.push(ObservedStreet { id: 1, class: "pedestrian".into(), surface: Some("compacted".into()), line: gx::line_of(&l1), ..Default::default() });
+        w.net.edges.push(Edge { street: 0, pts: l0.clone(), hw: [Some(3.0), Some(3.0)], verge: [None, None], walk: [None, None], bridge: false, kerb_seen: [false, false], curbed: None, shared: false, walk_line: [None, None] });
+        w.net.edges.push(Edge { street: 1, pts: l1.clone(), hw: [Some(2.5), Some(2.5)], verge: [None, None], walk: [None, None], bridge: false, kerb_seen: [false, false], curbed: None, shared: true, walk_line: [None, None] });
+        w.net.carriage = gx::strip(&l0, 3.0, 3.0);
+        w.net.shared = gx::strip(&l1, 2.5, 2.5);
+        w.net.outer = gx::union_all(&[w.net.carriage.clone(), w.net.shared.clone()]);
+        run(&mut w).unwrap();
+        let pal = map::defs::raw("render/palette").unwrap();
+        let order: Vec<&str> = pal["surface_order"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert!(!w.area.surfaces.is_empty());
+        for s in &w.area.surfaces {
+            assert!(order.contains(&s.kind.as_str()), "unexpected surface kind {}", s.kind);
+        }
+        assert!(w.area.surfaces.iter().any(|s| s.kind == "concrete_road"));
+        assert!(w.area.surfaces.iter().any(|s| s.kind == "gravel"));
+    }
 }

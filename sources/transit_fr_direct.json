@@ -1,0 +1,131 @@
+{
+ "id": "transit_fr_direct",
+ "name": "France Direct Metro GTFS Transit Feeds (IDFM, Strasbourg, Nice)",
+ "license": "Licence Ouverte Etalab 2.0 / ODbL (transport.data.gouv.fr)",
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   48.5,
+   1.9,
+   49.1,
+   2.8
+  ],
+  [
+   48.45,
+   7.6,
+   48.7,
+   7.85
+  ],
+  [
+   43.6,
+   7.05,
+   43.8,
+   7.4
+  ]
+ ],
+ "countries": [
+  "FRA"
+ ],
+ "sample": [
+  48.84985,
+  2.35115
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "fr_paris_idfm",
+    "provider": "Ile-de-France Mobilites",
+    "url": "https://eu.ftp.opendatasoft.com/stif/GTFS/IDFM-gtfs.zip",
+    "bbox": [
+     48.1,
+     1.4,
+     49.25,
+     3.56
+    ],
+    "countries": [
+     "FR"
+    ]
+   },
+   {
+    "id": "fr_strasbourg_cts",
+    "provider": "CTS Strasbourg",
+    "url": "https://opendata.cts-strasbourg.eu/google_transit.zip",
+    "bbox": [
+     48.45,
+     7.6,
+     48.7,
+     7.85
+    ],
+    "countries": [
+     "FR"
+    ]
+   },
+   {
+    "id": "fr_nice_rla",
+    "provider": "Lignes d'Azur Nice",
+    "url": "https://chouette.enroute.mobi/api/v1/datas/OpendataRLA/gtfs.zip",
+    "bbox": [
+     43.6,
+     7.05,
+     43.8,
+     7.4
+    ],
+    "countries": [
+     "FR"
+    ]
+   }
+  ],
+  "max_span_deg": 8.0,
+  "max_feeds": 2,
+  "max_feed_bytes": 419430400,
+  "max_table_bytes": 1073741824,
+  "pad_m": 60.0
+ },
+ "rules": [
+  {
+   "match": {
+    "stop_id": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "stop_name",
+    "stop_id": "stop_id",
+    "routes": "routes",
+    "mode": "route_type",
+    "departures_per_day": "departures",
+    "headway_s": "headway_s",
+    "service_date": "service_date",
+    "feed": "feed",
+    "operator": "provider"
+   },
+   "codes": {
+    "mode": [
+     [
+      "0|9*",
+      "tram"
+     ],
+     [
+      "1|4*",
+      "subway"
+     ],
+     [
+      "2|1*",
+      "rail"
+     ],
+     [
+      "3|7*|11|8*",
+      "bus"
+     ],
+     [
+      "4",
+      "ferry"
+     ]
+    ]
+   }
+  }
+ ]
+}

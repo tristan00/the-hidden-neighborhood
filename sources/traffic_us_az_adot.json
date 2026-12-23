@@ -30,7 +30,8 @@
   "url": "https://services6.arcgis.com/clPWQMwZfdWn4MQZ/arcgis/rest/services/ADOT_2024_Average_Annual_Daily_Traffic_(AADT)/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=RouteId,AADT,SubmittalYear&outSR=4326&f=geojson&resultOffset={start}&resultRecordCount={count}",
   "page": 500,
   "max_pages": 10,
-  "axis": "lonlat"
+  "axis": "lonlat",
+  "centroid": true
  },
  "rules": [
   {
@@ -43,7 +44,7 @@
     "road": "RouteId"
    },
    "kind": "traffic_count",
-   "geom": "line"
+   "geom": "point"
   }
  ]
 }

@@ -18,7 +18,7 @@ pub mod wildlife;
 use anyhow::{bail, Result};
 use map::defs;
 use map::game::GameLayer;
-use map::ledger::Ledger;
+use map::ledger::{Ledger, ProgressEvent};
 use map::schema::Map;
 use serde::Deserialize;
 use std::time::Instant;
@@ -54,10 +54,17 @@ pub fn build(map: &Map, ledger: &mut Ledger) -> Result<GameLayer> {
     let p: Pipeline = defs::load("pipeline")?;
     let mut layer = GameLayer { map: map_id(map)?, seed: plan::seed()?, ..Default::default() };
     let mut c = Ctx { map, layer: &mut layer, ledger, grid: None };
-    for name in &p.game {
+    let total = p.game.len();
+    for (index, name) in p.game.iter().enumerate() {
+        if c.ledger.is_cancelled() {
+            bail!("cancelled");
+        }
+        c.ledger.emit(ProgressEvent::StageStarted { phase: "game".into(), name: name.clone(), index, total });
         let t = Instant::now();
         step(name, &mut c)?;
+        let secs = t.elapsed().as_secs_f64();
         c.ledger.stage(&format!("game/{name}"), t);
+        c.ledger.emit(ProgressEvent::StageDone { phase: "game".into(), name: name.clone(), secs, index, total });
     }
     Ok(layer)
 }

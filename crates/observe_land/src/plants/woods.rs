@@ -1,6 +1,6 @@
+use map::area::ObservedShrub;
 use map::gx::{self, P};
 use map::land::Wood;
-use map::schema::Shrub;
 use observe::world::World;
 use anyhow::Result;
 use geo::{Area, Contains};
@@ -29,7 +29,7 @@ struct Def {
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("woods")?;
     let blds = gx::union_all(&w.bld.iter().map(|b| b.poly.clone()).collect::<Vec<_>>());
-    let built = gx::union_all(&w.lots.iter().filter(|l| l.house.is_some() || !l.rec.buildings.is_empty()).map(|l| l.poly.clone()).collect::<Vec<_>>());
+    let built = gx::union_all(&w.lots.iter().filter(|l| !l.rec.buildings.is_empty()).map(|l| l.poly.clone()).collect::<Vec<_>>());
     let closed = gx::union_all(&[blds.clone(), built, w.net.outer.clone(), w.net.carriage.clone()]);
     let mut bodies: Vec<(geo::MultiPolygon, String, String)> = vec![];
     for k in &d.kinds {
@@ -85,6 +85,11 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     let mut woods = vec![];
     let mut understory = vec![];
+    let mut prof_sum = [0.0f64; 7];
+    let mut prof_cnt = [0usize; 7];
+    let mut mid_veg_sum = 0.0f64;
+    let mut mid_veg_cnt = 0usize;
+    let prof_names = ["prof0", "prof1", "prof2", "prof3", "prof4", "prof5", "prof6"];
     for (body, source, stated_leaf) in bodies {
         let body = gx::clean(gx::minus(&gx::minus(&body, &blds), &w.mapped));
         if body.0.is_empty() {
@@ -92,7 +97,11 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         let (mut hs, mut cells, mut under, mut seen, mut dens) = (vec![], 0usize, 0usize, 0usize, vec![]);
         let lidar = w.raster(&d.lidar);
-        let bands = lidar.and_then(|l| Some((l, l.band(&d.mid_band)?, l.band(&d.density_band)?)));
+        let bands = lidar.and_then(|l| Some((l, l.band("mid_veg").or_else(|| l.band(&d.mid_band))?, l.band(&d.density_band)?)));
+        let prof_bands: Option<(&map::raster::Raster, [Option<usize>; 7], Option<usize>)> = lidar.map(|l| {
+            let pb = std::array::from_fn(|k| l.band(prof_names[k]));
+            (l, pb, l.band("mid_veg"))
+        });
         let mut under_cells: Vec<P> = vec![];
         if let Some(r) = &canopy {
             let hb = r.band("height").unwrap_or(0);
@@ -121,15 +130,31 @@ pub fn run(w: &mut World) -> Result<()> {
                         }
                         seen += 1;
                     }
+                    if let Some((l, pb, mv)) = &prof_bands {
+                        for k in 0..7 {
+                            if let Some(bi) = pb[k] {
+                                if let Some(val) = l.at(bi, p).filter(|x| x.is_finite()) {
+                                    prof_sum[k] += val as f64;
+                                    prof_cnt[k] += 1;
+                                }
+                            }
+                        }
+                        if let Some(mvi) = mv {
+                            if let Some(val) = l.at(*mvi, p).filter(|x| x.is_finite()) {
+                                mid_veg_sum += val as f64;
+                                mid_veg_cnt += 1;
+                            }
+                        }
+                    }
                 }
             }
         }
         let cover = hs.len() as f64 / cells.max(1) as f64;
-        let height = super::median(&mut hs).unwrap_or(0.0);
-        let dense = super::median(&mut dens).is_some_and(|x| x >= d.understory_min_returns);
-        let inside: Vec<&map::schema::Tree> = w.map.trees.iter().filter(|t| body.contains(&geo::Point(P { x: t.p[0], y: t.p[1] }))).collect();
-        let needle = inside.iter().filter(|t| t.leaf == "needleleaved").count() as f64;
-        let broad = inside.iter().filter(|t| t.leaf == "broadleaved").count() as f64;
+        let height = map::median(&mut hs).unwrap_or(0.0);
+        let dense = map::median(&mut dens).is_some_and(|x| x >= d.understory_min_returns);
+        let inside: Vec<&map::area::ObservedTree> = w.area.trees.iter().filter(|t| body.contains(&geo::Point(P { x: t.p[0], y: t.p[1] }))).collect();
+        let needle = inside.iter().filter(|t| t.leaf.as_deref() == Some("needleleaved")).count() as f64;
+        let broad = inside.iter().filter(|t| t.leaf.as_deref() == Some("broadleaved")).count() as f64;
         let leaf = if !stated_leaf.is_empty() {
             stated_leaf
         } else if needle + broad == 0.0 {
@@ -142,6 +167,7 @@ pub fn run(w: &mut World) -> Result<()> {
             "mixed".into()
         };
         let share = if dense && seen > 0 { under as f64 / seen as f64 } else { 0.0 };
+        let _ = d.understory_top;
         if dense && !under_cells.is_empty() {
             let step = canopy.as_ref().map(|r| r.pixel_m()).unwrap_or(d.block);
             let bb = geo::BoundingRect::bounding_rect(&body).unwrap();
@@ -152,10 +178,16 @@ pub fn run(w: &mut World) -> Result<()> {
                 m.v[j.min(ny - 1) * nx + i.min(nx - 1)] = true;
             }
             for poly in gx::clean(gx::inter(&m.polys(step / 2.0), &body)).0.into_iter().filter(|p| geo::Area::unsigned_area(p) >= d.understory_min_area) {
-                understory.push(Shrub { rings: gx::rings_of(&gx::mp(poly)), height: d.understory_top, source: d.lidar.clone(), inferred: true, ..Default::default() });
+                understory.push(ObservedShrub {
+                    rings: gx::rings_of(&gx::mp(poly)),
+                    height: None,
+                    source: d.lidar.clone(),
+                    species: None,
+                    form: None,
+                });
             }
         }
-        crate::cover::surface_of_use(w, &d.surface.clone(), &body, None, source == "canopy", &source, &d.area_use);
+        crate::cover::surface_of_use(w, &d.surface.clone(), &body, None, &source, &d.area_use);
         w.mapped = gx::union_all(&[w.mapped.clone(), body.clone()]);
         woods.push(Wood { rings: gx::rings_of(&body), canopy_height: height, cover, understory: share, understory_seen: dense, leaf, source });
     }
@@ -165,7 +197,21 @@ pub fn run(w: &mut World) -> Result<()> {
     if woods.iter().any(|x| !x.understory_seen) {
         w.ledger.gap("wood understory", format!("fewer than {} returns per cell under the canopy in some woods: the understory there is not seen", d.understory_min_returns));
     }
-    w.map.shrubs.extend(understory);
-    w.map.woods = woods;
+    if mid_veg_cnt > 0 {
+        w.area.meta.rates.insert("lidar_mid_veg".into(), (mid_veg_sum / mid_veg_cnt as f64, d.lidar.clone()));
+    }
+    let mut prof_means = vec![];
+    for k in 0..7 {
+        if prof_cnt[k] > 0 {
+            let mean = prof_sum[k] / prof_cnt[k] as f64;
+            w.area.meta.rates.insert(format!("wood_understory_{}", prof_names[k]), (mean, d.lidar.clone()));
+            prof_means.push(mean);
+        }
+    }
+    if !prof_means.is_empty() {
+        w.ledger.param("woods.understory_profile", serde_json::json!(prof_means), true, prof_cnt[0]);
+    }
+    w.area.shrubs.extend(understory);
+    w.area.woods = woods;
     Ok(())
 }

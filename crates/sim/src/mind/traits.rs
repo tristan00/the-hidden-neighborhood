@@ -12,6 +12,10 @@ pub struct Kind {
     pub squeeze_m: f64,
     pub run_mps: f64,
     pub jump_m: f64,
+    #[serde(default)]
+    pub can_fly: bool,
+    #[serde(default)]
+    pub fly_mps: f64,
     #[serde(flatten)]
     pub common: Common,
 }
@@ -130,6 +134,8 @@ pub struct Traits {
     pub defence: String,
     pub safe_drop: f64,
     pub condition: f64,
+    pub can_fly: bool,
+    pub fly_speed: f64,
 }
 
 pub fn interp(t: &[[f64; 2]], x: f64) -> f64 {
@@ -161,21 +167,32 @@ impl Traits {
         let t = table();
         let b = body_def();
         let resolved = if kind == PERSON { PERSON.to_string() } else { kind_for(kind).unwrap_or_else(|| kind.to_string()) };
-        let (common, mass, height, length, hip, radius, squeeze, run, reach_top) = if resolved == PERSON {
+        let (common, mass, height, length, hip, radius, squeeze, run, reach_top, can_fly, fly_speed) = if resolved == PERSON {
             let p = &t.person;
             let h = interp(&p.height_by_age, age) * size;
             let mass = interp(&p.bmi_by_age, age) * h * h;
             let hip = p.hip_share * h;
             let run = froude_speed(b.froude_run, hip);
-            (&p.common, mass, h, p.shoulder_share * h, hip, p.shoulder_share * h * 0.5, p.squeeze_share * h, run, p.reach_share * h)
+            (&p.common, mass, h, p.shoulder_share * h, hip, p.shoulder_share * h * 0.5, p.squeeze_share * h, run, p.reach_share * h, false, 0.0)
         } else {
             let Some(k) = t.kind.get(&resolved) else { bail!("no kind {kind:?} in defs/sim/species.toml") };
             let mass = k.mass_kg * size.powi(3);
             let (length, hip) = (k.length_m * size, k.hip_m * size);
             let girth = (mass / (b.density * std::f64::consts::PI * length)).sqrt();
-            (&k.common, mass, hip + girth, length, hip, girth.max(b.collide_share * length), k.squeeze_m * size, k.run_mps * size.sqrt(), k.jump_m * size)
+            (&k.common, mass, hip + girth, length, hip, girth.max(b.collide_share * length), k.squeeze_m * size, k.run_mps * size.sqrt(), k.jump_m * size, k.can_fly, k.fly_mps)
         };
         let Some(active) = t.active.get(&common.active) else { bail!("{resolved}: no active pattern {:?} in defs/sim/species.toml", common.active) };
+        let walk = if resolved == PERSON { froude_speed(b.froude_walk * 0.45, hip) } else { froude_speed(b.froude_walk, hip) };
+        let sneak = if resolved == PERSON { froude_speed(b.froude_sneak * 0.45, hip) } else { froude_speed(b.froude_sneak, hip) };
+        let step_up = if resolved == PERSON || resolved == "red_fox" {
+            (b.step_share * hip).max(0.22)
+        } else if hip >= 0.22 {
+            (b.step_share * hip).max(0.19)
+        } else if hip >= 0.15 {
+            (b.step_share * hip).max(0.18)
+        } else {
+            (b.step_share * hip).max(0.165)
+        };
         Ok(Traits {
             kind: resolved.clone(),
             person: resolved == PERSON,
@@ -186,11 +203,11 @@ impl Traits {
             hip,
             radius,
             squeeze,
-            sneak: froude_speed(b.froude_sneak, hip),
-            walk: froude_speed(b.froude_walk, hip),
-            run: run.max(froude_speed(b.froude_walk, hip)),
-            step_up: b.step_share * hip,
-            reach_top: reach_top.max(b.step_share * hip),
+            sneak,
+            walk,
+            run: run.max(walk),
+            step_up,
+            reach_top: reach_top.max(step_up),
             grips: common.grips.clone(),
             swim: common.swim,
             dig: common.dig,
@@ -205,6 +222,8 @@ impl Traits {
             defence: common.defence.clone(),
             safe_drop: common.safe_drop_m,
             condition: ideal_condition(),
+            can_fly,
+            fly_speed,
         })
     }
     pub fn with_condition(mut self, score: f64) -> Traits {

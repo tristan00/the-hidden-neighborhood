@@ -1,0 +1,41 @@
+{
+ "id": "lights_us_or_public_data",
+ "name": "Public_Data (light, OR)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   44.6713,
+   -124.3482,
+   46.26,
+   -121.3283
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services6.arcgis.com/eqsXlDArbs19VWhn/arcgis/rest/services/Public_Data/FeatureServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {}
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  45.49168,
+  -122.60962
+ ]
+}

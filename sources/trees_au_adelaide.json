@@ -1,0 +1,61 @@
+{
+ "id": "trees_au_adelaide",
+ "name": "Adelaide City Council tree assets",
+ "license": "Adelaide City Council open data (terms not stated on the layer; check)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   -34.943,
+   138.576,
+   -34.898,
+   138.626
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/BzylpWnjWP0tW4nL/arcgis/rest/services/Asset_Tree_COA_Updated/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Asset_Type": "Tree",
+    "Approximate_Height_Unit": "m"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "Botanical_Name|Common_Name",
+    "height": "Approximate_Height",
+    "circumference_class": "Dimension_Details",
+    "located_in": "Asset_Subtype"
+   },
+   "group": "t"
+  },
+  {
+   "match": {
+    "Asset_Type": "Tree"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "Botanical_Name|Common_Name",
+    "circumference_class": "Dimension_Details",
+    "located_in": "Asset_Subtype"
+   },
+   "group": "t"
+  }
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -34.9205,
+  138.601
+ ]
+}

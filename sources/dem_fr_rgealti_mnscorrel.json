@@ -12,7 +12,7 @@
  ],
  "role": "raster",
  "adapter": "wms",
- "priority": 10,
+ "priority": 5,
  "provides": "dem",
  "unless": [
   "lidar"

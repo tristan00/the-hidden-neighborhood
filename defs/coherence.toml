@@ -71,7 +71,7 @@ garden_slope = [1.333, 0.667]
 retaining = "wall|retaining_wall|city_wall"
 
 [objects]
-props_on_carriageway = "manhole"
+props_on_carriageway = "manhole|car|refuge_bollard"
 pits = "tree_grate|tree_pit"
 yard_surfaces = "patio|bed|flowerbed"
 inlet_props = "storm_inlet"

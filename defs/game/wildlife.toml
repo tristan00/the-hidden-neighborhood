@@ -27,23 +27,27 @@ host = "crown"
 host = "under"
 buildings = ["shed", "outbuilding", "garage", "garages", "carport", "greenhouse", "hut"]
 elements = ["porch", "deck", "steps", "veranda"]
+holes = [1, 2]
+hole_spacing_m = [0.9, 2.2]
 [kind.bed]
 host = "shrub"
 min_height_m = 0.5
 [kind.earth]
 host = "ground"
-cover_reach_m = 3.0
+cover_reach_m = 3.5
 building_clear_m = 1.8
-way_clear_m = 1.4
-fence_clear_m = 0.6
-prop_clear_m = 1.2
+way_clear_m = 2.5
+fence_clear_m = 1.0
+prop_clear_m = 4.5
+holes = [1, 2]
+hole_spacing_m = [1.8, 3.8]
 [kind.sett]
 host = "ground"
-cover_reach_m = 3.0
+cover_reach_m = 3.5
 building_clear_m = 1.8
-way_clear_m = 1.4
-fence_clear_m = 0.6
-prop_clear_m = 1.2
+way_clear_m = 2.5
+fence_clear_m = 1.0
+prop_clear_m = 4.5
 min_ground_m2 = 400.0
 holes = [3, 6]
 hole_spacing_m = [2.5, 5.0]
@@ -66,7 +70,7 @@ rounds = 40
 [[species]]
 name = "raccoon"
 taxon = "Procyon lotor"
-ranges = [[15.0, 56.0, -135.0, -52.0], [46.0, 55.0, 5.0, 18.0], [30.0, 44.0, 129.0, 146.0]]
+ranges = [[15.0, 56.0, -130.0, -52.0], [47.0, 54.5, 5.5, 17.5], [31.0, 44.5, 130.0, 145.5]]
 sites_per_hectare = 0.9
 animals_per_hectare = 0.55
 keep_apart_m = 12.0
@@ -75,7 +79,7 @@ sleeps = 1
 nursery_share = 0.25
 latrine_m = [0.6, 1.8]
 roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "residential", "commercial", "retail", "school", "garage", "church"]
-kinds = { roof = 0.35, chimney = 0.08, hollow = 0.39, under = 0.11, bed = 0.07 }
+kinds = { roof = 0.20, chimney = 0.05, hollow = 0.25, under = 0.28, bed = 0.22 }
 active = [19.0, 5.0]
 walk = 1.1
 run = 5.2
@@ -93,7 +97,7 @@ roof_pitch_deg = 45.0
 [[species]]
 name = "opossum"
 taxon = "Didelphis virginiana"
-ranges = [[10.0, 48.0, -125.0, -65.0]]
+ranges = [[25.0, 46.5, -104.0, -66.0], [32.0, 49.5, -125.0, -116.5], [10.0, 26.0, -106.0, -83.0]]
 sites_per_hectare = 0.8
 animals_per_hectare = 0.3
 keep_apart_m = 10.0
@@ -119,7 +123,7 @@ roof_pitch_deg = 40.0
 [[species]]
 name = "skunk"
 taxon = "Mephitis mephitis"
-ranges = [[18.0, 56.0, -130.0, -60.0]]
+ranges = [[22.0, 56.0, -128.0, -60.0]]
 sites_per_hectare = 0.4
 animals_per_hectare = 0.15
 keep_apart_m = 15.0
@@ -145,7 +149,7 @@ roof_pitch_deg = 0.0
 [[species]]
 name = "fox"
 taxon = "Vulpes vulpes"
-ranges = [[25.0, 70.0, -15.0, 150.0], [25.0, 68.0, -145.0, -52.0], [-40.0, -24.0, 113.0, 155.0]]
+ranges = [[35.0, 70.0, -11.0, 60.0], [30.0, 68.0, 60.0, 146.0], [27.0, 68.0, -145.0, -52.0], [-39.5, -23.0, 113.5, 154.0]]
 sites_per_hectare = 0.25
 animals_per_hectare = 0.12
 keep_apart_m = 25.0
@@ -172,10 +176,10 @@ roof_pitch_deg = 30.0
 [[species]]
 name = "badger"
 taxon = "Meles meles"
-ranges = [[36.0, 65.0, -11.0, 45.0]]
-sites_per_hectare = 0.09
+ranges = [[36.5, 64.5, -10.5, 45.0]]
+sites_per_hectare = 0.45
 animals_per_hectare = 0.32
-keep_apart_m = 50.0
+keep_apart_m = 26.0
 entrance_cm = [28.0, 20.0]
 sleeps = 1
 nursery_share = 0.0
@@ -200,7 +204,7 @@ roof_pitch_deg = 0.0
 [[species]]
 name = "marten"
 taxon = "Martes foina"
-ranges = [[36.0, 56.0, -9.0, 75.0]]
+ranges = [[36.0, 49.8, -9.5, 1.8], [36.0, 57.2, 1.8, 45.0]]
 sites_per_hectare = 0.35
 animals_per_hectare = 0.02
 keep_apart_m = 20.0
@@ -208,7 +212,7 @@ entrance_cm = [8.0, 8.0]
 sleeps = 1
 nursery_share = 0.1
 roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "residential", "commercial", "retail", "garage", "shed", "church"]
-kinds = { roof = 1.0 }
+kinds = { roof = 0.65, under = 0.35 }
 active = [21.0, 5.0]
 walk = 1.1
 run = 5.6
@@ -226,7 +230,7 @@ roof_pitch_deg = 60.0
 [[species]]
 name = "grey_squirrel"
 taxon = "Sciurus carolinensis"
-ranges = [[25.0, 50.0, -100.0, -60.0], [49.5, 59.0, -11.0, 2.0]]
+ranges = [[25.0, 49.5, -100.0, -60.0], [36.5, 49.5, -125.0, -121.0], [50.0, 58.0, -10.5, 1.8]]
 sites_per_hectare = 2.5
 animals_per_hectare = 2.0
 keep_apart_m = 6.0
@@ -253,7 +257,7 @@ roof_pitch_deg = 60.0
 [[species]]
 name = "fox_squirrel"
 taxon = "Sciurus niger"
-ranges = [[25.0, 49.0, -124.0, -70.0]]
+ranges = [[25.0, 47.0, -106.0, -74.5], [32.5, 40.5, -123.0, -116.5]]
 sites_per_hectare = 2.0
 animals_per_hectare = 2.0
 keep_apart_m = 6.0
@@ -280,7 +284,7 @@ roof_pitch_deg = 60.0
 [[species]]
 name = "red_squirrel"
 taxon = "Sciurus vulgaris"
-ranges = [[36.0, 68.0, -10.0, 145.0]]
+ranges = [[36.5, 49.8, -9.5, 1.8], [36.5, 68.0, 1.8, 60.0], [55.5, 58.8, -6.5, -1.8], [35.0, 66.0, 60.0, 131.0], [41.4, 45.6, 139.5, 146.0]]
 sites_per_hectare = 2.5
 animals_per_hectare = 1.0
 keep_apart_m = 6.0
@@ -306,7 +310,7 @@ roof_pitch_deg = 60.0
 [[species]]
 name = "brushtail_possum"
 taxon = "Trichosurus vulpecula"
-ranges = [[-47.0, -12.0, 112.0, 179.0]]
+ranges = [[-44.0, -12.0, 113.0, 154.0], [-47.0, -34.0, 166.0, 179.0]]
 sites_per_hectare = 0.8
 animals_per_hectare = 1.0
 keep_apart_m = 12.0
@@ -314,7 +318,7 @@ entrance_cm = [11.0, 11.0]
 sleeps = 1
 nursery_share = 0.2
 roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "residential", "commercial", "retail", "school", "garage"]
-kinds = { roof = 0.6, hollow = 0.27, chimney = 0.05, under = 0.08 }
+kinds = { roof = 0.42, hollow = 0.28, chimney = 0.05, under = 0.25 }
 active = [20.0, 5.0]
 walk = 0.8
 run = 3.6
@@ -332,7 +336,7 @@ roof_pitch_deg = 50.0
 [[species]]
 name = "ringtail_possum"
 taxon = "Pseudocheirus peregrinus"
-ranges = [[-44.0, -16.0, 114.0, 155.0]]
+ranges = [[-44.0, -16.0, 137.0, 154.0], [-35.5, -31.5, 114.5, 118.5]]
 sites_per_hectare = 1.5
 animals_per_hectare = 1.5
 keep_apart_m = 8.0
@@ -406,3 +410,90 @@ climbs = ["pipe", "wall", "tree", "fence"]
 wade_m = 0.05
 swims = true
 roof_pitch_deg = 60.0
+
+[[species]]
+name = "feral_pigeon"
+taxon = "Columba livia"
+ranges = [[-55.0, 68.0, -180.0, 180.0]]
+sites_per_hectare = 1.8
+animals_per_hectare = 1.6
+keep_apart_m = 8.0
+entrance_cm = [10.0, 10.0]
+sleeps = 4
+nursery_share = 0.2
+roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "residential", "commercial", "retail", "school", "church", "garage"]
+drey = { min_tree_height_m = 6.0, height_of_tree = 0.72, highest_m = 28.0, ball_cm = 24.0 }
+kinds = { roof = 0.75, drey = 0.25 }
+active = [6.0, 19.0]
+walk = 0.55
+run = 1.6
+squeeze_cm = 7.5
+height_cm = 18.0
+step_m = 0.25
+drop_m = 50.0
+hop_m = 1.0
+jump_m = 1.2
+climbs = ["tree", "pipe", "fence"]
+wade_m = 0.04
+swims = false
+roof_pitch_deg = 70.0
+can_fly = true
+fly_mps = 14.0
+
+[[species]]
+name = "house_sparrow"
+taxon = "Passer domesticus"
+ranges = [[-55.0, 68.0, -180.0, 180.0]]
+sites_per_hectare = 2.2
+animals_per_hectare = 2.0
+keep_apart_m = 6.0
+entrance_cm = [5.0, 5.0]
+sleeps = 5
+nursery_share = 0.25
+roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "residential", "commercial", "retail", "school", "garage", "shed"]
+drey = { min_tree_height_m = 4.0, height_of_tree = 0.65, highest_m = 20.0, ball_cm = 16.0 }
+kinds = { roof = 0.5, drey = 0.35, bed = 0.15 }
+active = [6.0, 19.5]
+walk = 0.4
+run = 1.2
+squeeze_cm = 3.5
+height_cm = 10.0
+step_m = 0.2
+drop_m = 50.0
+hop_m = 0.8
+jump_m = 0.8
+climbs = ["tree", "pipe", "fence"]
+wade_m = 0.02
+swims = false
+roof_pitch_deg = 75.0
+can_fly = true
+fly_mps = 10.5
+
+[[species]]
+name = "carrion_crow"
+taxon = "Corvus corone"
+ranges = [[36.0, 60.0, -10.0, 18.0], [24.0, 65.0, 95.0, 146.0]]
+sites_per_hectare = 0.9
+animals_per_hectare = 0.8
+keep_apart_m = 14.0
+entrance_cm = [14.0, 14.0]
+sleeps = 2
+nursery_share = 0.2
+roof_on = ["yes", "house", "detached", "semidetached_house", "terrace", "apartments", "commercial", "retail", "school", "church"]
+drey = { min_tree_height_m = 8.0, height_of_tree = 0.8, highest_m = 32.0, ball_cm = 36.0 }
+kinds = { drey = 0.7, roof = 0.3 }
+active = [6.0, 19.5]
+walk = 0.7
+run = 2.0
+squeeze_cm = 9.5
+height_cm = 24.0
+step_m = 0.3
+drop_m = 50.0
+hop_m = 1.2
+jump_m = 1.4
+climbs = ["tree", "pipe", "fence"]
+wade_m = 0.06
+swims = false
+roof_pitch_deg = 70.0
+can_fly = true
+fly_mps = 13.5

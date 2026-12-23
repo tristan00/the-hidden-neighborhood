@@ -1,0 +1,44 @@
+{
+ "id": "buildings_us_or_portland",
+ "name": "City of Portland Building Footprints",
+ "license": "Public Domain / Open Data (City of Portland)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   45.43,
+   -122.84,
+   45.65,
+   -122.47
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  45.49168,
+  -122.60962
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://www.portlandmaps.com/arcgis/rest/services/Public/Basemap_Color_Buildings/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,BLDG_ID,BLDG_NAME,BLDG_USE,YEAR_BUILT&f=geojson",
+  "page": 1000,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "BLDG_ID",
+    "name": "BLDG_NAME",
+    "use": "BLDG_USE",
+    "start_date": "YEAR_BUILT"
+   }
+  }
+ ]
+}

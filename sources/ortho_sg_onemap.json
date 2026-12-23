@@ -1,0 +1,41 @@
+{
+ "id": "ortho_sg_onemap",
+ "name": "Singapore Land Authority OneMap Satellite orthophoto tiles",
+ "license": "Singapore Open Data Licence (Singapore Land Authority, OneMap)",
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.09
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.3521,
+  103.8198
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://www.onemap.gov.sg/maps/tiles/Satellite/{z}/{x}/{y}.png",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600,
+  "headers": {
+   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+   "Referer": "https://www.onemap.gov.sg/"
+  }
+ },
+ "radius_m": 260.0
+}

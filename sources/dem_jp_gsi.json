@@ -10,7 +10,10 @@
  "role": "raster",
  "adapter": "terrarium",
  "priority": 5,
- "provides": "dtm",
+ "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
  "coverage": [
   [
    24.0,

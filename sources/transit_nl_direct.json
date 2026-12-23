@@ -1,0 +1,91 @@
+{
+ "id": "transit_nl_direct",
+ "name": "Netherlands National GTFS Feed (OVapi)",
+ "license": "CC0 (NDOV / OVapi)",
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   50.7,
+   3.3,
+   53.6,
+   7.3
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  52.35193,
+  4.86759
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "nl_ovapi",
+    "provider": "NDOV OVapi Netherlands",
+    "url": "https://gtfs.ovapi.nl/nl/gtfs-nl.zip",
+    "bbox": [
+     50.7,
+     3.3,
+     53.6,
+     7.3
+    ],
+    "countries": [
+     "NL"
+    ]
+   }
+  ],
+  "max_span_deg": 8.0,
+  "max_feeds": 2,
+  "max_feed_bytes": 314572800,
+  "max_table_bytes": 629145600,
+  "pad_m": 60.0
+ },
+ "rules": [
+  {
+   "match": {
+    "stop_id": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "stop_name",
+    "stop_id": "stop_id",
+    "routes": "routes",
+    "mode": "route_type",
+    "departures_per_day": "departures",
+    "headway_s": "headway_s",
+    "service_date": "service_date",
+    "feed": "feed",
+    "operator": "provider"
+   },
+   "codes": {
+    "mode": [
+     [
+      "0|9*",
+      "tram"
+     ],
+     [
+      "1|4*",
+      "subway"
+     ],
+     [
+      "2|1*",
+      "rail"
+     ],
+     [
+      "3|7*|11|8*",
+      "bus"
+     ],
+     [
+      "4",
+      "ferry"
+     ]
+    ]
+   }
+  }
+ ]
+}

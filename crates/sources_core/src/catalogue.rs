@@ -40,7 +40,13 @@ pub fn get_json(url: &str) -> Result<Value> {
 }
 
 pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<Vec<Value>> {
-    let places = crate::geocode::place_names(lat, lon)?;
+    let places = match crate::geocode::place_names(lat, lon) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("warn: reverse geocode failed for ({lat:.4}, {lon:.4}) during catalogue search: {e:#}");
+            Vec::new()
+        }
+    };
     let mut terms: Vec<String> = s.terms.clone();
     for t in &s.terms {
         for p in &places {
@@ -79,8 +85,21 @@ pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<V
                 let urls: Vec<String> = active.iter().map(|(_, b, start)| format!("{b}&start={start}")).collect();
                 let got: Vec<Result<Value>> = urls.net_map(|u| get_json(u));
                 let mut next_active = Vec::new();
+                let mut any_ok = false;
+                let mut first_err = None;
                 for ((idx, base, _), r) in active.into_iter().zip(got) {
-                    let v = r?;
+                    let v = match r {
+                        Ok(v) => {
+                            any_ok = true;
+                            v
+                        }
+                        Err(e) => {
+                            if first_err.is_none() {
+                                first_err = Some(e);
+                            }
+                            continue;
+                        }
+                    };
                     collect(&v);
                     let next_start = v["nextStart"].as_i64().unwrap_or(-1);
                     if next_start > 0 {
@@ -88,6 +107,11 @@ pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<V
                         if pg + 1 < s.pages {
                             next_active.push((idx, base, next_start as usize));
                         }
+                    }
+                }
+                if !any_ok && pg == 0 {
+                    if let Some(e) = first_err {
+                        return Err(e);
                     }
                 }
                 active = next_active;
@@ -106,7 +130,10 @@ pub fn search_items(s: &Search, lat: f64, lon: f64, cache_key: &str) -> Result<V
                 }
             }
             if !place_bases.is_empty() {
-                run_pages(place_bases, &mut collect)?;
+                let res = run_pages(place_bases, &mut collect);
+                if items.is_empty() {
+                    res?;
+                }
             }
         }
         Ok(Value::Array(items.into_values().collect()))

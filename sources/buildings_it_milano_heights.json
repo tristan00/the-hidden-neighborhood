@@ -1,0 +1,56 @@
+{
+ "id": "buildings_it_milano_heights",
+ "name": "Comune di Milano 2D Building Footprints and Volumetric Heights (Italy)",
+ "license": "CC BY 4.0 (Comune di Milano / Geoportale)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 58,
+ "coverage": [
+  [
+   45.39,
+   9.04,
+   45.54,
+   9.28
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "sample": [
+  45.51942,
+  9.17102
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services3.arcgis.com/GS5pg5GvYXCMCEen/arcgis/rest/services/Edifici_Milano_2D/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ID_EDIF,FEATURE_ID,UN_VOL_AV&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "UN_VOL_AV": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "eave_height": "UN_VOL_AV",
+    "register_id": "ID_EDIF|FEATURE_ID|OBJECTID"
+   }
+  },
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "ID_EDIF|FEATURE_ID|OBJECTID"
+   }
+  }
+ ]
+}

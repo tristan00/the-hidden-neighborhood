@@ -186,6 +186,55 @@ refill_days = 1.0
 flags = ["stash"]
 radius = 1.0
 height = 1.5
+[kind.bbq]
+props = ["bbq", "grill", "barbecue"]
+food = 1.0
+refill_days = 3.0
+flags = ["rummage"]
+radius = 0.45
+height = 0.95
+[kind.coop]
+props = ["coop", "chicken_coop"]
+food = 2.0
+refill_days = 2.0
+flags = ["lid", "rummage"]
+radius = 0.85
+height = 1.15
+[kind.grease_trap]
+props = ["grease_trap"]
+food = 2.0
+refill_days = 3.0
+flags = ["lid", "rummage"]
+radius = 0.45
+height = 1.05
+[kind.pot]
+props = ["pot", "flower_pot", "planter_pot"]
+food = 0.0
+refill_days = 0.0
+flags = ["dig"]
+radius = 0.28
+height = 0.42
+[kind.garden_pond]
+yard_objects = ["pond", "garden_pond"]
+surfaces = ["pond"]
+water = 100.0
+refill_days = 0.0
+radius = 1.2
+height = 0.1
+[kind.swimming_pool]
+yard_objects = ["pool", "swimming_pool"]
+surfaces = ["pool", "swimming_pool"]
+water = 100.0
+refill_days = 0.0
+radius = 2.0
+height = 0.1
+[kind.puddle]
+yard_objects = ["puddle"]
+props = ["puddle"]
+water = 1.0
+refill_days = 1.0
+radius = 0.5
+height = 0.0
 
 [[store]]
 name = "food_shop"

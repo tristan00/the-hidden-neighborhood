@@ -1,0 +1,41 @@
+{
+ "id": "buildings_ca_edmonton",
+ "name": "City of Edmonton Building Footprints",
+ "license": "City of Edmonton Open Data Licence",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   53.39,
+   -113.72,
+   53.72,
+   -113.27
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  53.52535,
+  -113.42305
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.edmonton.ca/resource/6n9r-ddf8.geojson?$where=intersects(the_geom,'POLYGON(({w}%20{s},{e}%20{s},{e}%20{n},{w}%20{n},{w}%20{s}))')&$order=:id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "_170033_id"
+   }
+  }
+ ]
+}

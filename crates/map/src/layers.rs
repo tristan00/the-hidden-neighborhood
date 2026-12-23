@@ -151,6 +151,18 @@ pub struct Node {
     pub kind: String,
     pub p: Pt,
     pub z: f64,
+    #[serde(default)]
+    pub radius: f64,
+    #[serde(default)]
+    pub aperture_w: f64,
+    #[serde(default)]
+    pub aperture_h: f64,
+    #[serde(default)]
+    pub sump: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub barred: bool,
+    #[serde(default)]
+    pub facing: Pt,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -158,4 +170,10 @@ pub struct Link {
     pub a: usize,
     pub b: usize,
     pub size: f64,
+    #[serde(default)]
+    pub from_z: f64,
+    #[serde(default)]
+    pub to_z: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
 }

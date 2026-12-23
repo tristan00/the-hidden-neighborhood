@@ -12,8 +12,8 @@ min_crowns = 30
 seen_radius = 2.0
 small_min = 1.5
 trunk_slack = 0.5
-wall_clear = 0.1
-form_min_named = 30
+wall_clear = 0.85
+form_min_named = 10
 profile_levels = 5
 habit_min = 30
 rule_min = 30
@@ -28,7 +28,7 @@ spacing_per_height = 0.3
 min_crown = 1.5
 min_crown_per_height = 0.12
 base = ["lidar", "low", "ground"]
-base_min_share = 0.5
+base_min_share = 0.15
 
 [trunk]
 circumference = { circumference = 1.0, circumference_cm = 0.01 }

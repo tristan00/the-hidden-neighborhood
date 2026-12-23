@@ -1,0 +1,51 @@
+{
+ "id": "buildings_us_fl_miami_dade",
+ "name": "Miami-Dade County 2D Building Footprints",
+ "license": "Public Records (Miami-Dade County GIS Open Data)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   25.13,
+   -80.88,
+   25.98,
+   -80.11
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  25.74969,
+  -80.26612
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/8Pc9XBTAsYuxx9Ny/arcgis/rest/services/BuildingFootprint2D_gdb/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=UNIQUEID,TYPE,HEIGHT&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "UNIQUEID"
+   },
+   "derive": {
+    "height": [
+     "*",
+     "HEIGHT",
+     0.3048
+    ]
+   },
+   "words": {
+    "height": "@count"
+   }
+  }
+ ]
+}

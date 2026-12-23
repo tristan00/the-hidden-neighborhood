@@ -1,0 +1,49 @@
+{
+ "id": "buildings_au_vic",
+ "name": "Vicmap building footprints (Victoria, Australia)",
+ "license": "CC BY 4.0 (State of Victoria)",
+ "notes": [
+  "Vicmap building_polygon WFS GeoJSON."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 52,
+ "coverage": [
+  [
+   -39.2,
+   140.9,
+   -33.9,
+   150.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -37.8129,
+  144.95903
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.maps.vic.gov.au/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=open-data-platform:building_polygon&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&srsName=EPSG:4326&outputFormat=application/json&count={count}&startIndex={start}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "pfi": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "pfi"
+   },
+   "set": {
+    "type": "yes"
+   }
+  }
+ ]
+}

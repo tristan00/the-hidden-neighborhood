@@ -43,6 +43,8 @@
     "housenumber": "numero",
     "street": "nom_voie",
     "postcode": "code_postal",
+    "city": "nom_commune",
+    "district": "nom_ancienne_commune",
     "register_id": "id"
    },
    "derive": {

@@ -72,10 +72,26 @@ pub(super) fn of_claims(f: &Facts, claims: &[&Claim]) -> BTreeMap<String, String
     let text = out.get("garage").cloned().unwrap_or_default();
     let area = out.get("garage_area").and_then(|v| v.parse::<f64>().ok());
     let (gk, cars) = garage(&f.garage, &text, area);
-    out.retain(|k, _| !["year", "storeys", "units", "garage", "garage_area"].contains(&k.as_str()));
+    let counts: Vec<(&'static str, Option<f64>)> = [
+        ("garages_detached", num("garages_detached", [0.0, 20.0])),
+        ("carports", num("carports", [0.0, 20.0])),
+        ("sheds", num("sheds", [0.0, 20.0])),
+        ("pools", num("pools", [0.0, 20.0])),
+        ("decks", num("decks", [0.0, 20.0])),
+        ("porches", num("porches", [0.0, 20.0])),
+    ]
+    .into_iter()
+    .filter(|(_, v)| v.is_some_and(|n| n > 0.0))
+    .collect();
+    out.retain(|k, _| !["year", "storeys", "units", "garage", "garage_area", "garages_detached", "carports", "sheds", "pools", "decks", "porches"].contains(&k.as_str()));
     for (k, v) in [("year", year), ("storeys", storeys), ("units", units), ("garage_cars", cars)] {
         if let Some(v) = v {
             out.insert(k.into(), v.to_string());
+        }
+    }
+    for (k, v) in counts {
+        if let Some(v) = v {
+            out.insert(k.into(), (v.round() as i64).to_string());
         }
     }
     if let Some(g) = gk {
@@ -84,39 +100,31 @@ pub(super) fn of_claims(f: &Facts, claims: &[&Claim]) -> BTreeMap<String, String
     out
 }
 
-pub(super) fn hand(f: &Facts, facts: &BTreeMap<String, String>, b: &mut Bld, plinth: f64, floor_height: f64) -> Vec<&'static str> {
+pub(super) fn hand(f: &Facts, facts: &BTreeMap<String, String>, b: &mut Bld, source: &str) -> Vec<&'static str> {
     let mut got = vec![];
-    let guessed = |b: &Bld, n: &str| b.b.inferred.iter().any(|x| x == n);
     let num = |k: &str| facts.get(k).and_then(|v| v.parse::<f64>().ok());
     if let (None, Some(y)) = (b.b.year, num("year")) {
         b.b.year = Some(y as i32);
+        b.b.attr_sources.insert("year".into(), source.into());
         got.push("year");
     }
     if let (None, Some(u)) = (b.b.units, num("units")) {
         b.b.units = Some(u as u32);
+        b.b.attr_sources.insert("units".into(), source.into());
         got.push("units");
     }
-    if let Some(s) = num("storeys").filter(|_| guessed(b, "levels")) {
-        b.b.levels = s;
-        b.b.inferred.retain(|x| x != "levels");
-        if guessed(b, "height") {
-            let roof_h = b.b.ridge - b.b.eave;
-            b.b.eave = b.b.base + plinth + s * floor_height;
-            b.b.ridge = b.b.eave + roof_h;
-        }
+    if let (None, Some(s)) = (b.b.levels, num("storeys")) {
+        b.b.levels = Some(s);
+        b.b.attr_sources.insert("levels".into(), source.into());
         got.push("levels");
     }
     for (fact, attr) in [("wall", "wall_material"), ("roof_cover", "roof_material")] {
         let Some(m) = facts.get(fact).and_then(|t| word_match(t, &f.material_words)) else { continue };
-        if guessed(b, attr) {
-            if attr == "wall_material" {
-                b.b.wall_material = m.to_string();
-                got.push("wall_material");
-            } else {
-                b.b.roof_material = m.to_string();
-                got.push("roof_material");
-            }
-            b.b.inferred.retain(|x| x != attr);
+        let slot = if attr == "wall_material" { &mut b.b.wall_material } else { &mut b.b.roof_material };
+        if slot.is_none() {
+            *slot = Some(m.to_string());
+            b.b.attr_sources.insert(attr.into(), source.into());
+            got.push(attr);
         }
     }
     got

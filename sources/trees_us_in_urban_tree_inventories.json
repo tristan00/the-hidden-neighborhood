@@ -1,0 +1,44 @@
+{
+ "id": "trees_us_in_urban_tree_inventories",
+ "name": "Urban Tree Inventories (tree, IN)",
+ "license": "publisher's open data terms (ArcGIS layer published without login; check the publisher's terms)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   39.1216,
+   -86.5917,
+   39.9272,
+   -85.9381
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/tKsJAIiLjd90D5q2/arcgis/rest/services/Bloomington_and_Indianapolis_Tree_Inventories/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=COMMONNAME,DBH,GENUS,ObjectId,SPECIES&returnGeometry=true&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ObjectId": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "SPECIES|COMMONNAME|GENUS",
+    "dbh_in": "DBH"
+   }
+  }
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  39.86675,
+  -86.26838
+ ]
+}

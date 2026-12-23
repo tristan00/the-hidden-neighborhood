@@ -1,0 +1,43 @@
+{
+ "id": "trees_gb_ea_vom",
+ "name": "Environment Agency Vegetation Object Model 2022, 1 m vegetation height (England)",
+ "license": "Open Government Licence v3 (Environment Agency)",
+ "notes": [
+  "WCS 2.0.1 coverage ecae3bef-1e1d-4051-887b-9dc613c928ec__Vegetation_Object_Model_Elevation_2022 at https://environment.data.gov.uk/spatialdata/vegetation-object-model/wcs (Capabilities answer 200). The VOM is the EA's 1 m raster of vegetation height above ground (m) derived from the LIDAR composite DSM/DTM with buildings removed (data.gov.uk 'Vegetation Object Model'). Asked in EPSG:3857 as dem_gb_england is.",
+  "It provides 'vegetation_height' (band height). No concept reads that name yet: defs/concepts/canopy.toml takes canopy from 'lidar' (needs the point-cloud 'multi' band) or 'meta_canopy'; a [[from]] entry for vegetation_height (raster = 'vegetation_height', band = 'height', sees_small_trees = true) is needed outside this folder.",
+  "Probe status: GetCoverage answered HTTP 429 on 2026-12-13 (see dem_gb_england)."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "vegetation_height",
+ "coverage": [
+  [
+   49.85,
+   -6.45,
+   55.85,
+   1.8
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://environment.data.gov.uk/spatialdata/vegetation-object-model/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&coverageId=ecae3bef-1e1d-4051-887b-9dc613c928ec__Vegetation_Object_Model_Elevation_2022&subset=E({minx},{maxx})&subset=N({miny},{maxy})&subsettingCrs=http://www.opengis.net/def/crs/EPSG/0/3857&outputCrs=http://www.opengis.net/def/crs/EPSG/0/3857&scaleSize=i({width}),j({height})&format=image/tiff"
+  ],
+  "format": "tiff",
+  "bands": [
+   "height"
+  ],
+  "pixel_m": 1.0,
+  "max_px": 1000,
+  "nodata": -3.402823466385289e+38,
+  "max_nodata_share": 0.9
+ },
+ "sample": [
+  51.507,
+  -0.128
+ ]
+}

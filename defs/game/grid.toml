@@ -23,6 +23,13 @@ water = "water"
 deck = "deck"
 
 [surface]
+paved = "paved"
+paving_stones = "paved"
+apron = "paved"
+pool_deck = "paved"
+fine_gravel = "ground"
+pitch = "soft"
+verge = "soft"
 grass = "soft"
 turf = "soft"
 bare = "soft"
@@ -36,6 +43,8 @@ driveway = "paved"
 parking_bay = "paved"
 cycle_track = "paved"
 water = "water"
+pool = "water"
+hot_tub = "water"
 
 [classes]
 paved = { cost = 1.0 }
@@ -46,7 +55,21 @@ carriageway = { cost = 1.5, drive = true }
 water = { cost = 1.0 }
 
 [props]
-bench = { radius = 0.3, height = 0.8 }
+bench = { radius = 0.75, height = 0.8 }
+garden_table = { radius = 0.9, height = 0.75 }
+garden_chair = { radius = 0.35, height = 0.85 }
+cafe_table = { radius = 0.5, height = 0.75 }
+shed = { radius = 1.3, height = 2.2 }
+greenhouse = { radius = 1.3, height = 2.2 }
+trampoline = { radius = 1.8, height = 0.9 }
+pergola = { radius = 1.5, height = 2.4 }
+play_set = { radius = 1.5, height = 2.2 }
+table_tennis = { radius = 1.4, height = 0.76 }
+bbq = { radius = 0.45, height = 1.0 }
+woodpile = { radius = 0.7, height = 0.9 }
+kennel = { radius = 0.6, height = 0.85 }
+raised_bed = { radius = 0.9, height = 0.45 }
+planter = { radius = 0.45, height = 0.5 }
 fire_hydrant = { radius = 0.15, height = 0.75 }
 cabinet = { radius = 0.3, height = 1.3 }
 trash_can = { radius = 0.3, height = 1.0 }

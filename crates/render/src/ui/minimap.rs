@@ -1,7 +1,7 @@
 use super::hud::{compass, Help, HudVisible};
 use super::settings::Settings;
 use super::{
-    card_border, panel_bg, scrim_bg, set_disp, set_text, text_color, UiDef, UiFonts, COL_MUTED,
+    card_border, scrim_bg, set_disp, set_text, spawn_icon, text_color, UiDef, UiFonts, COL_MUTED,
     RADIUS_CARD, RADIUS_PILL,
 };
 use crate::audio;
@@ -41,21 +41,26 @@ pub struct MinimapHandles {
     inset: Entity,
     image: Entity,
     arrow: Entity,
+    compass_wrap: Entity,
     close_btn: Entity,
     scale_pill: Entity,
     scale_bar: Entity,
     scale_text: Entity,
-    mini_hint: Entity,
-    mini_hint_text: Entity,
     big_hint: Entity,
     big_hint_text: Entity,
     big_legend: Entity,
-    goal_legend: Entity,
-    follow_legend: Entity,
-    home_seat_legend: Entity,
-    home_seat_label: Entity,
-    rival_seat_legend: Entity,
+    home_den_legend: Entity,
+    home_den_label: Entity,
+    rival_den_legend: Entity,
+    vacant_den_legend: Entity,
+    quest_legend: Entity,
     kingdom_legends: [Entity; 3],
+}
+
+fn radar_view(cam: [f64; 2], span: f64, minimap_span: f64) -> (f64, [f64; 2]) {
+    let shown = minimap_span.min(span);
+    let lim = ((span - shown) * 0.5).max(0.0);
+    (shown, [cam[0].clamp(-lim, lim), cam[1].clamp(-lim, lim)])
 }
 
 pub fn nice_scale_m(target_m: f64) -> f64 {
@@ -109,49 +114,82 @@ pub fn arrow_image(px: u32) -> Image {
     let n = px.max(8);
     let nf = n as f32;
     let inside_arrow = |u: f32, v: f32| -> bool {
-        if !(-0.78..=0.68).contains(&v) {
+        if !(-0.42..=0.38).contains(&v) {
             return false;
         }
-        let half_w = ((v + 0.78) / 1.46) * 0.62;
+        let half_w = ((v + 0.42) / 0.80) * 0.34;
         if u.abs() > half_w {
             return false;
         }
-        if v > 0.28 {
-            let notch_w = ((v - 0.28) / 0.40) * 0.48;
+        if v > 0.16 {
+            let notch_w = ((v - 0.16) / 0.22) * 0.26;
             if u.abs() < notch_w {
                 return false;
             }
         }
         true
     };
-    let mut mask = vec![false; (n * n) as usize];
-    for j in 0..n {
-        for i in 0..n {
-            let u = ((i as f32 + 0.5) / nf) * 2.0 - 1.0;
-            let v = ((j as f32 + 0.5) / nf) * 2.0 - 1.0;
-            mask[(j * n + i) as usize] = inside_arrow(u, v);
-        }
-    }
     let mut data = vec![0u8; (n * n * 4) as usize];
+    const SUB: u32 = 4;
+    let inv_sub = 1.0 / SUB as f32;
+    let inv_samples = 1.0 / (SUB * SUB) as f32;
+    let mut cov = vec![0.0f32; (n * n) as usize];
     for j in 0..n {
         for i in 0..n {
-            let k = (j * n + i) as usize;
-            let px_off = k * 4;
-            if mask[k] {
-                data[px_off..px_off + 4].copy_from_slice(&[250, 250, 245, 255]);
-            } else {
-                let mut border = false;
-                for dj in -1i32..=1 {
-                    for di in -1i32..=1 {
-                        let (ni, nj) = (i as i32 + di, j as i32 + dj);
-                        if ni >= 0 && nj >= 0 && (ni as u32) < n && (nj as u32) < n && mask[(nj as u32 * n + ni as u32) as usize] {
-                            border = true;
-                        }
+            let mut hits = 0u32;
+            for sj in 0..SUB {
+                let v = ((j as f32 + (sj as f32 + 0.5) * inv_sub) / nf) * 2.0 - 1.0;
+                for si in 0..SUB {
+                    let u = ((i as f32 + (si as f32 + 0.5) * inv_sub) / nf) * 2.0 - 1.0;
+                    if inside_arrow(u, v) {
+                        hits += 1;
                     }
                 }
-                if border {
-                    data[px_off..px_off + 4].copy_from_slice(&[10, 12, 16, 235]);
+            }
+            cov[(j * n + i) as usize] = hits as f32 * inv_samples;
+        }
+    }
+    for j in 0..n {
+        let v = ((j as f32 + 0.5) / nf) * 2.0 - 1.0;
+        for i in 0..n {
+            let u = ((i as f32 + 0.5) / nf) * 2.0 - 1.0;
+            let k = (j * n + i) as usize;
+            let px_off = k * 4;
+            let c = cov[k];
+            let mut max_nb = c;
+            for dj in -1i32..=1 {
+                for di in -1i32..=1 {
+                    let (ni, nj) = (i as i32 + di, j as i32 + dj);
+                    if ni >= 0 && nj >= 0 && (ni as u32) < n && (nj as u32) < n {
+                        max_nb = max_nb.max(cov[(nj as u32 * n + ni as u32) as usize]);
+                    }
                 }
+            }
+            let cone_a = if v < -0.04 {
+                let r = u.hypot(v);
+                let cone_w = (-v) * 0.68;
+                if u.abs() < cone_w && r < 0.96 {
+                    let radial = (1.0 - (r / 0.96)).clamp(0.0, 1.0).powf(1.35);
+                    let ang = (1.0 - (u.abs() / cone_w.max(1e-4))).clamp(0.0, 1.0).powf(0.65);
+                    (radial * ang * 0.44).clamp(0.0, 0.44)
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            if c >= 0.99 {
+                data[px_off..px_off + 4].copy_from_slice(&[250, 250, 245, 255]);
+            } else if max_nb > 0.05 {
+                let border_a = (max_nb * 235.0).round().clamp(0.0, 235.0) / 255.0;
+                let out_a = (c + border_a * (1.0 - c) + cone_a * (1.0 - c) * (1.0 - border_a)).clamp(0.0, 1.0);
+                let mix_w = if out_a > 1e-4 { c / out_a } else { 0.0 };
+                let r_c = (10.0 * (1.0 - mix_w) + 250.0 * mix_w) as u8;
+                let g_c = (14.0 * (1.0 - mix_w) + 250.0 * mix_w) as u8;
+                let b_c = (20.0 * (1.0 - mix_w) + 245.0 * mix_w) as u8;
+                data[px_off..px_off + 4].copy_from_slice(&[r_c, g_c, b_c, (out_a * 255.0).round() as u8]);
+            } else if cone_a > 0.005 {
+                data[px_off..px_off + 4].copy_from_slice(&[146, 206, 255, (cone_a * 255.0).round() as u8]);
             }
         }
     }
@@ -170,7 +208,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
     let mut img = Image::new_target_texture(n, n, TextureFormat::Rgba8UnormSrgb, None);
     img.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING;
     let image = images.add(img);
-    let arrow_tex = images.add(arrow_image((d.arrow_px.round() as u32 * 2).max(24)));
+    let arrow_tex = images.add(arrow_image((d.arrow_px.round() as u32 * 4).max(48)));
     let span = map.0.meta.half_size * 2.0;
     let cam = &defs.camera;
     commands.spawn((
@@ -186,6 +224,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
         Transform::from_translation(to_bevy([0.0, 0.0, cam.top_height])).looking_to(Vec3::NEG_Y, Vec3::NEG_Z),
         crate::light::plan_camera(&defs.light),
         PlanCamera,
+        DespawnOnExit(crate::AppState::Playing),
     ));
     commands.insert_resource(Plan { span, frames: 0, big: false, opened_frame: false, fit: None, shown: [0.0; 4] });
     let scrim = commands
@@ -202,6 +241,7 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
             scrim_bg(),
             GlobalZIndex(super::Z_BIG_MAP_SCRIM),
             Pickable::IGNORE,
+            DespawnOnExit(crate::AppState::Playing),
         ))
         .id();
     let px = d.minimap_px as f32;
@@ -211,20 +251,19 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
     let badge_fs = (d.font_size * 0.78).max(11.0) as f32;
     let mut image_e = Entity::PLACEHOLDER;
     let mut arrow_e = Entity::PLACEHOLDER;
+    let mut compass_wrap = Entity::PLACEHOLDER;
     let mut close_btn = Entity::PLACEHOLDER;
     let mut scale_pill = Entity::PLACEHOLDER;
     let mut scale_bar = Entity::PLACEHOLDER;
     let mut scale_text = Entity::PLACEHOLDER;
-    let mut mini_hint = Entity::PLACEHOLDER;
-    let mut mini_hint_text = Entity::PLACEHOLDER;
     let mut big_hint = Entity::PLACEHOLDER;
     let mut big_hint_text = Entity::PLACEHOLDER;
     let mut big_legend = Entity::PLACEHOLDER;
-    let mut goal_legend = Entity::PLACEHOLDER;
-    let mut follow_legend = Entity::PLACEHOLDER;
-    let mut home_seat_legend = Entity::PLACEHOLDER;
-    let mut home_seat_label = Entity::PLACEHOLDER;
-    let mut rival_seat_legend = Entity::PLACEHOLDER;
+    let mut home_den_legend = Entity::PLACEHOLDER;
+    let mut home_den_label = Entity::PLACEHOLDER;
+    let mut rival_den_legend = Entity::PLACEHOLDER;
+    let mut vacant_den_legend = Entity::PLACEHOLDER;
+    let mut quest_legend = Entity::PLACEHOLDER;
     let mut kingdom_legends = [Entity::PLACEHOLDER; 3];
     let pdef = &defs.play;
     let inset = commands
@@ -236,29 +275,53 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                 width: Val::Px(px),
                 height: Val::Px(px),
                 overflow: Overflow::clip(),
-                border: b,
-                border_radius: BorderRadius::all(Val::Px(RADIUS_CARD)),
+                border: UiRect::ZERO,
+                border_radius: BorderRadius::MAX,
                 ..default()
             },
-            card_border(d),
-            panel_bg(d),
+            BorderColor::all(Color::NONE),
+            BackgroundColor(Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 145)),
             GlobalZIndex(super::Z_HUD),
             super::HudBlock,
             Inset,
+            DespawnOnExit(crate::AppState::Playing),
         ))
         .with_children(|c| {
-            image_e = c.spawn((ImageNode::new(image), Node { position_type: PositionType::Absolute, ..default() })).id();
+            image_e = c
+                .spawn((
+                    ImageNode::new(image).with_color(Color::srgba_u8(232, 238, 246, 224)),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(0.0),
+                        top: Val::Px(0.0),
+                        width: Val::Px(px),
+                        height: Val::Px(px),
+                        border_radius: BorderRadius::MAX,
+                        ..default()
+                    },
+                ))
+                .id();
             arrow_e = c.spawn((ImageNode::new(arrow_tex), Node { position_type: PositionType::Absolute, width: apx, height: apx, ..default() }, UiTransform::IDENTITY, ZIndex(2))).id();
-            c.spawn((Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(5.0), justify_content: JustifyContent::Center, ..default() }, ZIndex(3)))
+            compass_wrap = c
+                .spawn((Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(5.0), justify_content: JustifyContent::Center, display: Display::None, ..default() }, ZIndex(3)))
                 .with_children(|n| {
                     n.spawn((
-                        Node { padding: UiRect::axes(Val::Px(6.0), Val::Px(1.0)), border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)), ..default() },
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(3.0),
+                            padding: UiRect::axes(Val::Px(6.0), Val::Px(1.5)),
+                            border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                            ..default()
+                        },
                         BackgroundColor(Color::srgba_u8(10, 14, 20, 210)),
                     ))
                     .with_children(|pill| {
+                        spawn_icon(pill, &fonts, "compass", 11.0, text_color(d));
                         pill.spawn((Text::new("N"), fonts.font_bold(badge_fs), TextColor(text_color(d))));
                     });
-                });
+                })
+                .id();
             close_btn = c
                 .spawn((
                     Node {
@@ -278,20 +341,21 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                 .spawn((
                     Node {
                         position_type: PositionType::Absolute,
-                        left: Val::Px(6.0),
-                        bottom: Val::Px(6.0),
+                        left: Val::Px(8.0),
+                        top: Val::Px(8.0),
                         flex_direction: FlexDirection::Column,
                         align_items: AlignItems::FlexStart,
                         row_gap: Val::Px(2.0),
                         padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
                         border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
+                        display: Display::None,
                         ..default()
                     },
                     BackgroundColor(Color::srgba_u8(10, 14, 20, 205)),
                     ZIndex(3),
                 ))
                 .with_children(|sc| {
-                    scale_text = sc.spawn((Text::new("50 m"), fonts.font_bold((badge_fs - 1.0).max(10.0)), TextColor(text_color(d)))).id();
+                    scale_text = sc.spawn((Text::new("50 m"), fonts.font_mono((badge_fs - 1.0).max(10.0)), TextColor(text_color(d)))).id();
                     scale_bar = sc
                         .spawn((
                             Node {
@@ -304,23 +368,6 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                             BorderColor::all(text_color(d)),
                         ))
                         .id();
-                })
-                .id();
-            mini_hint = c
-                .spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        right: Val::Px(6.0),
-                        bottom: Val::Px(6.0),
-                        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                        border_radius: BorderRadius::all(Val::Px(RADIUS_PILL)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba_u8(10, 14, 20, 200)),
-                    ZIndex(3),
-                ))
-                .with_children(|h| {
-                    mini_hint_text = h.spawn((Text::new("M"), fonts.font_bold(badge_fs), TextColor(COL_MUTED))).id();
                 })
                 .id();
             big_hint = c
@@ -354,13 +401,13 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                         big_hint_text = pill.spawn((Text::new(""), fonts.font_regular((d.font_size * 0.88) as f32), TextColor(text_color(d)))).id();
                         let rgb = |c: [u8; 3]| Color::srgb_u8(c[0], c[1], c[2]);
                         let legend_items = [
-                            (pdef.icon_goal.as_str(), rgb(pdef.cue_dropped), "Goal"),
-                            (pdef.icon_follow.as_str(), Color::srgb_u8(110, 210, 255), "Followed"),
-                            (pdef.icon_seat.as_str(), rgb(pdef.cue_seat_ally), "Home seat"),
-                            (pdef.icon_rival_seat.as_str(), rgb(pdef.cue_seat_rival), "Rival seat"),
-                            (pdef.icon_skirmish.as_str(), rgb(pdef.cue_campaign_skirmish), "Campaign"),
-                            ("^", Color::srgb_u8(240, 216, 128), "Ruler"),
-                            ("●", Color::srgb_u8(110, 214, 134), "Wildlife"),
+                            ("den", rgb(pdef.cue_den_ally), "Kingdom den"),
+                            ("shield", rgb(pdef.cue_den_rival), "Rival den"),
+                            ("sword", rgb(pdef.cue_campaign_skirmish), "Party"),
+                            ("crown", Color::srgb_u8(240, 216, 128), "Ruler"),
+                            ("quest", Color::srgb_u8(255, 214, 72), "Quest"),
+                            ("den", Color::srgb_u8(228, 174, 102), "Den"),
+                            ("paw", Color::srgb_u8(230, 234, 240), "In sight"),
                         ];
                         big_legend = pill
                             .spawn(Node {
@@ -372,26 +419,41 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
                                 ..default()
                             })
                             .with_children(|leg| {
-                                for (sym, col, lbl) in legend_items {
+                                for (icon_name, col, lbl) in legend_items {
                                     let mut lbl_e = Entity::PLACEHOLDER;
                                     let row_e = leg
-                                        .spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(4.0), ..default() })
+                                        .spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(5.0), ..default() })
                                         .with_children(|it| {
-                                            it.spawn((Text::new(sym), fonts.font_bold(badge_fs), TextColor(col)));
+                                            it.spawn((
+                                                Node {
+                                                    width: Val::Px(18.0),
+                                                    height: Val::Px(18.0),
+                                                    justify_content: JustifyContent::Center,
+                                                    align_items: AlignItems::Center,
+                                                    border: UiRect::all(Val::Px(1.2)),
+                                                    border_radius: BorderRadius::MAX,
+                                                    ..default()
+                                                },
+                                                BackgroundColor(Color::srgba_u8(10, 14, 22, 232)),
+                                                BorderColor::all(col),
+                                            ))
+                                            .with_children(|chip| {
+                                                spawn_icon(chip, &fonts, icon_name, 11.0, col);
+                                            });
                                             lbl_e = it.spawn((Text::new(lbl), fonts.font_regular(badge_fs), TextColor(COL_MUTED))).id();
                                         })
                                         .id();
                                     match lbl {
-                                        "Goal" => goal_legend = row_e,
-                                        "Followed" => follow_legend = row_e,
-                                        "Home seat" => {
-                                            home_seat_legend = row_e;
-                                            home_seat_label = lbl_e;
+                                        "Kingdom den" => {
+                                            home_den_legend = row_e;
+                                            home_den_label = lbl_e;
                                         }
-                                        "Rival seat" => rival_seat_legend = row_e,
-                                        "Campaign" => kingdom_legends[0] = row_e,
+                                        "Rival den" => rival_den_legend = row_e,
+                                        "Den" => vacant_den_legend = row_e,
+                                        "Quest" => quest_legend = row_e,
+                                        "Party" => kingdom_legends[0] = row_e,
                                         "Ruler" => kingdom_legends[1] = row_e,
-                                        "Wildlife" => kingdom_legends[2] = row_e,
+                                        "In sight" => kingdom_legends[2] = row_e,
                                         _ => {}
                                     }
                                 }
@@ -407,20 +469,19 @@ pub fn spawn(mut commands: Commands, defs: Res<Defs>, fonts: Res<UiFonts>, map: 
         inset,
         image: image_e,
         arrow: arrow_e,
+        compass_wrap,
         close_btn,
         scale_pill,
         scale_bar,
         scale_text,
-        mini_hint,
-        mini_hint_text,
         big_hint,
         big_hint_text,
         big_legend,
-        goal_legend,
-        follow_legend,
-        home_seat_legend,
-        home_seat_label,
-        rival_seat_legend,
+        home_den_legend,
+        home_den_label,
+        rival_den_legend,
+        vacant_den_legend,
+        quest_legend,
         kingdom_legends,
     });
 }
@@ -455,7 +516,7 @@ pub struct FollowCtx<'w, 's> {
     play: Option<Res<'w, crate::play::Play>>,
     map: Res<'w, TheMap>,
     defs: Res<'w, Defs>,
-    view: Res<'w, View>,
+    view: ResMut<'w, View>,
     windows: Query<'w, 's, &'static Window>,
     viewport: Option<Res<'w, super::ViewportSize>>,
     handles: Res<'w, MinimapHandles>,
@@ -463,12 +524,15 @@ pub struct FollowCtx<'w, 's> {
 
 #[allow(clippy::too_many_arguments)]
 pub fn follow(
-    ctx: FollowCtx,
+    mut ctx: FollowCtx,
     mut plan: ResMut<Plan>,
     mut nodes: Query<&mut Node>,
     mut z_indices: Query<&mut GlobalZIndex>,
     mut transforms: Query<&mut UiTransform>,
     mut texts: Query<&mut Text>,
+    mut imgs: Query<&mut ImageNode>,
+    mut borders: Query<&mut BorderColor>,
+    mut bgs: Query<&mut BackgroundColor>,
     mut sound: MessageWriter<audio::Play>,
 ) {
     let keys = &ctx.keys;
@@ -478,26 +542,35 @@ pub fn follow(
     let play = ctx.play.as_deref();
     let map = &ctx.map;
     let defs = &ctx.defs;
-    let view = &ctx.view;
     let handles = &ctx.handles;
     let modal = super::modal_open(settings, help) || play.is_some_and(|p| p.blocking_overlay());
     if !modal && settings.keys.get("map").is_some_and(|k| keys.just_pressed(*k)) {
         plan.big = !plan.big;
+        if plan.big {
+            ctx.view.captured = false;
+            ctx.view.ignore_motion = true;
+            ctx.view.modal_was_open = true;
+        } else if play.is_some() && ctx.view.cam.top.is_none() && !play.is_some_and(|p| p.party_menu_open) && !ctx.view.alt_unlocked {
+            ctx.view.captured = true;
+            ctx.view.ignore_motion = true;
+            ctx.view.modal_was_open = false;
+        }
         sound.write(audio::Play::ui(if plan.big { "ui_open" } else { "ui_close" }));
     }
+    let view = &ctx.view;
     let d: &UiDef = &defs.ui;
     let win = ctx.windows.iter().next();
     let (win_w, win_h) = win
         .map(|w| (w.width() as f64, w.height() as f64))
         .or_else(|| ctx.viewport.as_deref().map(|v| (v.0.x as f64, v.0.y as f64)))
         .unwrap_or((d.minimap_px + 2.0 * d.margin, d.minimap_px + 2.0 * d.margin));
-    let has_sidebar = play.is_some_and(|p| p.has_kingdoms());
+    let has_sidebar = play.is_some_and(|p| p.has_sidebar());
     let r = rect(win_w, win_h, settings.ui_scale, plan.big, has_sidebar, d);
     let (box_left, box_top, side) = r;
     let (shown, centre) = match (plan.big, plan.fit) {
         (true, Some((c, m))) => (m, c),
         (true, None) => (plan.span, [0.0, 0.0]),
-        _ => (d.minimap_span, [view.cam.x, view.cam.y]),
+        _ => radar_view([view.cam.x, view.cam.y], plan.span, d.minimap_span),
     };
     let k = side / shown;
     plan.shown = [centre[0], centre[1], k, side];
@@ -516,25 +589,83 @@ pub fn follow(
         }
     }
     let (bl, bt, bs) = (Val::Px(box_left as f32), Val::Px(box_top as f32), Val::Px(side as f32));
+    let want_border = if plan.big { UiRect::all(Val::Px(d.border_px as f32)) } else { UiRect::ZERO };
+    let want_rad = if plan.big { BorderRadius::all(Val::Px(RADIUS_CARD)) } else { BorderRadius::MAX };
     if let Ok(mut n) = nodes.get_mut(handles.inset) {
-        if n.display != want_disp || n.left != bl || n.top != bt || n.width != bs || n.height != bs {
-            (n.display, n.left, n.top, n.width, n.height) = (want_disp, bl, bt, bs, bs);
+        if n.display != want_disp || n.left != bl || n.top != bt || n.width != bs || n.height != bs || n.border != want_border || n.border_radius != want_rad {
+            (n.display, n.left, n.top, n.width, n.height, n.border, n.border_radius) = (want_disp, bl, bt, bs, bs, want_border, want_rad);
         }
+    }
+    if plan.big {
+        super::set_bc(&mut borders, handles.inset, Color::srgba_u8(d.border[0], d.border[1], d.border[2], 96));
+        super::set_bg(&mut bgs, handles.inset, Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], (d.panel_alpha * u8::MAX as f64) as u8));
+    } else {
+        super::set_bc(&mut borders, handles.inset, Color::NONE);
+        super::set_bg(&mut bgs, handles.inset, Color::srgba_u8(d.panel[0], d.panel[1], d.panel[2], 145));
     }
     if let Ok(mut gz) = z_indices.get_mut(handles.inset) {
         if *gz != want_z {
             *gz = want_z;
         }
     }
-    let (il, it, iw) = (Val::Px(left as f32), Val::Px(top as f32), Val::Px(full as f32));
-    if let Ok(mut n) = nodes.get_mut(handles.image) {
-        if n.left != il || n.top != it || n.width != iw || n.height != iw {
-            (n.left, n.top, n.width, n.height) = (il, it, iw, iw);
+    if plan.big {
+        let (il, it, iw) = (Val::Px(left as f32), Val::Px(top as f32), Val::Px(full as f32));
+        if let Ok(mut n) = nodes.get_mut(handles.image) {
+            if n.left != il || n.top != it || n.width != iw || n.height != iw || n.border_radius != BorderRadius::ZERO {
+                (n.left, n.top, n.width, n.height, n.border_radius) = (il, it, iw, iw, BorderRadius::ZERO);
+            }
+        }
+        if let Ok(mut im) = imgs.get_mut(handles.image) {
+            if im.rect.is_some() {
+                im.rect = None;
+            }
+            let c = Color::WHITE;
+            if im.color != c {
+                im.color = c;
+            }
+        }
+    } else {
+        let texels = d.minimap_texels as f64;
+        let mid_tex = to_image(centre[0], centre[1], plan.span, texels);
+        let half_tex = (shown / plan.span.max(1.0)) * 0.5 * texels;
+        let cx0 = (mid_tex[0] - half_tex).clamp(0.0, (texels - 1.0).max(0.0));
+        let cy0 = (mid_tex[1] - half_tex).clamp(0.0, (texels - 1.0).max(0.0));
+        let cx1 = (mid_tex[0] + half_tex).clamp(cx0 + 1.0, texels.max(cx0 + 1.0));
+        let cy1 = (mid_tex[1] + half_tex).clamp(cy0 + 1.0, texels.max(cy0 + 1.0));
+        let (il, it, iw) = (Val::Px(0.0), Val::Px(0.0), Val::Px(side as f32));
+        if let Ok(mut n) = nodes.get_mut(handles.image) {
+            if n.left != il || n.top != it || n.width != iw || n.height != iw || n.border_radius != BorderRadius::MAX {
+                (n.left, n.top, n.width, n.height, n.border_radius) = (il, it, iw, iw, BorderRadius::MAX);
+            }
+        }
+        if let Ok(mut im) = imgs.get_mut(handles.image) {
+            let want_rect = Some(Rect::new(cx0 as f32, cy0 as f32, cx1 as f32, cy1 as f32));
+            if im.rect != want_rect {
+                im.rect = want_rect;
+            }
+            let c = Color::srgba_u8(232, 238, 246, 224);
+            if im.color != c {
+                im.color = c;
+            }
         }
     }
-    let arrow_px = d.arrow_px * if plan.big { 1.4 } else { 1.0 };
+    let arrow_px = d.arrow_px * 1.9 * if plan.big { 1.35 } else { 1.0 };
     let half = arrow_px * 0.5;
-    let (al, at_top, aw) = (Val::Px((left + at[0] - half) as f32), Val::Px((top + at[1] - half) as f32), Val::Px(arrow_px as f32));
+    let mut ax = left + at[0];
+    let mut ay = top + at[1];
+    if !plan.big {
+        let mid_px = side * 0.5;
+        let dx = ax - mid_px;
+        let dy = ay - mid_px;
+        let r = dx.hypot(dy);
+        let max_r = (mid_px - half - 2.0).max(0.0);
+        if r > max_r && r > 1e-4 {
+            let s = max_r / r;
+            ax = mid_px + dx * s;
+            ay = mid_px + dy * s;
+        }
+    }
+    let (al, at_top, aw) = (Val::Px((ax - half) as f32), Val::Px((ay - half) as f32), Val::Px(arrow_px as f32));
     if let Ok(mut n) = nodes.get_mut(handles.arrow) {
         if n.left != al || n.top != at_top || n.width != aw || n.height != aw {
             (n.left, n.top, n.width, n.height) = (al, at_top, aw, aw);
@@ -546,45 +677,51 @@ pub fn follow(
             t.rotation = rot;
         }
     }
-    let scale_m = nice_scale_m(shown * if plan.big { 0.22 } else { 0.34 });
-    let bar_w = Val::Px((scale_m * k).clamp(18.0, side * 0.45).round() as f32);
-    if let Ok(mut sp) = nodes.get_mut(handles.scale_pill) {
-        let (want_top, want_bot) = if plan.big { (Val::Px(8.0), Val::Auto) } else { (Val::Auto, Val::Px(6.0)) };
-        let want_left = Val::Px(if plan.big { 8.0 } else { 6.0 });
-        if sp.top != want_top || sp.bottom != want_bot || sp.left != want_left {
-            (sp.top, sp.bottom, sp.left) = (want_top, want_bot, want_left);
-        }
-    }
-    if let Ok(mut sb) = nodes.get_mut(handles.scale_bar) {
-        if sb.width != bar_w {
-            sb.width = bar_w;
-        }
-    }
-    set_text(&mut texts, handles.scale_text, &format!("{scale_m:.0} m"));
-
-    let mini_disp = if !plan.big && !hide { Display::Flex } else { Display::None };
-    let map_key = settings.label("map");
-    set_disp(&mut nodes, handles.mini_hint, mini_disp);
-    set_text(&mut texts, handles.mini_hint_text, &map_key);
     let show_hint = plan.big && !hide;
+    set_disp(&mut nodes, handles.compass_wrap, if show_hint { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.scale_pill, if show_hint { Display::Flex } else { Display::None });
+    if show_hint {
+        if let Ok(mut cw) = nodes.get_mut(handles.compass_wrap) {
+            let (want_l, want_r, want_t, want_jc) = (Val::Auto, Val::Px(42.0), Val::Px(10.0), JustifyContent::FlexEnd);
+            if cw.left != want_l || cw.right != want_r || cw.top != want_t || cw.justify_content != want_jc {
+                (cw.left, cw.right, cw.top, cw.justify_content) = (want_l, want_r, want_t, want_jc);
+            }
+        }
+        let scale_m = nice_scale_m(shown * 0.22);
+        let bar_w = Val::Px((scale_m * k).clamp(18.0, side * 0.45).round() as f32);
+        if let Ok(mut sp) = nodes.get_mut(handles.scale_pill) {
+            let (want_top, want_bot, want_left) = (Val::Px(8.0), Val::Auto, Val::Px(8.0));
+            if sp.top != want_top || sp.bottom != want_bot || sp.left != want_left {
+                (sp.top, sp.bottom, sp.left) = (want_top, want_bot, want_left);
+            }
+        }
+        if let Ok(mut sb) = nodes.get_mut(handles.scale_bar) {
+            if sb.width != bar_w {
+                sb.width = bar_w;
+            }
+        }
+        set_text(&mut texts, handles.scale_text, &format!("{scale_m:.0} m"));
+    }
+
+    let map_key = settings.label("map");
     let has_kingdoms = play.is_some_and(|p| p.has_kingdoms());
-    let has_goal = play.is_some_and(|p| p.has_goal());
-    let is_following = play.is_some_and(|p| p.is_following());
+    let has_known_dens = play.is_some_and(|p| p.has_known_dens());
     let observer = play.is_some_and(|p| p.is_observer());
-    let show_legend = show_hint && play.is_some() && (has_kingdoms || has_goal || is_following);
+    let show_legend = show_hint && play.is_some();
     set_disp(&mut nodes, handles.close_btn, if show_hint { Display::Flex } else { Display::None });
     set_disp(&mut nodes, handles.big_hint, if show_hint { Display::Flex } else { Display::None });
     set_disp(&mut nodes, handles.big_legend, if show_legend { Display::Flex } else { Display::None });
-    set_disp(&mut nodes, handles.goal_legend, if show_legend && (has_kingdoms || has_goal) { Display::Flex } else { Display::None });
-    set_disp(&mut nodes, handles.follow_legend, if show_legend && (has_kingdoms || is_following) { Display::Flex } else { Display::None });
     let kingdom_disp = if show_legend && has_kingdoms { Display::Flex } else { Display::None };
-    set_disp(&mut nodes, handles.home_seat_legend, kingdom_disp);
-    set_disp(&mut nodes, handles.rival_seat_legend, if show_legend && has_kingdoms && !observer { Display::Flex } else { Display::None });
-    for e in handles.kingdom_legends {
-        set_disp(&mut nodes, e, kingdom_disp);
-    }
+    set_disp(&mut nodes, handles.home_den_legend, kingdom_disp);
+    set_disp(&mut nodes, handles.rival_den_legend, if show_legend && has_kingdoms && !observer { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.vacant_den_legend, if show_legend && has_known_dens { Display::Flex } else { Display::None });
+    let has_quest = play.is_some_and(|p| p.has_active_quest());
+    set_disp(&mut nodes, handles.quest_legend, if show_legend && has_quest { Display::Flex } else { Display::None });
+    set_disp(&mut nodes, handles.kingdom_legends[0], kingdom_disp);
+    set_disp(&mut nodes, handles.kingdom_legends[1], kingdom_disp);
+    set_disp(&mut nodes, handles.kingdom_legends[2], if show_legend { Display::Flex } else { Display::None });
     if show_legend && has_kingdoms {
-        set_text(&mut texts, handles.home_seat_label, if observer { "Seat" } else { "Home seat" });
+        set_text(&mut texts, handles.home_den_label, "Kingdom den");
     }
     if show_hint {
         let hover_prefix = win
@@ -607,12 +744,33 @@ pub fn follow(
                 format!("{street}{dist:.0} m {dir}  ·  ")
             })
             .unwrap_or_default();
-        let hint_text = if play.is_some() {
-            let verb = if view.mode == crate::camera::Mode::Fly { "Click map to fly there" } else { "Click map to walk" };
-            format!("{hover_prefix}{verb}  ·  {map_key} / Esc / click outside closes")
+        let hint_text = if let Some(pl) = play {
+            let tac = if pl.can_command_party() { "Right-click / Shift+click orders party  ·  " } else { "" };
+            format!("{hover_prefix}{tac}{map_key} / Esc / click outside closes")
         } else {
-            format!("{hover_prefix}Click map to glide there  ·  {map_key} / Esc / click outside closes")
+            format!("{hover_prefix}{map_key} / Esc / click outside closes")
         };
         set_text(&mut texts, handles.big_hint_text, &hint_text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn radar_view_clamps_centre_inside_map_edges_without_shrinking_circle() {
+        let span = 500.0;
+        let minimap_span = 110.0;
+        let texels = 512.0;
+        let (shown, centre) = radar_view([250.0, -250.0], span, minimap_span);
+        assert_eq!(shown, minimap_span);
+        assert_eq!(centre, [195.0, -195.0]);
+        let mid_tex = to_image(centre[0], centre[1], span, texels);
+        let half_tex = (shown / span) * 0.5 * texels;
+        assert!(mid_tex[0] - half_tex >= -1e-6);
+        assert!(mid_tex[0] + half_tex <= texels + 1e-6);
+        assert!(mid_tex[1] - half_tex >= -1e-6);
+        assert!(mid_tex[1] + half_tex <= texels + 1e-6);
     }
 }

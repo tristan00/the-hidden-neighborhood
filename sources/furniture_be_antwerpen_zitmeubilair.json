@@ -1,0 +1,55 @@
+{
+ "id": "furniture_be_antwerpen_zitmeubilair",
+ "name": "Stad Antwerpen zitmeubilair (benches and seats on streets and squares)",
+ "license": "Stad Antwerpen open data (published keyless on the city geoportal; terms per the open data portal https://portaal-stadantwerpen.opendata.arcgis.com, not read)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   51.14,
+   4.22,
+   51.38,
+   4.5
+  ]
+ ],
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodata.antwerpen.be/arcgissql/rest/services/P_Portal/portal_publiek4/MapServer/282/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Objecttype": "ZITMEUBILAIR"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "Type_zitmeubel"
+   },
+   "codes": {
+    "type": [
+     [
+      "PICKNICKBANK|TAFELBANK|TAFEL*",
+      "picnic_table"
+     ],
+     [
+      "BANK*|PARKBANK|PLATEAUBANK*|DUBBELE*|Z_BANK|ZWEVENDE_BANK|WINDELEMENT_ZITBANK|MONOLIET*|BOOM_RONDZIT|STOEL*|S_STOEL",
+      "bench"
+     ]
+    ]
+   }
+  }
+ ],
+ "tile_zoom": 16,
+ "countries": [
+  "BEL"
+ ],
+ "sample": [
+  51.20913,
+  4.4295
+ ]
+}

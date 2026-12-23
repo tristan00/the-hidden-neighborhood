@@ -1,0 +1,114 @@
+{
+ "id": "waste_arcgis",
+ "name": "Litter bins and waste receptacles (city GIS)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "sample": [
+  38.9096,
+  -77.0434
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "kind": "furniture",
+  "geometry": "point",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "litter cans",
+    "litter bins",
+    "trash receptacles",
+    "waste baskets",
+    "trash cans",
+    "papeleras"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "litter",
+   "trash",
+   "waste",
+   "bin",
+   "receptacle",
+   "papelera"
+  ],
+  "layer_not_words": [
+   "landfill",
+   "transfer",
+   "disposal",
+   "hazardous",
+   "dumping",
+   "incident",
+   "route",
+   "zone",
+   "collection",
+   "yard",
+   "scheduled",
+   "30 days",
+   "311",
+   "pickup",
+   "schedule",
+   "bulk",
+   "leaf",
+   "brush",
+   "curbside",
+   "billing",
+   "overflow",
+   "complaint",
+   "recommendation",
+   "problem",
+   "assessment"
+  ],
+  "fields": {
+   "status": [
+    "STATUS",
+    "LIFECYCLE",
+    "ACTIVE",
+    "ESTADO"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   150.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "ABANDONED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED"
+   ]
+  },
+  "set": {
+   "type": "waste_basket"
+  }
+ }
+}

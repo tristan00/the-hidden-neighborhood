@@ -1,13 +1,14 @@
-use crate::view::{self, Cam, Scene, UNKNOWN};
 use map::schema::Map;
 use anyhow::Result;
+use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 use super::check::Posed;
 use super::pose::{inside_rings, seg_dist, FovFrom};
-use super::{quantile, Def, Service, GROUP_IDS};
+use super::scene3d::{Scene3D, ORIGIN_FILLED, ORIGIN_OBSERVED, ORIGIN_SKY};
+use super::{quantile, Def, Service, GROUP_IDS, UNKNOWN};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +29,15 @@ fn add(c: &mut Conf, mv: &[u8], ph: &[u8], ignore: &[bool]) {
     }
 }
 
+fn add_origin(c: &mut Conf, mv: &[u8], ph: &[u8], org: &[u8], target: u8, ignore: &[bool]) {
+    for ((&m, &p), &o) in mv.iter().zip(ph).zip(org) {
+        if o != target || m == UNKNOWN || p == UNKNOWN || ignore[p as usize] {
+            continue;
+        }
+        c[m as usize][p as usize] += 1;
+    }
+}
+
 fn summary(c: &Conf, groups: &[String]) -> Value {
     let ng = groups.len();
     let mut out = serde_json::Map::new();
@@ -37,24 +47,46 @@ fn summary(c: &Conf, groups: &[String]) -> Value {
             continue;
         }
         let shown_as: BTreeMap<String, u64> = (0..ng).filter(|&j| c[j][g] > 0).map(|j| (groups[j].clone(), c[j][g])).collect();
-        out.insert(groups[g].clone(), json!({
-            "photo_px": ph, "map_px": mp, "both": both,
-            "share_of_photo_the_map_also_shows": if ph > 0 { both as f64 / ph as f64 } else { f64::NAN },
-            "share_of_map_the_photo_also_shows": if mp > 0 { both as f64 / mp as f64 } else { f64::NAN },
-            "where_the_photo_shows_it_the_map_has": shown_as,
-        }));
+        out.insert(
+            groups[g].clone(),
+            json!({
+                "photo_px": ph,
+                "map_px": mp,
+                "both": both,
+                "share_of_photo_the_map_also_shows": if ph > 0 { both as f64 / ph as f64 } else { f64::NAN },
+                "share_of_map_the_photo_also_shows": if mp > 0 { both as f64 / mp as f64 } else { f64::NAN },
+                "where_the_photo_shows_it_the_map_has": shown_as,
+            }),
+        );
     }
     Value::Object(out)
+}
+
+fn totals(c: &Conf) -> (u64, u64) {
+    let mut total = 0u64;
+    let mut matched = 0u64;
+    for (i, row) in c.iter().enumerate() {
+        for (j, &v) in row.iter().enumerate() {
+            total += v;
+            if i == j {
+                matched += v;
+            }
+        }
+    }
+    (total, matched)
 }
 
 fn boundary_rows(lab: &[u8], w: usize, h: usize, sky: u8, base: &[bool], ground: &[bool], road: &[bool]) -> [Vec<Option<usize>>; 3] {
     let mut out = [vec![None; w], vec![None; w], vec![None; w]];
     for u in 0..w {
         let at = |v: usize| lab[v * w + u];
-        if at(0) == sky {
+        if sky != UNKNOWN && at(0) == sky {
             out[0][u] = (1..h).find(|&v| at(v) != sky && at(v) != UNKNOWN);
         }
-        out[1][u] = (1..h).rev().find(|&v| at(v) != UNKNOWN && at(v - 1) != UNKNOWN && ground[at(v) as usize] && base[at(v - 1) as usize]).map(|v| v - 1);
+        out[1][u] = (1..h)
+            .rev()
+            .find(|&v| at(v) != UNKNOWN && at(v - 1) != UNKNOWN && ground[at(v) as usize] && base[at(v - 1) as usize])
+            .map(|v| v - 1);
         out[2][u] = (0..h).find(|&v| at(v) != UNKNOWN && road[at(v) as usize]);
     }
     out
@@ -70,6 +102,17 @@ fn matched(a: &[Option<usize>], b: &[Option<usize>], dc: usize, dr: usize) -> (u
         hit += b[lo..hi].iter().any(|rb| rb.is_some_and(|rb| rb.abs_diff(*ra) <= dr)) as u64;
     }
     (n, hit)
+}
+
+fn ray(yaw: f64, pitch: f64, hfov: f64, w: usize, h: usize, u: f64, v: f64) -> (f64, f64) {
+    let f = (w as f64 / 2.0) / (hfov / 2.0).tan();
+    let dx = u - w as f64 / 2.0;
+    let dy = h as f64 / 2.0 - v;
+    let x = f * pitch.cos() - dy * pitch.sin();
+    let z = f * pitch.sin() + dy * pitch.cos();
+    let az = yaw + dx.atan2(x);
+    let el = z.atan2(x.hypot(dx));
+    (az, el)
 }
 
 fn inside(map: &Map, d: &Def, eye: [f64; 3], ground: f64, near: f64) -> Vec<&'static str> {
@@ -106,7 +149,17 @@ struct RenderCamera {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: &[String], class_group: &[u8], names: &[String], posed: &[Posed], out: &Path) -> Result<Value> {
+pub(super) fn compare(
+    d: &Def,
+    svc: &Service,
+    map: &Map,
+    scene: &Scene3D,
+    groups: &[String],
+    class_group: &[u8],
+    names: &[String],
+    posed: &[Posed],
+    out: &Path,
+) -> Result<Value> {
     let ng = groups.len();
     let half = map.meta.half_size;
     let [ow, oh] = d.out_size;
@@ -117,66 +170,142 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
             ignore[i] = true;
         }
     }
-    let set = |names: &[String]| -> Vec<bool> { (0..GROUP_IDS).map(|g| g < ng && names.contains(&groups[g])).collect() };
+    let set = |list: &[String]| -> Vec<bool> { (0..GROUP_IDS).map(|g| g < ng && list.contains(&groups[g])).collect() };
     let ground_g = set(&d.ground.groups);
     let stand_g: Vec<bool> = (0..GROUP_IDS).map(|g| g < ng && d.ground.standing.iter().any(|(x, _)| x == &groups[g])).collect();
     let base_g = set(&d.boundary.base);
     let road_g = set(&d.boundary.road);
-    let sky = gi(&d.boundary.sky).map_or(UNKNOWN, |i| i as u8);
+    let sky_g = gi(&d.boundary.sky).unwrap_or(UNKNOWN as usize) as u8;
+    let colour = |g: u8| -> image::Rgb<u8> {
+        let c = if g == UNKNOWN {
+            d.unknown_colour
+        } else {
+            d.colour.get(&groups[g as usize]).copied().unwrap_or(d.unknown_colour)
+        };
+        image::Rgb(c)
+    };
     let near = map::defs::load::<RenderCamera>("render/camera")?.near;
-    let colour = |g: u8| -> [u8; 3] { if g == UNKNOWN { [0, 0, 0] } else { *d.colour.get(&groups[g as usize]).unwrap_or(&d.unknown_colour) } };
-    let new_conf = || vec![vec![0u64; ng]; ng];
-    let (mut conf, mut conf_hi) = (new_conf(), new_conf());
+
+    let rendered: Vec<_> = posed
+        .par_iter()
+        .map(|s| {
+            let ground_z = scene.ground_or_deck_at(map, s.xy);
+            let eye = [s.xy[0], s.xy[1], ground_z + svc.camera_height];
+            let buf = scene.render(eye, s.pose.heading, s.pose.pitch, s.pose.roll, s.pose.hfov, near, ow, oh);
+            let buf_hi = (s.pose.fov_from == FovFrom::Unknown)
+                .then(|| scene.render(eye, s.pose.heading, s.pose.pitch, s.pose.roll, s.pose.hfov_hi, near, ow, oh));
+            (ground_z, eye, buf, buf_hi)
+        })
+        .collect();
+
+    let mut conf: Conf = vec![vec![0; ng]; ng];
+    let mut conf_hi: Conf = vec![vec![0; ng]; ng];
+    let mut conf_obs: Conf = vec![vec![0; ng]; ng];
+    let mut conf_fill: Conf = vec![vec![0; ng]; ng];
+    let mut sky_miss_px = 0u64;
     let mut by: BTreeMap<String, Conf> = BTreeMap::new();
-    let mut photo_only = vec![0u64; names.len()];
-    let mut thin: BTreeMap<String, [u64; 4]> = BTreeMap::new();
+    let mut thin: BTreeMap<String, [u64; 4]> = d.thin.iter().map(|g| (g.clone(), [0; 4])).collect();
     let mut bound = [[[0u64; 4]; 3]; 2];
-    let mut seen: [BTreeMap<(i64, i64), (Vec<u32>, Vec<u32>)>; 2] = [BTreeMap::new(), BTreeMap::new()];
+    let mut cells: BTreeMap<(i64, i64), [Vec<u32>; 2]> = BTreeMap::new();
     let mut bases: BTreeMap<u8, BTreeMap<(i64, i64), (u32, f64)>> = BTreeMap::new();
+    let mut photo_only = vec![0u64; names.len()];
     let mut per_photo = vec![];
     let mut inside_list = vec![];
+    let mut bridge_count = 0usize;
     let cell = |q: [f64; 2], c: f64| (((q[0] + half) / c) as i64, ((q[1] + half) / c) as i64);
-    for s in posed {
-        let ground_z = scene.ground_at(s.xy);
-        let eye = [s.xy[0], s.xy[1], ground_z + svc.camera_height];
-        let cam = |hf: f64| Cam { eye, yaw: s.pose.heading.to_radians(), pitch: s.pose.pitch.to_radians(), hfov: hf.to_radians() };
-        let c = cam(s.pose.hfov);
-        let mv = view::render(scene, &c, ow, oh);
-        add(&mut conf, &mv, &s.full, &ignore);
-        let mv_hi = if s.pose.fov_from == FovFrom::Unknown { view::render(scene, &cam(s.pose.hfov_hi), ow, oh) } else { mv.clone() };
-        add(&mut conf_hi, &mv_hi, &s.full, &ignore);
-        let sun = map::sun::elevation(&s.p.time, s.p.lat, s.p.lon);
-        let month = s.p.time.split(['-', ' ', 'T']).nth(1).unwrap_or("unknown").to_string();
-        for key in [format!("pose heading from {:?}", s.pose.heading_from), format!("pose pitch from {:?}", s.pose.pitch_from), format!("field of view from {:?}", s.pose.fov_from), format!("sun elevation {}", band(sun.unwrap_or(f64::NAN), &d.sun_bands)), format!("month {month}")] {
-            add(by.entry(key).or_insert_with(new_conf), &mv, &s.full, &ignore);
+
+    for (s, (ground_z, eye, buf, buf_hi)) in posed.iter().zip(&rendered) {
+        bridge_count += s.on_bridge as usize;
+        add(&mut conf, &buf.group, &s.full, &ignore);
+        add_origin(&mut conf_obs, &buf.group, &s.full, &buf.origin, ORIGIN_OBSERVED, &ignore);
+        add_origin(&mut conf_fill, &buf.group, &s.full, &buf.origin, ORIGIN_FILLED, &ignore);
+        for (&o, &p) in buf.origin.iter().zip(&s.full) {
+            if o == ORIGIN_SKY && p != UNKNOWN && !ignore[p as usize] && p != sky_g {
+                sky_miss_px += 1;
+            }
         }
-        let why = inside(map, d, eye, ground_z, near);
+        let hi_group = buf_hi.as_ref().map_or(&buf.group, |b| &b.group);
+        add(&mut conf_hi, hi_group, &s.full, &ignore);
+        if let Some(el) = map::sun::elevation(&s.p.time, s.p.lat, s.p.lon) {
+            let entry = by.entry(format!("sun_elevation_deg {}", band(el, &d.sun_bands))).or_insert_with(|| vec![vec![0; ng]; ng]);
+            add(entry, &buf.group, &s.full, &ignore);
+        }
+
+        let px_per_deg = ow as f64 / s.pose.hfov;
+        let dc_thin = (d.measured.yaw_p90_deg * px_per_deg).round() as usize;
+        for (tg, st) in &mut thin {
+            let Some(g) = gi(tg).map(|x| x as u8) else { continue };
+            let mut mcol = vec![false; ow];
+            let mut pcol = vec![false; ow];
+            for u in 0..ow {
+                for v in 0..oh {
+                    let i = v * ow + u;
+                    mcol[u] |= buf.group[i] == g;
+                    pcol[u] |= s.full[i] == g;
+                }
+            }
+            for u in 0..ow {
+                let lo = u.saturating_sub(dc_thin);
+                let hi = (u + dc_thin + 1).min(ow);
+                for v in 0..oh {
+                    let i = v * ow + u;
+                    if s.full[i] == g {
+                        st[0] += 1;
+                        st[1] += mcol[lo..hi].iter().any(|x| *x) as u64;
+                    }
+                    if buf.group[i] == g {
+                        st[2] += 1;
+                        st[3] += pcol[lo..hi].iter().any(|x| *x) as u64;
+                    }
+                }
+            }
+        }
+
+        let pb = boundary_rows(&s.full, ow, oh, sky_g, &base_g, &ground_g, &road_g);
+        let mb = boundary_rows(&buf.group, ow, oh, sky_g, &base_g, &ground_g, &road_g);
+        for (ti, (dy, dp)) in [(d.measured.yaw_median_deg, d.measured.pitch_median_deg), (d.measured.yaw_p90_deg, d.measured.pitch_p90_deg)].into_iter().enumerate() {
+            let (dc, dr) = ((dy * px_per_deg).round() as usize, (dp * px_per_deg).round() as usize);
+            for k in 0..3 {
+                let (pn, ph) = matched(&pb[k], &mb[k], dc, dr);
+                let (mn, mh) = matched(&mb[k], &pb[k], dc, dr);
+                bound[ti][k][0] += pn;
+                bound[ti][k][1] += ph;
+                bound[ti][k][2] += mn;
+                bound[ti][k][3] += mh;
+            }
+        }
+
+        let why = inside(map, d, *eye, *ground_z, near);
         if !why.is_empty() {
             inside_list.push(json!({"id": s.p.id, "x": eye[0], "y": eye[1], "why": why}));
         }
-        for (i, (&m, &p)) in mv.iter().zip(&s.full).enumerate() {
-            if m == UNKNOWN || p == UNKNOWN || !ground_g[m as usize] || !ground_g[p as usize] {
-                continue;
-            }
-            let (az, el) = view::ray(&c, ow, oh, (i % ow) as f64 + 0.5, (i / ow) as f64 + 0.5);
-            let plane = (el < 0.0).then(|| { let r = svc.camera_height / -el.tan(); [eye[0] + az.sin() * r, eye[1] + az.cos() * r] });
-            for (k, q) in [plane, scene.ground_hit(eye, az, el)].into_iter().enumerate() {
-                let Some(q) = q else { continue };
-                if (q[0] - eye[0]).hypot(q[1] - eye[1]) > d.ground.reach {
-                    continue;
-                }
-                let e = seen[k].entry(cell(q, d.ground.cell)).or_insert_with(|| (vec![0u32; ng], vec![0u32; ng]));
-                e.0[p as usize] += 1;
-                e.1[m as usize] += 1;
-            }
-        }
+
+        let (yaw, pitch, hfov) = (s.pose.heading.to_radians(), s.pose.pitch.to_radians(), s.pose.hfov.to_radians());
         for u in 0..ow {
             for v in (1..oh).rev() {
-                let (below, here) = (s.full[v * ow + u], s.full[(v - 1) * ow + u]);
+                let idx = v * ow + u;
+                let (below, here) = (s.full[idx], s.full[(v - 1) * ow + u]);
+                if below != UNKNOWN && ground_g[below as usize] {
+                    let (az, el) = ray(yaw, pitch, hfov, ow, oh, u as f64 + 0.5, v as f64 + 0.5);
+                    if el < 0.0 {
+                        let dist = svc.camera_height / -el.tan();
+                        if dist <= d.ground.reach {
+                            let q = [eye[0] + az.sin() * dist, eye[1] + az.cos() * dist];
+                            if q[0].abs() <= half && q[1].abs() <= half {
+                                let e = cells.entry(cell(q, d.ground.cell)).or_insert_with(|| [vec![0; ng], vec![0; ng]]);
+                                e[0][below as usize] += 1;
+                                let mg = buf.group[idx];
+                                if mg != UNKNOWN && (mg as usize) < ng {
+                                    e[1][mg as usize] += 1;
+                                }
+                            }
+                        }
+                    }
+                }
                 if below == UNKNOWN || here == UNKNOWN || !ground_g[below as usize] || !stand_g[here as usize] {
                     continue;
                 }
-                let (az, el) = view::ray(&c, ow, oh, u as f64 + 0.5, v as f64);
+                let (az, el) = ray(yaw, pitch, hfov, ow, oh, u as f64 + 0.5, v as f64);
                 if el >= 0.0 {
                     continue;
                 }
@@ -190,50 +319,18 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
                 e.1 = e.1.max(dist);
             }
         }
-        let px_deg = ow as f64 / s.pose.hfov;
-        let (dc, dr) = ((d.measured.yaw_p90_deg * px_deg).ceil() as usize, (d.measured.pitch_p90_deg * px_deg).ceil() as usize);
-        for tg in &d.thin {
-            let Some(g) = gi(tg) else { continue };
-            let st = thin.entry(tg.clone()).or_insert([0u64; 4]);
-            for v in 0..oh {
-                let row = v * ow;
-                let known = |i: usize| mv[i] != UNKNOWN && s.full[i] != UNKNOWN && !ignore[s.full[i] as usize];
-                let mut pm = vec![0usize; ow + 1];
-                let mut pp = vec![0usize; ow + 1];
-                for u in 0..ow {
-                    pm[u + 1] = pm[u] + (mv[row + u] as usize == g) as usize;
-                    pp[u + 1] = pp[u] + (s.full[row + u] as usize == g) as usize;
-                }
-                for u in 0..ow {
-                    let i = row + u;
-                    if !known(i) {
-                        continue;
-                    }
-                    let (a, b) = (u.saturating_sub(dc), (u + dc + 1).min(ow));
-                    if s.full[i] as usize == g {
-                        st[0] += 1;
-                        st[1] += (pm[b] > pm[a]) as u64;
-                    }
-                    if mv[i] as usize == g {
-                        st[2] += 1;
-                        st[3] += (pp[b] > pp[a]) as u64;
-                    }
-                }
+
+        let mut panel = image::RgbImage::new(ow as u32, (oh * 3) as u32);
+        image::imageops::replace(&mut panel, &s.rgb, 0, 0);
+        for v in 0..oh {
+            for u in 0..ow {
+                let i = v * ow + u;
+                panel.put_pixel(u as u32, (oh + v) as u32, colour(s.full[i]));
+                panel.put_pixel(u as u32, (2 * oh + v) as u32, colour(buf.group[i]));
             }
         }
-        let bp = boundary_rows(&s.full, ow, oh, sky, &base_g, &ground_g, &road_g);
-        let bm = boundary_rows(&mv, ow, oh, sky, &base_g, &ground_g, &road_g);
-        let med = ((d.measured.yaw_median_deg * px_deg).ceil() as usize, (d.measured.pitch_median_deg * px_deg).ceil() as usize);
-        for (t, (dc, dr)) in [med, (dc, dr)].into_iter().enumerate() {
-            for k in 0..3 {
-                let (n, h) = matched(&bp[k], &bm[k], dc, dr);
-                let (n2, h2) = matched(&bm[k], &bp[k], dc, dr);
-                bound[t][k][0] += n;
-                bound[t][k][1] += h;
-                bound[t][k][2] += n2;
-                bound[t][k][3] += h2;
-            }
-        }
+        panel.save(out.join(format!("{}.png", s.p.id)))?;
+
         if let Ok(seg) = std::fs::read(&s.seg) {
             for &c in &seg {
                 if (c as usize) < names.len() && groups[class_group[c as usize] as usize] == "photo only" {
@@ -241,73 +338,72 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
                 }
             }
         }
-        let mut img = image::RgbImage::new(ow as u32, 3 * oh as u32);
-        image::imageops::replace(&mut img, &s.rgb, 0, 0);
-        for i in 0..ow * oh {
-            let (x, y) = ((i % ow) as u32, (i / ow) as u32);
-            img.put_pixel(x, y + oh as u32, image::Rgb(colour(s.full[i])));
-            img.put_pixel(x, y + 2 * oh as u32, image::Rgb(colour(mv[i])));
-        }
-        img.save(out.join(format!("{}.png", s.p.id)))?;
-        per_photo.push(json!({"id": s.p.id, "drive": s.p.seq, "time": s.p.time, "x": eye[0], "y": eye[1], "pose": s.pose, "sun_elevation_deg": sun, "across_track_m": s.across, "inside": why, "img": s.img}));
+        per_photo.push(json!({
+            "id": s.p.id,
+            "drive": s.p.seq,
+            "time": s.p.time,
+            "x": eye[0],
+            "y": eye[1],
+            "z": eye[2],
+            "on_bridge": s.on_bridge,
+            "pose": s.pose,
+            "across_track_m": s.across,
+            "inside": why,
+            "img": s.img,
+        }));
     }
-    let base = out.join("ground_base.png");
-    crate::plan::render(map, &base, None, Some(d.ground.px_per_m))?;
-    let mut plan = image::open(&base)?.to_rgb8();
-    std::fs::remove_file(&base)?;
+
+    let side = ((2.0 * half) * d.ground.px_per_m).round() as u32;
+    let mut plan = image::RgbImage::new(side, side);
     for px in plan.pixels_mut() {
-        for c in px.0.iter_mut() {
-            *c = (*c as f64 * d.ground.dim) as u8;
-        }
+        *px = image::Rgb([32, 32, 32]);
     }
-    let k = d.ground.px_per_m;
-    let put = |plan: &mut image::RgbImage, i: i64, j: i64, ring: bool, c: [u8; 3]| {
-        let (x0, y0) = ((i as f64 * d.ground.cell * k) as i64, ((2.0 * half - (j + 1) as f64 * d.ground.cell) * k) as i64);
-        let sz = (d.ground.cell * k).ceil() as i64;
-        for dy in -1..=sz {
-            for dx in -1..=sz {
-                let edge = dx == -1 || dy == -1 || dx == sz || dy == sz;
-                if ring && !edge {
-                    continue;
-                }
+    let put = |img: &mut image::RgbImage, i: i64, j: i64, same: bool, c: image::Rgb<u8>| {
+        let scale = (d.ground.cell * d.ground.px_per_m).round().max(1.0) as u32;
+        let x0 = (i.max(0) as u32) * scale;
+        let y0 = side.saturating_sub(((j.max(0) as u32) + 1) * scale);
+        let c = if same { image::Rgb(c.0.map(|v| (v as f64 * d.ground.dim) as u8)) } else { c };
+        for dy in 0..scale {
+            for dx in 0..scale {
                 let (x, y) = (x0 + dx, y0 + dy);
-                if x >= 0 && y >= 0 && (x as u32) < plan.width() && (y as u32) < plan.height() {
-                    plan.put_pixel(x as u32, y as u32, image::Rgb(c));
+                if x < img.width() && y < img.height() {
+                    img.put_pixel(x, y, c);
                 }
             }
         }
     };
-    let mut differ: [BTreeMap<String, BTreeMap<String, u64>>; 2] = [BTreeMap::new(), BTreeMap::new()];
+    let mut differ: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
     let mut differ_cells = vec![];
-    for (v, s) in seen.iter().enumerate() {
-        for ((i, j), (ph, mp)) in s {
-            let n: u32 = ph.iter().sum();
-            if (n as usize) < d.ground.min_obs {
-                continue;
-            }
-            let (pg, pn) = ph.iter().enumerate().max_by_key(|x| x.1).unwrap_or((0, &0));
-            let (mg, _) = mp.iter().enumerate().max_by_key(|x| x.1).unwrap_or((0, &0));
-            if pg == mg || (*pn as f64) < d.ground.majority * n as f64 {
-                continue;
-            }
-            *differ[v].entry(groups[mg].clone()).or_default().entry(groups[pg].clone()).or_default() += 1;
-            if v == 0 {
-                differ_cells.push(json!([(*i as f64 + 0.5) * d.ground.cell - half, (*j as f64 + 0.5) * d.ground.cell - half, groups[mg], groups[pg]]));
-                put(&mut plan, *i, *j, false, colour(pg as u8));
-            }
+    for ((i, j), [ph_cnt, mp_cnt]) in &cells {
+        let sum_p: u32 = ph_cnt.iter().sum();
+        let sum_m: u32 = mp_cnt.iter().sum();
+        if sum_p < d.ground.min_obs as u32 || sum_m == 0 {
+            continue;
+        }
+        let (pg, pn) = ph_cnt.iter().enumerate().max_by_key(|x| x.1).unwrap_or((0, &0));
+        let (mg, _) = mp_cnt.iter().enumerate().max_by_key(|x| x.1).unwrap_or((0, &0));
+        if (*pn as f64) < d.ground.majority * sum_p as f64 {
+            continue;
+        }
+        let same = pg == mg;
+        put(&mut plan, *i, *j, same, colour(pg as u8));
+        if !same {
+            *differ.entry(groups[mg].clone()).or_default().entry(groups[pg].clone()).or_default() += 1;
+            differ_cells.push(json!([(*i as f64 + 0.5) * d.ground.cell - half, (*j as f64 + 0.5) * d.ground.cell - half, groups[mg], groups[pg]]));
         }
     }
+
     let mut base_report = serde_json::Map::new();
-    for (g, cells) in &bases {
+    for (g, bcells) in &bases {
         let gname = groups[*g as usize].clone();
         let tol = d.ground.standing.iter().find(|(x, _)| *x == gname).map(|x| x.1).unwrap_or(0.0) + d.measured.position_p90_m;
         let lines: Vec<Vec<[f64; 2]>> = match gname.as_str() {
             n if n == d.scene.building => map.buildings.iter().flat_map(|b| b.rings.clone()).collect(),
-            _ => map.barriers.iter().filter(|b| crate::view::barrier_group(&d.scene, b) == Some(gname.as_str())).map(|b| b.line.clone()).collect(),
+            _ => map.barriers.iter().filter(|b| super::barrier_group(&d.scene, b) == Some(gname.as_str())).map(|b| b.line.clone()).collect(),
         };
         let (mut n, mut hit) = (0usize, 0usize);
         let mut listed = vec![];
-        for ((i, j), (cnt, dist)) in cells {
+        for ((i, j), (cnt, dist)) in bcells {
             if *cnt < d.ground.min_base_px {
                 continue;
             }
@@ -322,17 +418,48 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         base_report.insert(gname, json!({"cells_seen": n, "with_the_map_within_m": tol, "share_the_map_has": if n > 0 { hit as f64 / n as f64 } else { f64::NAN }, "cells_x_y_dist_has": listed}));
     }
     plan.save(out.join("ground_seen.png"))?;
+
     let thin_report: serde_json::Map<String, Value> = thin
         .iter()
-        .map(|(g, st)| (g.clone(), json!({"within_deg": d.measured.yaw_p90_deg, "photo_px": st[0], "share_of_photo_the_map_shows_nearby": st[1] as f64 / st[0].max(1) as f64, "map_px": st[2], "share_of_map_the_photo_shows_nearby": st[3] as f64 / st[2].max(1) as f64})))
+        .map(|(g, st)| {
+            (
+                g.clone(),
+                json!({"within_deg": d.measured.yaw_p90_deg, "photo_px": st[0], "share_of_photo_the_map_shows_nearby": st[1] as f64 / st[0].max(1) as f64, "map_px": st[2], "share_of_map_the_photo_shows_nearby": st[3] as f64 / st[2].max(1) as f64}),
+            )
+        })
         .collect();
     let bnames = ["skyline", "building and barrier bases", "road top"];
     let bound_report: serde_json::Map<String, Value> = (0..3)
         .map(|k| {
-            let at = |t: usize| { let b = bound[t][k]; json!({"photo_columns": b[0], "share_the_map_has": b[1] as f64 / b[0].max(1) as f64, "map_columns": b[2], "share_the_photo_has": b[3] as f64 / b[2].max(1) as f64}) };
+            let at = |t: usize| {
+                let b = bound[t][k];
+                json!({"photo_columns": b[0], "share_the_map_has": b[1] as f64 / b[0].max(1) as f64, "map_columns": b[2], "share_the_photo_has": b[3] as f64 / b[2].max(1) as f64})
+            };
             (bnames[k].to_string(), json!({"within_the_median_pose_error": at(0), "within_the_p90_pose_error": at(1)}))
         })
         .collect();
+
+    let (obs_tot, obs_hit) = totals(&conf_obs);
+    let (fill_tot, fill_hit) = totals(&conf_fill);
+    let error_breakdown = json!({
+        "observed_in_area": {
+            "px": obs_tot,
+            "matched_px": obs_hit,
+            "mismatched_px": obs_tot - obs_hit,
+            "accuracy": if obs_tot > 0 { obs_hit as f64 / obs_tot as f64 } else { f64::NAN },
+            "groups": summary(&conf_obs, groups),
+        },
+        "synthesized_in_fill": {
+            "px": fill_tot,
+            "matched_px": fill_hit,
+            "mismatched_px": fill_tot - fill_hit,
+            "accuracy": if fill_tot > 0 { fill_hit as f64 / fill_tot as f64 } else { f64::NAN },
+            "groups": summary(&conf_fill, groups),
+        },
+        "sky_in_map_non_sky_in_photo_px": sky_miss_px,
+        "bridges_compared": bridge_count,
+    });
+
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for s in posed {
         for k in [format!("heading from {:?}", s.pose.heading_from), format!("pitch from {:?}", s.pose.pitch_from), format!("field of view from {:?}", s.pose.fov_from)] {
@@ -350,14 +477,15 @@ pub(super) fn compare(d: &Def, svc: &Service, map: &Map, scene: &Scene, groups: 
         "compared": posed.len(),
         "groups": summary(&conf, groups),
         "groups_at_the_upper_field_of_view_where_unknown": summary(&conf_hi, groups),
+        "error_breakdown": error_breakdown,
         "groups_by": by_report,
         "boundaries": bound_report,
         "thin_groups": thin_report,
         "cameras_inside_map_geometry": {"count": inside_list.len(), "photos": inside_list, "near_plane_m": near},
         "photo_classes_the_map_has_no_counterpart_for_px": only,
-        "ground_cells_where_photos_differ_from_the_map": differ[0],
-        "ground_cells_where_photos_differ_from_the_map_on_the_maps_terrain_input": differ[1],
-        "differing_cells_x_y_map_photo": differ_cells, "ground_cell_m": d.ground.cell,
+        "ground_cells_where_photos_differ_from_the_map": differ,
+        "differing_cells_x_y_map_photo": differ_cells,
+        "ground_cell_m": d.ground.cell,
         "standing_things_seen_at_their_base": base_report,
         "photos": per_photo,
     }))

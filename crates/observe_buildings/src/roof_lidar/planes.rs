@@ -1,4 +1,3 @@
-use super::sample::quantile;
 use crate::fit::{self, z_at};
 use serde::Deserialize;
 
@@ -52,15 +51,15 @@ pub fn fit(pts: &[[f64; 3]], d: &PlaneDef) -> Fit {
             share: idx.len() as f64 / n.max(1) as f64,
             slope: a.hypot(b).atan().to_degrees(),
             az: (-a).atan2(-b).rem_euclid(std::f64::consts::TAU).to_degrees(),
-            lo: quantile(&mut zs, d.range_q[0]),
-            hi: quantile(&mut zs, d.range_q[1]),
+            lo: map::quantile(&mut zs, d.range_q[0]).unwrap_or(f64::NAN),
+            hi: map::quantile(&mut zs, d.range_q[1]).unwrap_or(f64::NAN),
         });
     }
     let mut res: Vec<f64> = (0..n).filter_map(|i| label[i].map(|k| (z_at(&found[k].0, pts[i][0], pts[i][1]) - pts[i][2]).abs())).collect();
     let fitted = res.len() as f64 / n.max(1) as f64;
     let rms = (res.iter().map(|r| r * r).sum::<f64>() / res.len().max(1) as f64).sqrt();
     let close = (0..n).filter(|&i| found.iter().any(|(c, _)| (z_at(c, pts[i][0], pts[i][1]) - pts[i][2]).abs() <= d.within)).count() as f64 / n.max(1) as f64;
-    Fit { planes, label, fitted, median: quantile(&mut res, 0.5), rms, close }
+    Fit { planes, label, fitted, median: map::quantile(&mut res, 0.5).unwrap_or(f64::NAN), rms, close }
 }
 
 pub fn ang(a: f64, b: f64) -> f64 {

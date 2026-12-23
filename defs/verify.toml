@@ -33,6 +33,15 @@ name = "osm_only"
 why = "OpenStreetMap alone, no raster: what every place has"
 keep_sources = "osm|osm_evidence"
 withhold_rasters = "*"
+[[regime]]
+name = "no_ml"
+why = "withhold Stage 1 ML rasters and street_read claims to measure ML accuracy lift"
+withhold_rasters = "seg_ortho|land_cover_flair|owl_ortho|tcd_trees|pools_sentinel2"
+withhold_sources = "street_read"
+[[regime]]
+name = "no_street_photos"
+why = "withhold street photo feeds and street_read to measure street-level imagery accuracy lift"
+withhold_sources = "street_photos*|street_read"
 
 [[holdout]]
 name = "city tree inventory"
@@ -220,9 +229,11 @@ agrees = "water"
 [[holdout]]
 name = "parcels"
 source = "parcels_*"
+also_withhold = "cama_*"
 kind = "parcel"
 compare = "lots"
 until = "lot"
+stage = "fill"
 tolerance = 1.0
 edge = 30.0
 area = [30.0, 15000.0]
@@ -323,3 +334,18 @@ until = "lot"
 area = [30.0, 1000000.0]
 tolerance = 0.3
 needs = "LoD2 building models with roof faces (a lod2_* manifest covering the place)"
+
+[stage3]
+sleeper_tilt_max_m = 0.08
+dem_step_max_m = 1.5
+dem_step_warn_m = 1.0
+retaining_wall_reach_m = 3.5
+surface_lift_tol_m = 0.035
+curb_surface_tol_m = 0.045
+den_max_slope = 0.55
+den_float_tol_m = 0.25
+den_footprint_drop_max_m = 0.35
+street_min_len_m = 20.0
+lamp_reach_m = 45.0
+marking_reach_m = 2.0
+marking_min_share = 0.35

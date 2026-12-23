@@ -1,0 +1,60 @@
+{
+ "id": "trees_pt_porto",
+ "name": "Municipio do Porto Arvoredo (Public Trees Inventory)",
+ "license": "CC BY 4.0 (Camara Municipal do Porto)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   41.13,
+   -8.7,
+   41.2,
+   -8.54
+  ]
+ ],
+ "countries": [
+  "PRT"
+ ],
+ "sample": [
+  41.17448,
+  -8.66397
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "ogr",
+  "url": "https://dadosabertos.cm-porto.pt/dataset/7177befc-9e19-11f1-84ed-6abdb6d5cf34/resource/d0a25fb0-b28d-44d3-b0a6-a77fa63c4264/download/identificacao-e-caracterizacao-do-arvoredo-do-municipio-do-porto_geojson.geojson",
+  "local_cache": true,
+  "axis": "lonlat",
+  "ogr": {
+   "script": "tools/ogr_features.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyogrio",
+     "pyogrio==0.13.0"
+    ],
+    [
+     "shapely",
+     "shapely>=2.0"
+    ],
+    [
+     "pyproj",
+     "pyproj>=3.6"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "esp_nomecientifico",
+    "common": "esp_nomecomum",
+    "register_id": "objectid"
+   }
+  }
+ ]
+}

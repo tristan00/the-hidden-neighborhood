@@ -33,14 +33,6 @@ fn shape(poly: &geo::MultiPolygon) -> Option<Shape> {
     Some(Shape { c, area, compact: if perim > 0.0 { 2.0 * std::f64::consts::TAU * area / (perim * perim) } else { 0.0 }, elong: w.max(h) / w.min(h).max(f64::EPSILON), perim })
 }
 
-fn median(mut v: Vec<f64>) -> f64 {
-    if v.is_empty() {
-        return f64::NAN;
-    }
-    v.sort_by(|a, b| a.total_cmp(b));
-    v[v.len() / 2]
-}
-
 pub fn table(w: &World) -> Result<String> {
     let d: Def = map::defs::load("features")?;
     let shapes: Vec<Option<Shape>> = w.bld.iter().map(|b| shape(&b.poly)).collect();
@@ -81,10 +73,12 @@ pub fn table(w: &World) -> Result<String> {
         let around: Vec<usize> = (0..w.bld.len()).filter(|&j| j != i).filter(|&j| shapes[j].as_ref().is_some_and(|o| map::gx::dist(o.c, s.c) <= d.context_m)).collect();
         let neighbours = around.iter().filter(|&&j| shapes[j].as_ref().is_some_and(|o| map::gx::dist(o.c, s.c) <= d.neighbours_m)).count();
         let road = roads.near(s.c, d.road_reach).map_or(f64::NAN, |(_, dist, _)| dist);
-        let ctx_area = median(around.iter().filter_map(|&j| shapes[j].as_ref().map(|o| o.area)).collect());
-        let ctx_levels = median(around.iter().map(|&j| w.bld[j].b.levels).collect());
+        let mut ctx_areas: Vec<f64> = around.iter().filter_map(|&j| shapes[j].as_ref().map(|o| o.area)).collect();
+        let ctx_area = map::median(&mut ctx_areas).unwrap_or(f64::NAN);
+        let mut ctx_lvs: Vec<f64> = around.iter().filter_map(|&j| w.bld[j].b.levels).collect();
+        let ctx_levels = map::median(&mut ctx_lvs).unwrap_or(f64::NAN);
         let same = around.iter().filter(|&&j| w.bld[j].b.class == b.b.class).count() as f64 / around.len().max(1) as f64;
-        let _ = write!(out, "{}\t{}\t{:.1}\t{:.1}\t{:.3}\t{:.2}\t{shared:.3}\t{}\t{neighbours}\t{road:.1}\t{ctx_area:.1}\t{ctx_levels:.1}\t{same:.3}", b.claim.key(), b.b.class, s.area, s.perim, s.compact, s.elong, row.len());
+        let _ = write!(out, "{}\t{}\t{:.1}\t{:.1}\t{:.3}\t{:.2}\t{shared:.3}\t{}\t{neighbours}\t{road:.1}\t{ctx_area:.1}\t{ctx_levels:.1}\t{same:.3}", b.claim.key(), b.b.class.as_deref().unwrap_or(""), s.area, s.perim, s.compact, s.elong, row.len());
         let mut z = vec![];
         if let (Some((r, band)), Some(bb)) = (lidar, b.poly.bounding_rect()) {
             let mut y = bb.min().y;

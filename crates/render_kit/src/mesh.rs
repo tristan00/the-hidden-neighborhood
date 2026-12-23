@@ -33,7 +33,7 @@ impl Mesh {
     pub fn push_nc_uv(&mut self, a: P3, b: P3, c: P3, normals: Option<[P3; 3]>, cols: [Rgb; 3], uvs: Option<[[f32; 2]; 3]>) {
         let n = cross(sub(b, a), sub(c, a));
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        if !(l > 0.0) {
+        if !l.is_finite() || l <= 0.0 {
             return;
         }
         let n = [n[0] / l, n[1] / l, n[2] / l];

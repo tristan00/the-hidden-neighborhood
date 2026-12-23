@@ -1,0 +1,125 @@
+{
+ "id": "transit_ca_direct",
+ "name": "Canada Direct GTFS Transit Feeds (TTC Toronto, STM Montreal)",
+ "license": "Open Government Licence (TTC, STM)",
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   43.55,
+   -79.7,
+   45.75,
+   -73.45
+  ],
+  [
+   49.0,
+   -123.35,
+   49.4,
+   -122.4
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  43.68058,
+  -79.41323
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "ca_toronto_ttc",
+    "provider": "Toronto Transit Commission",
+    "url": "https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/7795b45e-e65a-4465-81fc-c36b9dfff169/resource/cfb6b2b8-6191-41e3-bda1-b175c51148cb/download/opendata_ttc_schedules.zip",
+    "bbox": [
+     43.55,
+     -79.68,
+     43.88,
+     -79.1
+    ],
+    "countries": [
+     "CA"
+    ]
+   },
+   {
+    "id": "ca_montreal_stm",
+    "provider": "Societe de transport de Montreal",
+    "url": "https://www.stm.info/getContentAsset/38dcb679-4237-4c02-b6f4-5f8434665e5c/dfc3d011-8f63-43f6-9ed8-4b444333a1d0/GTFS_STM.zip?language=fr",
+    "bbox": [
+     45.38,
+     -74.0,
+     45.72,
+     -73.45
+    ],
+    "countries": [
+     "CA"
+    ]
+   },
+   {
+    "id": "ca_vancouver_translink",
+    "provider": "TransLink Metro Vancouver",
+    "url": "https://gtfs-static.translink.ca/gtfs/google_transit.zip",
+    "bbox": [
+     49.0,
+     -123.35,
+     49.4,
+     -122.4
+    ],
+    "countries": [
+     "CA"
+    ]
+   }
+  ],
+  "max_span_deg": 8.0,
+  "max_feeds": 3,
+  "max_feed_bytes": 157286400,
+  "max_table_bytes": 400000000,
+  "pad_m": 60.0
+ },
+ "rules": [
+  {
+   "match": {
+    "stop_id": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "stop_name",
+    "stop_id": "stop_id",
+    "routes": "routes",
+    "mode": "route_type",
+    "departures_per_day": "departures",
+    "headway_s": "headway_s",
+    "service_date": "service_date",
+    "feed": "feed",
+    "operator": "provider"
+   },
+   "codes": {
+    "mode": [
+     [
+      "0|9*",
+      "tram"
+     ],
+     [
+      "1|4*",
+      "subway"
+     ],
+     [
+      "2|1*",
+      "rail"
+     ],
+     [
+      "3|7*|11|8*",
+      "bus"
+     ],
+     [
+      "4",
+      "ferry"
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -1,24 +1,19 @@
-cell = 30.0
-near = 48.0
-mid = 135.0
-fade = 5.0
-keep = 1.2
-builds_per_frame = 8
-bins = [1.0, 1.0, 0.5, 0.05]
-tones = [0.92, 1.0, 1.08]
+tree_far = 480.0
+shrub_far = 160.0
+fade = 30.0
 hash_salt = 12.9898
 
 [grass]
-material = "foliage"
+material = "sward"
 patch = 4.0
-rings = [[6.0, 400.0, 1.0], [15.0, 120.0, 2.0], [30.0, 30.0, 4.0]]
-blade = [0.004, 0.06]
-colour = [86, 125, 46]
-tint = 0.2
-foot_sky = 0.4
+rings = [[8.25, 282.0, 0.31], [14.0, 105.0, 1.12], [28.0, 52.0, 2.3], [48.0, 22.0, 3.6]]
+blade = [0.028, 0.079]
+colour = [82, 116, 48]
+tint = 0.36
+foot_sky = 0.24
 clear = 0.1
-edge = 0.3
-edge_gain = 1.0
+edge = 0.35
+edge_gain = 1.18
 trample = 0.6
 push = 0.8
-trample_step = 0.25
+trample_step = 0.55

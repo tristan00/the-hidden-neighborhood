@@ -1,0 +1,39 @@
+{
+ "id": "ortho_us_naip",
+ "name": "USGS NAIP Plus High-Resolution Aerial Orthophoto Imagery (United States)",
+ "license": "public domain (USGS National Map / USDA NAIP)",
+ "role": "raster",
+ "adapter": "wms",
+ "priority": -5,
+ "provides": "ortho",
+ "coverage": [
+  [
+   17.6,
+   -179.2,
+   71.4,
+   -64.5
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  34.06221,
+  -118.27954
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=jpg&f=image",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.3,
+  "max_px": 2048,
+  "answer_s": 60,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

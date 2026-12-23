@@ -91,3 +91,64 @@ pub(crate) fn coarsen(r: &Raster, px: f64) -> Option<Raster> {
     let south = y1 - (y1 - y0) * (h * k) as f64 / r.h as f64;
     Some(Raster { w, h, data, merc: [x0, south, east, y1], ..r.clone() })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::{Claim, Geom};
+    use map::gx::P;
+    use map::proj::Proj;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn no_ml_and_no_street_photos_regimes_withhold_expected_inputs() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let d: crate::heldout::Def = map::defs::load("verify").unwrap();
+        let no_ml = d.regime.iter().find(|r| r.name == "no_ml").expect("no_ml regime");
+        let no_photos = d.regime.iter().find(|r| r.name == "no_street_photos").expect("no_street_photos regime");
+
+        let proj = Proj::new(0.0, 0.0);
+        let mk_raster = |src: &str| Raster {
+            source: src.into(),
+            bands: vec!["class".into()],
+            w: 1,
+            h: 1,
+            data: vec![Band::U8(vec![0])],
+            merc: [-1.0, -1.0, 1.0, 1.0],
+            proj,
+            shift: P { x: 0.0, y: 0.0 },
+        };
+        let mk_claim = |src: &str, kind: &str| Claim {
+            source: src.into(),
+            unit: src.into(),
+            fid: "1".into(),
+            kind: kind.into(),
+            geom: Geom::Point(P { x: 0.0, y: 0.0 }),
+            attrs: BTreeMap::new(),
+            priority: 0,
+            attrs_only: false,
+        };
+        let base = sources::Fetched {
+            facts: vec![mk_claim("osm", "building"), mk_claim("street_read", "facade")],
+            evidence: vec![mk_claim("street_photos", "street_photo_raw"), mk_claim("street_read", "street_photo")],
+            rasters: vec![mk_raster("ortho"), mk_raster("seg_ortho"), mk_raster("land_cover_flair"), mk_raster("owl_ortho")],
+            attribution: vec![],
+            complete: BTreeMap::new(),
+            authority: BTreeMap::new(),
+            ml_stats: BTreeMap::new(),
+        };
+
+        let mut f_ml = base.clone();
+        no_ml.apply(&mut f_ml);
+        assert_eq!(f_ml.rasters.iter().map(|r| r.source.as_str()).collect::<Vec<_>>(), vec!["ortho"]);
+        assert!(f_ml.facts.iter().all(|c| c.source != "street_read"));
+        assert!(f_ml.evidence.iter().all(|c| c.source != "street_read"));
+
+        let mut f_ph = base;
+        no_photos.apply(&mut f_ph);
+        assert_eq!(f_ph.rasters.len(), 4);
+        assert_eq!(f_ph.facts.iter().map(|c| c.source.as_str()).collect::<Vec<_>>(), vec!["osm"]);
+        assert!(f_ph.evidence.is_empty());
+    }
+}

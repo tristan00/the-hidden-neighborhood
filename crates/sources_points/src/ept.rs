@@ -176,7 +176,9 @@ fn native_box(p: &Params, ept: &Value, dcache: &std::path::Path, ll: (f64, f64, 
     let (j, _) = net::cached_json_derived(&dcache.join(format!("box_{}.json", net::hash8(&arg))), || {
         sources_core::python::ensure(&p.python, &p.packages)?;
         let script = map::defs::root().join(&p.script);
-        let o = Command::new(&p.python).arg(&script).arg("--box").arg(&arg).output().with_context(|| format!("running {}", script.display()))?;
+        let mut cmd = Command::new(&p.python);
+        cmd.arg(&script).arg("--box").arg(&arg);
+        let o = sources_core::python::run_command_timeout(&mut cmd, std::time::Duration::from_secs(net::def().core_timeout_s), &p.script)?;
         if !o.status.success() {
             bail!("{} --box failed: {}", p.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().join(" | "));
         }
@@ -326,7 +328,16 @@ pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64,
         std::fs::write(&list, lines.join("\n"))?;
         let tmp = dcache.join(format!("raster_{h}.part"));
         let script = map::defs::root().join(g.script);
-        let o = Command::new(g.python).arg(&script).arg(&list).arg(&tmp).arg(serde_json::to_string(&params)?).output().with_context(|| format!("running {}", script.display()))?;
+        let mut cmd = Command::new(g.python);
+        cmd.arg(&script).arg(&list).arg(&tmp).arg(serde_json::to_string(&params)?);
+        let o = match sources_core::python::run_command_timeout(&mut cmd, std::time::Duration::from_secs(net::def().core_timeout_s), g.script) {
+            Ok(o) => o,
+            Err(e) => {
+                let _ = std::fs::remove_file(&list);
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        };
         let _ = std::fs::remove_file(&list);
         if !o.status.success() {
             bail!("{} failed: {}", g.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().join(" | "));
@@ -379,7 +390,9 @@ pub(super) fn box_in(g: &Grid, crs: &str, ll: (f64, f64, f64, f64), cache: &std:
     let (j, _) = net::cached_json_derived(&cache.join(format!("box_{}.json", net::hash8(&arg))), || {
         sources_core::python::ensure(g.python, g.packages)?;
         let script = map::defs::root().join(g.script);
-        let o = Command::new(g.python).arg(&script).arg("--box").arg(&arg).output().with_context(|| format!("running {}", script.display()))?;
+        let mut cmd = Command::new(g.python);
+        cmd.arg(&script).arg("--box").arg(&arg);
+        let o = sources_core::python::run_command_timeout(&mut cmd, std::time::Duration::from_secs(net::def().core_timeout_s), g.script)?;
         if !o.status.success() {
             bail!("{} --box failed: {}", g.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(3).collect::<Vec<_>>().join(" | "));
         }

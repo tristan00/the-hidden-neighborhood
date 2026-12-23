@@ -33,6 +33,8 @@ pub(crate) struct Def {
     pub(crate) roof_faces: std::collections::BTreeMap<String, f64>,
     decimals: i32,
     seconds_decimals: i32,
+    #[serde(default, rename = "stage3")]
+    _stage3: serde::de::IgnoredAny,
 }
 
 static D: std::sync::OnceLock<Def> = std::sync::OnceLock::new();
@@ -54,6 +56,10 @@ pub(crate) struct Holdout {
     needs: String,
     #[serde(default)]
     until: String,
+    #[serde(default)]
+    stage: String,
+    #[serde(default)]
+    also_withhold: String,
     pub(crate) tolerance: Option<f64>,
     pub(crate) edge: Option<f64>,
     pub(crate) area: Option<[f64; 2]>,
@@ -79,7 +85,22 @@ pub(crate) struct Holdout {
     pub(crate) attrs: String,
 }
 
+fn needs_roof_imagery(h: &Holdout) -> bool {
+    matches!(h.compare.as_str(), "roofs" | "roofs3d")
+        || (h.compare == "materials" && matches(Some("roof_material"), &h.attrs))
+}
+
 pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<()> {
+    let val = evaluate(place, out, regime)?;
+    let tag = regime.map_or(String::new(), |r| format!("_{r}"));
+    std::fs::create_dir_all(out)?;
+    let file = out.join(format!("verify{tag}.json"));
+    sources::cache::write_atomic(&file, &serde_json::to_vec_pretty(&val)?)?;
+    eprintln!("-> {}", file.display());
+    Ok(())
+}
+
+pub fn evaluate(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<Value> {
     let d: Def = map::defs::load("verify")?;
     let regime = regime.map(|r| d.regime.iter().find(|x| x.name == r).ok_or_else(|| anyhow::anyhow!("defs/verify.toml: no regime {r} (regimes: {})", d.regime.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")))).transpose()?;
     let half = place.half;
@@ -90,7 +111,7 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
     let regime_note = regime.map(|r| r.apply(&mut fetched));
     let tag = regime.map_or(String::new(), |r| format!("_{}", r.name));
     use rayon::prelude::*;
-    let compare = |h: &Holdout, withheld: &[Claim], rasters: &[map::raster::Raster], w: &World| -> Result<Value> {
+    let compare = |h: &Holdout, withheld: &[Claim], rasters: &[map::raster::Raster], w: &World, filled: Option<&map::schema::Map>| -> Result<Value> {
         Ok(match h.compare.as_str() {
             "points" => objects::points(h, withheld, w),
             "lines" => objects::lines(h, withheld, w, d.sample),
@@ -103,7 +124,7 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
             "materials" => buildings::materials(&d, h, withheld, w)?,
             "roofs3d" => roofs3d::compare(&d, h, withheld, w)?,
             "cover" => cover::compare(h, withheld, rasters, w)?,
-            "lots" => lots::compare(&d, h, withheld, w)?,
+            "lots" => lots::compare(&d, h, withheld, w, filled)?,
             "widths" => streets::widths(&d, h, withheld, w)?,
             "cross_section" => streets::cross_section(&d, h, withheld, w)?,
             other => anyhow::bail!("defs/verify.toml: holdout {} has unknown compare {other}", h.name),
@@ -122,7 +143,8 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
             let mut f = fetched.clone();
             f.rasters.retain(|r| h.raster.is_empty() || !matches(Some(&r.source), &h.raster));
             if h.attrs.is_empty() {
-                f.facts.retain(|c| !take(c));
+                let hide = |c: &Claim| take(c) || (!h.also_withhold.is_empty() && matches(Some(&c.source), &h.also_withhold) && matches(Some(&c.kind), &h.kind));
+                f.facts.retain(|c| !hide(c));
                 f.evidence.retain(|c| !(!h.source.is_empty() && matches(Some(&c.kind), &h.kind) && claim_inside(c, half)));
             } else {
                 for c in f.facts.iter_mut().filter(|c| take(c)) {
@@ -133,9 +155,17 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
                 }
             }
             let until = (!h.until.is_empty()).then_some(h.until.as_str());
-            let built = build::assemble_until(place.clone(), f, Ledger::default(), until, &concepts::run)?;
+            let keep_roof_imagery = needs_roof_imagery(h);
+            let run_concepts = move |name: &str, w: &mut World| -> Option<Result<()>> {
+                if !keep_roof_imagery && name == "roof_imagery" {
+                    return Some(Ok(()));
+                }
+                concepts::run(name, w)
+            };
+            let built = build::assemble_until(place.clone(), f, Ledger::default(), until, &run_concepts)?;
             write_holdout(out, &tag, h, &built, &withheld)?;
-            let mut r = compare(h, &withheld, &truth_rasters, &built)?;
+            let filled = (h.stage == "fill").then(|| fill::complete(&built.area, &mut Ledger::default())).transpose()?;
+            let mut r = compare(h, &withheld, &truth_rasters, &built, filled.as_ref())?;
             r["holdout"] = json!(h.name);
             r["withheld"] = json!(withheld.len() + truth_rasters.len());
             r
@@ -147,7 +177,7 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
     let mut results: Vec<Value> = vec![];
     for (h, (mut r, withheld, rasters)) in d.holdout.iter().zip(held?) {
         if !withheld.is_empty() || !rasters.is_empty() {
-            r["when_given"] = compare(h, &withheld, &rasters, &given)?;
+            r["when_given"] = compare(h, &withheld, &rasters, &given, None)?;
             if let Some(o) = r["when_given"].as_object_mut() {
                 o.remove("compare");
             }
@@ -158,17 +188,14 @@ pub fn run(place: Place, out: &std::path::Path, regime: Option<&str>) -> Result<
         eprintln!("{}", r);
         results.push(r);
     }
-    let file = out.join(format!("verify{tag}.json"));
-    std::fs::write(&file, serde_json::to_vec_pretty(&results)?)?;
-    eprintln!("-> {}", file.display());
-    Ok(())
+    Ok(Value::Array(results))
 }
 
 fn write_holdout(out: &std::path::Path, tag: &str, h: &Holdout, built: &World, withheld: &[Claim]) -> Result<()> {
     let dir = out.join(format!("verify{tag}"));
     std::fs::create_dir_all(&dir)?;
     let name = h.name.replace(' ', "_");
-    std::fs::write(dir.join(format!("{name}.json")), serde_json::to_vec(&built.map)?)?;
+    sources::cache::write_atomic(&dir.join(format!("{name}.json")), &serde_json::to_vec(&built.area)?)?;
     let wg: Vec<Value> = withheld
         .iter()
         .map(|c| match &c.geom {
@@ -177,7 +204,7 @@ fn write_holdout(out: &std::path::Path, tag: &str, h: &Holdout, built: &World, w
             map::claims::Geom::Area(a) => json!({"fid": c.fid, "rings": gx::rings_of(a)}),
         })
         .collect();
-    std::fs::write(dir.join(format!("{name}.withheld.json")), serde_json::to_vec(&wg)?)?;
+    sources::cache::write_atomic(&dir.join(format!("{name}.withheld.json")), &serde_json::to_vec(&wg)?)?;
     Ok(())
 }
 
@@ -230,4 +257,18 @@ pub(crate) fn def_range(concept: &str, key: &str) -> Result<[f64; 2]> {
 
 pub(crate) fn round(v: f64) -> f64 {
     map::units::round_dp(v, def().decimals)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_roof_holdouts_skip_roof_imagery() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let d: Def = map::defs::load("verify").unwrap();
+        let needed: Vec<&str> = d.holdout.iter().filter(|h| needs_roof_imagery(h)).map(|h| h.name.as_str()).collect();
+        assert_eq!(needed, vec!["OSM roof shapes", "OSM roof materials", "BD TOPO roof materials", "LoD2 roofs"]);
+    }
 }

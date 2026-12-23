@@ -1,6 +1,8 @@
+use crate::assets::ModelLibrary;
 use crate::camera::controls::View;
 use crate::camera::to_bevy;
 use crate::defs::Defs;
+use crate::light::{self, Conditions};
 use crate::material::{Table, World};
 use crate::TheMap;
 use bevy::camera::visibility::VisibilityRange;
@@ -13,19 +15,19 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
 
-const SPAWN_M: f64 = 52.0;
-const KEEP_M: f64 = 68.0;
-const IMMEDIATE_M: f64 = 20.0;
+const IMMEDIATE_M: f64 = 16.0;
 const UPLOADS_PER_FRAME: usize = 2;
 
 struct Entry {
     idx: usize,
     bb: [f64; 4],
+    rad: f32,
     centre: [f64; 3],
 }
 
 struct Built {
     idx: usize,
+    rad: f32,
     centre: [f64; 3],
     meshes: Vec<(String, Mesh)>,
 }
@@ -46,7 +48,6 @@ pub struct Interiors {
 
 struct Shared {
     defs: render_buildings::Defs,
-    kit: &'static render_kit::parts::Kit,
 }
 
 static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
@@ -55,8 +56,7 @@ fn shared() -> Option<&'static Shared> {
     SHARED
         .get_or_init(|| {
             let defs = render_buildings::Defs::load().ok()?;
-            let kit = render_buildings::element_kit().ok()?;
-            Some(Shared { defs, kit })
+            Some(Shared { defs })
         })
         .as_ref()
 }
@@ -68,11 +68,11 @@ fn dist2_bb(bb: [f64; 4], p: [f64; 2]) -> f64 {
     dx * dx + dy * dy
 }
 
-fn build_one(map: &Map, ground: Option<&Grid>, defs: &Defs, idx: usize, centre: [f64; 3]) -> Option<Built> {
+fn build_one(map: &Map, ground: Option<&Grid>, defs: &Defs, idx: usize, rad: f32, centre: [f64; 3]) -> Option<Built> {
     let sh = shared()?;
     let it = map.interiors.get(idx)?;
     let bl = map.buildings.get(it.building)?;
-    let pieces = render_buildings::interior_pieces_for(bl, it, ground, &sh.defs, sh.kit).ok()?;
+    let pieces = render_buildings::interior_pieces_for(bl, it, ground, &sh.defs).ok()?;
     let mut by_row: BTreeMap<String, render_kit::Mesh> = BTreeMap::new();
     for p in pieces {
         if p.mesh.is_empty() {
@@ -90,44 +90,105 @@ fn build_one(map: &Map, ground: Option<&Grid>, defs: &Defs, idx: usize, centre: 
         dst.colours.extend_from_slice(&p.mesh.colours);
         dst.wear.extend_from_slice(&p.mesh.wear);
     }
+    let mut openings_local: Vec<[f64; 3]> = Vec::new();
+    for o in bl.openings.iter().filter(|o| o.part.is_none() && matches!(o.kind.as_str(), "window" | "shopfront" | "door" | "open")) {
+        let Some(ring) = bl.rings.get(o.ring) else { continue };
+        let open_r = render_kit::plane::open_ring(ring);
+        let (Some(a), Some(c)) = (open_r.get(o.edge), open_r.get((o.edge + 1) % open_r.len().max(1))) else { continue };
+        let Some((u, _)) = render_kit::plane::dir(*a, *c) else { continue };
+        let p = [a[0] + u[0] * o.along - centre[0], a[1] + u[1] * o.along - centre[1], bl.base + o.sill + o.height * 0.5];
+        openings_local.push(p);
+    }
     let meshes = by_row
         .into_iter()
         .filter(|(_, m)| !m.is_empty())
-        .map(|(row, m)| (row, crate::stream::mesh_sky(m, 0.0)))
+        .map(|(row, m)| {
+            let sky: Vec<f32> = if openings_local.is_empty() {
+                vec![0.35; m.positions.len()]
+            } else {
+                m.positions
+                    .iter()
+                    .map(|q| {
+                        let d2 = openings_local
+                            .iter()
+                            .map(|o| {
+                                let dx = q[0] as f64 - o[0];
+                                let dy = q[1] as f64 - o[1];
+                                let dz = q[2] as f64 - o[2];
+                                dx * dx + dy * dy + dz * dz
+                            })
+                            .fold(f64::INFINITY, f64::min);
+                        let t = (1.0 - d2.sqrt() / 8.0).clamp(0.0, 1.0);
+                        (0.25 + 0.40 * t) as f32
+                    })
+                    .collect()
+            };
+            (row, crate::stream::mesh(m, Some(&sky)))
+        })
         .collect();
-    Some(Built { idx, centre, meshes })
+    Some(Built { idx, rad, centre, meshes })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_built(
     commands: &mut Commands,
     b: Built,
+    map: &Map,
     defs: &Defs,
+    conditions: &Conditions,
+    spawn_m: f64,
     table: &mut Table,
+    lib: &mut ModelLibrary,
     images: &mut Assets<Image>,
     materials: &mut Assets<World>,
     meshes: &mut Assets<Mesh>,
 ) -> Vec<Entity> {
     table.ensure(b.meshes.iter().map(|(r, _)| r.as_str()), &defs.materials, &defs.weather, images, materials);
     let place = Transform::from_translation(to_bevy(b.centre));
-    let range = VisibilityRange { start_margin: 0.0..0.0, end_margin: 50.0..60.0, use_aabb: false };
-    let mut ents = Vec::with_capacity(b.meshes.len());
+    let end_lo = (spawn_m as f32 + 12.0 + b.rad).max(24.0);
+    let end_hi = end_lo + 8.0;
+    let range = VisibilityRange { start_margin: 0.0..0.0, end_margin: end_lo..end_hi, use_aabb: true };
+    let mut ents = Vec::with_capacity(b.meshes.len() + 16);
     for (row, m) in b.meshes {
         let Some(mat) = table.handles.get(&row) else { continue };
-        let casts = defs.materials.row(&row).map_or(true, |(_, r)| r.cast_shadows);
-        let mut e = commands.spawn((Mesh3d(meshes.add(m)), MeshMaterial3d(mat.clone()), place, range.clone()));
-        if !casts {
-            e.insert(NotShadowCaster);
-        }
+        let e = commands.spawn((
+            Mesh3d(meshes.add(m)),
+            MeshMaterial3d(mat.clone()),
+            place,
+            range.clone(),
+            NotShadowCaster,
+            DespawnOnExit(crate::AppState::Playing),
+        ));
         ents.push(e.id());
+    }
+    if let Some(it) = map.interiors.get(b.idx) {
+        if let Some(bl) = map.buildings.get(it.building) {
+            let lighting = light::lighting(conditions, &map.meta, &defs.light);
+            let pl = light::place(map, &lighting, &defs.light);
+            super::spawn_furniture_for(
+                commands,
+                lib,
+                table,
+                defs,
+                &conditions.weather,
+                pl,
+                bl,
+                it,
+                images,
+                meshes,
+                materials,
+                &mut ents,
+            );
+        }
     }
     ents
 }
 
-fn dispatch(map: Arc<Map>, ground: Option<Grid>, defs: Defs, jobs: Vec<(usize, [f64; 3])>) -> Builder {
+fn dispatch(map: Arc<Map>, ground: Option<Grid>, defs: Defs, jobs: Vec<(usize, f32, [f64; 3])>) -> Builder {
     let (tx, rx) = channel();
     rayon::spawn(move || {
-        jobs.into_par_iter().for_each_with(tx, |tx, (idx, centre)| {
-            if let Some(built) = build_one(&map, ground.as_ref(), &defs, idx, centre) {
+        jobs.into_par_iter().for_each_with(tx, |tx, (idx, rad, centre)| {
+            if let Some(built) = build_one(&map, ground.as_ref(), &defs, idx, rad, centre) {
                 let _ = tx.send(built);
             }
         });
@@ -141,7 +202,10 @@ pub fn start_system(
     map: Res<TheMap>,
     view: Res<View>,
     defs: Res<Defs>,
+    conditions: Res<Conditions>,
+    quality: Option<Res<crate::quality::Graphics>>,
     mut table: ResMut<Table>,
+    mut lib: ResMut<ModelLibrary>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<World>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -149,7 +213,15 @@ pub fn start_system(
     if map.0.interiors.is_empty() {
         return;
     }
-    let ground = map.0.terrain.as_ref().map(|t| Grid { cell: t.cell, x0: t.x0, y0: t.y0, nx: t.nx, ny: t.ny, z: Arc::from(t.z.as_slice()) });
+    let spawn_m = quality.as_deref().copied().unwrap_or_default().spec().interior_spawn_m.max(28.0);
+    let ground = map.0.terrain.as_ref().map(|t| Grid {
+        cell: t.cell,
+        x0: t.x0,
+        y0: t.y0,
+        nx: t.nx,
+        ny: t.ny,
+        z: Arc::from(t.z.as_slice()),
+    });
     let mut entries = Vec::with_capacity(map.0.interiors.len());
     for (idx, it) in map.0.interiors.iter().enumerate() {
         let Some(bl) = map.0.buildings.get(it.building) else { continue };
@@ -164,33 +236,38 @@ pub fn start_system(
         }
         if bb[0].is_finite() {
             let centre = [(bb[0] + bb[2]) * 0.5, (bb[1] + bb[3]) * 0.5, 0.0];
-            entries.push(Entry { idx, bb, centre });
+            let rad = 0.5 * (bb[2] - bb[0]).hypot(bb[3] - bb[1]) as f32;
+            entries.push(Entry { idx, bb, rad, centre });
         }
     }
     let cam = [view.cam.x, view.cam.y];
-    let imm2 = IMMEDIATE_M * IMMEDIATE_M;
-    let spawn2 = SPAWN_M * SPAWN_M;
+    let imm = spawn_m.min(IMMEDIATE_M);
+    let imm2 = imm * imm;
+    let spawn2 = spawn_m * spawn_m;
     let mut immediate = Vec::new();
     let mut bg = Vec::new();
     let mut asked = BTreeSet::new();
     for e in &entries {
         let d2 = dist2_bb(e.bb, cam);
         if d2 <= imm2 {
-            immediate.push((e.idx, e.centre));
+            immediate.push((e.idx, e.rad, e.centre));
             asked.insert(e.idx);
         } else if d2 <= spawn2 {
-            bg.push((e.idx, e.centre));
+            bg.push((e.idx, e.rad, e.centre));
             asked.insert(e.idx);
         }
     }
     let built_now: Vec<Built> = immediate
         .into_par_iter()
-        .filter_map(|(idx, centre)| build_one(&map.0, ground.as_ref(), &defs, idx, centre))
+        .filter_map(|(idx, rad, centre)| build_one(&map.0, ground.as_ref(), &defs, idx, rad, centre))
         .collect();
     let mut live = BTreeMap::new();
     for b in built_now {
         let idx = b.idx;
-        live.insert(idx, spawn_built(&mut commands, b, &defs, &mut table, &mut images, &mut materials, &mut meshes));
+        live.insert(
+            idx,
+            spawn_built(&mut commands, b, &map.0, &defs, &conditions, spawn_m, &mut table, &mut lib, &mut images, &mut materials, &mut meshes),
+        );
     }
     let mut builders = Vec::new();
     if !bg.is_empty() {
@@ -204,14 +281,23 @@ pub fn stream(
     mut commands: Commands,
     view: Res<View>,
     defs: Res<Defs>,
+    conditions: Res<Conditions>,
+    quality: Option<Res<crate::quality::Graphics>>,
     mut table: ResMut<Table>,
+    mut lib: ResMut<ModelLibrary>,
     map: Res<TheMap>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<World>>,
     mut meshes: ResMut<Assets<Mesh>>,
     interiors: Option<ResMut<Interiors>>,
+    world_gen: Res<crate::WorldGen>,
+    mut seen_gen: Local<u64>,
     mut last_cam: Local<Option<[f64; 2]>>,
 ) {
+    if *seen_gen != world_gen.0 {
+        *seen_gen = world_gen.0;
+        *last_cam = None;
+    }
     let Some(mut interiors) = interiors else { return };
     let st = &mut *interiors;
     let cam = [view.cam.x, view.cam.y];
@@ -231,6 +317,8 @@ pub fn stream(
         }
     });
 
+    let spawn_m = quality.as_deref().copied().unwrap_or_default().spec().interior_spawn_m.max(28.0);
+    let keep_m = spawn_m + 10.0;
     let mut uploaded = 0usize;
     while uploaded < UPLOADS_PER_FRAME {
         let Some(b) = st.waiting.pop_front() else { break };
@@ -238,7 +326,10 @@ pub fn stream(
             continue;
         }
         let idx = b.idx;
-        st.live.insert(idx, spawn_built(&mut commands, b, &defs, &mut table, &mut images, &mut materials, &mut meshes));
+        st.live.insert(
+            idx,
+            spawn_built(&mut commands, b, &map.0, &defs, &conditions, spawn_m, &mut table, &mut lib, &mut images, &mut materials, &mut meshes),
+        );
         uploaded += 1;
     }
 
@@ -252,8 +343,8 @@ pub fn stream(
     }
     *last_cam = Some(cam);
 
-    let spawn2 = SPAWN_M * SPAWN_M;
-    let keep2 = KEEP_M * KEEP_M;
+    let spawn2 = spawn_m * spawn_m;
+    let keep2 = keep_m * keep_m;
     let mut jobs = Vec::new();
     let mut keep_set = BTreeSet::new();
     for e in &st.entries {
@@ -261,7 +352,7 @@ pub fn stream(
         if d2 <= keep2 {
             keep_set.insert(e.idx);
             if d2 <= spawn2 && !st.live.contains_key(&e.idx) && st.asked.insert(e.idx) {
-                jobs.push((e.idx, e.centre));
+                jobs.push((e.idx, e.rad, e.centre));
             }
         }
     }

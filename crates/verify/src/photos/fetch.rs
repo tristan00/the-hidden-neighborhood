@@ -32,7 +32,8 @@ pub(crate) fn list_panoramax(svc: &Service, lat: f64, lon: f64, half: f64, cache
     let proj = Proj::new(lat, lon);
     let (s, w, n, e) = proj.bbox(half * super::LISTING_WIDEN);
     let first = svc.search.replace("{w}", &w.to_string()).replace("{s}", &s.to_string()).replace("{e}", &e.to_string()).replace("{n}", &n.to_string()).replace("{limit}", &svc.limit.to_string());
-    let (v, _) = net::cached_json(&cache.join(format!("list_{}.json", net::hash8(&first))), || {
+    let mut partial: Option<Vec<Value>> = None;
+    let res = net::cached_json(&cache.join(format!("list_{}.json", net::hash8(&first))), || {
         let mut all = vec![];
         let mut next = Some(first.clone());
         let mut pages = 0;
@@ -42,7 +43,14 @@ pub(crate) fn list_panoramax(svc: &Service, lat: f64, lon: f64, half: f64, cache
                 eprintln!("{}: more than {} pages of pictures over the square; the first {} are kept", svc.id, svc.max_pages, svc.max_pages);
                 break;
             }
-            let j = net::get_json_named(&u)?;
+            let j = match net::get_json_named(&u) {
+                Ok(j) => j,
+                Err(err) if !all.is_empty() => {
+                    partial = Some(all);
+                    return Err(err);
+                }
+                Err(err) => return Err(err),
+            };
             let fs = j["features"].as_array().with_context(|| format!("{}: no features in {}", svc.id, net::excerpt(j.to_string().as_bytes())))?;
             for f in fs {
                 let pr = &f["properties"];
@@ -60,11 +68,20 @@ pub(crate) fn list_panoramax(svc: &Service, lat: f64, lon: f64, half: f64, cache
             }
         }
         Ok(Value::Array(all))
-    })?;
+    });
+    let v = match res {
+        Ok((v, _)) => v,
+        Err(_) if partial.is_some() => Value::Array(partial.unwrap()),
+        Err(err) => return Err(err),
+    };
     let mut res: BTreeMap<String, Vec<Photo>> = BTreeMap::new();
     for p in v.as_array().context("photo list cache")? {
+        let id = p["id"].as_str().unwrap_or("");
+        if id.is_empty() || !net::is_holdout_photo(id) {
+            continue;
+        }
         let ph = Photo {
-            id: p["id"].as_str().unwrap_or("").into(),
+            id: id.into(),
             seq: p["seq"].as_str().unwrap_or("").into(),
             idx: p["idx"].as_i64().unwrap_or(0),
             lat: p["lat"].as_f64().unwrap_or(f64::NAN),
@@ -148,7 +165,7 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
         if left_out > 0 {
             eprintln!("{}: {} drives near the square beyond the nearest {} left out", svc.id, left_out, svc.max_drives);
         }
-        let got: Vec<(String, Vec<Value>)> = seqs
+        let got: Vec<Result<(String, Vec<Value>)>> = seqs
             .into_par_iter()
             .map(|(s, idx)| -> Result<(String, Vec<Value>)> {
                 let mut all = vec![];
@@ -156,7 +173,11 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
                 let (first, last) = ((idx - svc.window).max(0) / per + 1, (idx + svc.window) / per + 1);
                 for page in first..=last {
                     let u = svc.sequence.replace("{id}", &s).replace("{per_page}", &svc.per_page.to_string()).replace("{page}", &page.to_string());
-                    let d = data(&net::get_json(&u)?)?;
+                    let d = match net::get_json(&u).and_then(|j| data(&j)) {
+                        Ok(d) => d,
+                        Err(_) if !all.is_empty() => break,
+                        Err(e) => return Err(e),
+                    };
                     let n = d.len();
                     all.extend(d.iter().filter_map(|p| rec(p, svc)).map(|p| serde_json::to_value(p).unwrap()));
                     if (n as i64) < per {
@@ -165,10 +186,28 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
                 }
                 Ok((s, all))
             })
-            .collect::<Result<_>>()?;
+            .collect();
         let mut out = serde_json::Map::new();
-        for (s, all) in got {
-            out.insert(s, Value::Array(all));
+        let mut first_err = None;
+        let mut ok_seqs = 0usize;
+        let total_seqs = got.len();
+        for r in got {
+            match r {
+                Ok((s, all)) => {
+                    ok_seqs += 1;
+                    out.insert(s, Value::Array(all));
+                }
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
+        }
+        if total_seqs > 0 && ok_seqs == 0 {
+            if let Some(e) = first_err {
+                return Err(e);
+            }
         }
         Ok(Value::Object(out))
     })?;
@@ -178,20 +217,29 @@ pub(super) fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<St
             .as_array()
             .context("photo list cache")?
             .iter()
-            .map(|p| Photo {
-                id: p["id"].as_str().unwrap_or("").into(),
-                seq: s.clone(),
-                idx: p["idx"].as_i64().unwrap_or(0),
-                lat: p["lat"].as_f64().unwrap_or(f64::NAN),
-                lon: p["lon"].as_f64().unwrap_or(f64::NAN),
-                time: p["time"].as_str().unwrap_or("").into(),
-                url: p["url"].as_str().unwrap_or("").into(),
-                heading: p["heading"].as_f64(),
-                fov: p["fov"].as_f64().unwrap_or(0.0),
-                azimuth: None,
-                tilt: None,
+            .filter_map(|p| {
+                let id = p["id"].as_str().unwrap_or("");
+                if id.is_empty() || !net::is_holdout_photo(id) {
+                    return None;
+                }
+                Some(Photo {
+                    id: id.into(),
+                    seq: s.clone(),
+                    idx: p["idx"].as_i64().unwrap_or(0),
+                    lat: p["lat"].as_f64().unwrap_or(f64::NAN),
+                    lon: p["lon"].as_f64().unwrap_or(f64::NAN),
+                    time: p["time"].as_str().unwrap_or("").into(),
+                    url: p["url"].as_str().unwrap_or("").into(),
+                    heading: p["heading"].as_f64(),
+                    fov: p["fov"].as_f64().unwrap_or(0.0),
+                    azimuth: None,
+                    tilt: None,
+                })
             })
             .collect();
+        if ps.is_empty() {
+            continue;
+        }
         ps.sort_by_key(|p| p.idx);
         res.insert(s.clone(), ps);
     }

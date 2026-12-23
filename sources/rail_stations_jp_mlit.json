@@ -1,0 +1,53 @@
+{
+ "id": "rail_stations_jp_mlit",
+ "name": "MLIT National Land Numerical Information Railway Stations (Japan)",
+ "license": "PDL 1.0 / CC BY 4.0 (MLIT N02 via Esri Japan)",
+ "notes": [
+  "National railway station point features (RailwayStationPoint/FeatureServer/12) with station name (N02_005), operator (N02_004), and line name (N02_003)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   24.0,
+   122.9,
+   45.6,
+   154.0
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  34.64502,
+  135.50548
+ ],
+ "tile_zoom": 0,
+ "radius_m": 600.0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/wlVTGRSYTzAbjjiC/arcgis/rest/services/RailwayStationPoint/FeatureServer/12/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,N02_003,N02_004,N02_005&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "set": {
+    "mode": "rail"
+   },
+   "attrs": {
+    "name": "N02_005",
+    "operator": "N02_004",
+    "routes": "N02_003",
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

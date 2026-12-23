@@ -1,0 +1,80 @@
+{
+ "id": "zoning_au_vic",
+ "name": "Vicmap Planning Zones (Victoria, Australia)",
+ "license": "CC BY 4.0 (State of Victoria)",
+ "notes": [
+  "Vicmap plan_zone WFS GeoJSON."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -39.2,
+   140.9,
+   -33.9,
+   150.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -37.8129,
+  144.95903
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.maps.vic.gov.au/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=open-data-platform:plan_zone&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&srsName=EPSG:4326&outputFormat=application/json&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "zone_code": "*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "use": "zone_code",
+    "zoning_code": "zone_code",
+    "zoning_name": "zone_description"
+   },
+   "codes": {
+    "use": [
+     [
+      "GRZ*|NRZ*|RGZ*|MUZ*|LDRZ*|TZ*|RAZ*",
+      "residential"
+     ],
+     [
+      "C1Z*|C2Z*|ACZ*|CCZ*|DZ*",
+      "commercial"
+     ],
+     [
+      "IN1Z*|IN2Z*|IN3Z*",
+      "industrial"
+     ],
+     [
+      "PPRZ*|PCRZ*",
+      "park"
+     ],
+     [
+      "FZ*|UFZ*|RCZ*|GWZ*",
+      "farmland"
+     ],
+     [
+      "PUZ*",
+      "civic"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

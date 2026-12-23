@@ -33,6 +33,13 @@ impl Default for Zoom {
     }
 }
 
+const THIRD_ZOOM_MIN: f64 = 0.62;
+const THIRD_ARM_FLOOR: f64 = 0.60;
+
+pub fn third_range(follow: f64) -> [f64; 2] {
+    [THIRD_ZOOM_MIN, (follow / THIRD_ARM_FLOOR).max(1.5)]
+}
+
 pub fn after(z: f64, steps: f64, d: &ZoomDef) -> f64 {
     (z * d.step.powf(steps)).clamp(d.range[0], d.range[1])
 }
@@ -62,12 +69,14 @@ pub fn scroll_steps(scroll: &AccumulatedMouseScroll) -> f64 {
 
 #[allow(clippy::too_many_arguments)]
 pub fn wheel(
+    keys: Res<ButtonInput<KeyCode>>,
     scroll: Res<AccumulatedMouseScroll>,
     buttons: Res<ButtonInput<MouseButton>>,
     time: Res<Time<Real>>,
     defs: Res<Defs>,
     settings: Res<Settings>,
     map: Res<crate::TheMap>,
+    walls: Option<Res<super::controls::Walls>>,
     help: Option<Res<Help>>,
     plan: Option<Res<Plan>>,
     play: Option<Res<crate::play::Play>>,
@@ -83,23 +92,34 @@ pub fn wheel(
     let focused = win.is_some_and(|w| w.focused);
     let modal = crate::ui::modal_open(&settings, help.as_deref())
         || plan.is_some_and(|p| p.big)
-        || play.is_some_and(|p| p.blocking_overlay());
+        || play.as_ref().is_some_and(|p| p.blocking_overlay() || p.party_menu_open || p.focus.active);
     if focused && !modal {
-        if buttons.just_pressed(MouseButton::Middle) {
-            let mut changed = false;
-            if let Some(span) = view.cam.top {
-                if (span - defs.camera.top_span).abs() > 1e-2 || view.cam.yaw.abs() > 1e-2 {
-                    zoom.top_target = Some(defs.camera.top_span);
-                    zoom.top_anchor = None;
-                    view.cam.yaw = 0.0;
-                    changed = true;
-                }
-            } else if (zoom.target - 1.0).abs() > 1e-3 {
+        if keys.just_pressed(KeyCode::Home) || buttons.just_pressed(MouseButton::Middle) {
+            if view.cam.top.is_some() {
+                let target_xy = play.as_ref().and_then(|p| p.player_at()).unwrap_or([0.0, 0.0]);
+                view.cam.x = target_xy[0];
+                view.cam.y = target_xy[1];
+                view.cam.yaw = 0.0;
+                view.cam.ground = map.0.terrain.as_ref().map_or(0.0, |ter| ter.at(target_xy));
+                zoom.top_target = Some(defs.camera.top_span);
+                zoom.top_anchor = None;
+                sound.write(audio::Play::ui("click").with_pitch(1.08));
+            } else {
+                let target_pitch = if view.mode == super::Mode::Third { -12.0 } else { 0.0 };
+                let mut changed = (view.cam.pitch - target_pitch).abs() > 0.5 || (zoom.target - 1.0).abs() > 1e-3;
+                let mut target_yaw = None;
                 zoom.target = 1.0;
-                changed = true;
-            }
-            if changed {
-                sound.write(audio::Play::ui("click"));
+                if let Some(heading_deg) = play.as_ref().and_then(|p| p.focus_yaw_deg()) {
+                    if super::views::angle_delta(view.cam.yaw, heading_deg).abs() > 1.0 {
+                        target_yaw = Some(heading_deg);
+                        changed = true;
+                    }
+                }
+                view.smooth_look = Some((target_pitch, target_yaw));
+                if changed {
+                    view.kick(0.0, 0.0, 0.0, 1.0, 0.0);
+                    sound.write(audio::Play::ui("click").with_pitch(1.04));
+                }
             }
         }
         let phys_cursor = win.and_then(|w| w.physical_cursor_position());
@@ -108,12 +128,57 @@ pub fn wheel(
         if steps != 0.0 {
             if let Some(span) = view.cam.top {
                 let base = zoom.top_target.unwrap_or(span);
-                zoom.top_target = Some(top_after(base, steps, zdef, defs.camera.top_span_range));
+                let next = top_after(base, steps, zdef, defs.camera.top_span_range);
+                if (next - base).abs() > 1e-2 {
+                    let frac = 1.0 - ((next - defs.camera.top_span_range[0]) / (defs.camera.top_span_range[1] - defs.camera.top_span_range[0]).max(1.0)).clamp(0.0, 1.0);
+                    sound.write(audio::Play::ui_soft("ui_tick", 0.28).with_pitch((0.85 + frac * 0.35) as f32));
+                }
+                zoom.top_target = Some(next);
                 zoom.top_anchor = win
                     .filter(|_| !view.captured)
                     .and_then(|w| w.cursor_position().map(|c| [c.x as f64 - w.width() as f64 * 0.5, c.y as f64 - w.height() as f64 * 0.5]));
+            } else if play.is_some() && view.mode != super::Mode::Fly {
+                let terrain = map.0.terrain.as_ref();
+                let solid = walls.as_ref().map(|w| &w.0);
+                let scale = view.follow_scale.clamp(0.25, 1.25);
+                if view.mode == super::Mode::Third {
+                    let [min_third_z, max_third_z] = third_range(defs.camera.follow);
+                    let next = (zoom.target * zdef.step.powf(steps)).max(min_third_z);
+                    if steps > 0.0 && (defs.camera.follow * scale / next) <= 0.55 * scale {
+                        super::controls::switch_mode(&mut view, super::Mode::Walk, &defs, terrain, solid, true);
+                        zoom.target = 1.0;
+                        zoom.current = 1.0;
+                        sound.write(audio::Play::ui("click").with_pitch(super::controls::mode_pitch(super::Mode::Walk, false)));
+                    } else {
+                        let clamped = next.clamp(min_third_z, max_third_z);
+                        if (clamped - zoom.target).abs() > 1e-3 {
+                            sound.write(audio::Play::ui_soft("ui_tick", 0.26));
+                        }
+                        zoom.target = clamped;
+                    }
+                } else if steps < 0.0 && zoom.target <= 1.0 + 1e-3 {
+                    super::controls::switch_mode(&mut view, super::Mode::Third, &defs, terrain, solid, true);
+                    let enter_z = (defs.camera.follow / 1.15).clamp(1.0, (defs.camera.follow / 0.65).max(1.1));
+                    zoom.target = enter_z;
+                    zoom.current = enter_z;
+                    sound.write(audio::Play::ui("click").with_pitch(super::controls::mode_pitch(super::Mode::Third, false)));
+                } else {
+                    let prev = zoom.target;
+                    let next = after(prev, steps, zdef);
+                    if (next - prev).abs() > 1e-3 {
+                        let frac = ((next - zdef.range[0]) / (zdef.range[1] - zdef.range[0]).max(1e-3)).clamp(0.0, 1.0);
+                        sound.write(audio::Play::ui_soft("ui_tick", 0.26).with_pitch((0.88 + frac * 0.32) as f32));
+                    }
+                    zoom.target = next;
+                }
             } else {
-                zoom.target = after(zoom.target, steps, zdef);
+                let prev = zoom.target;
+                let next = after(prev, steps, zdef);
+                if (next - prev).abs() > 1e-3 {
+                    let frac = ((next - zdef.range[0]) / (zdef.range[1] - zdef.range[0]).max(1e-3)).clamp(0.0, 1.0);
+                    sound.write(audio::Play::ui_soft("ui_tick", 0.26).with_pitch((0.88 + frac * 0.32) as f32));
+                }
+                zoom.target = next;
             }
         }
     }

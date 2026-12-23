@@ -1,7 +1,8 @@
 use crate::street_tags::{self as tags, Bends, Register, Side};
 use map::claims::{matches, Claim, Geom};
 use map::gx::{self, P};
-use map::schema::{SideParking, Street};
+use map::area::ObservedStreet;
+use map::schema::SideParking;
 use observe::world::{Edge, Net, World};
 use anyhow::Result;
 use serde::Deserialize;
@@ -16,16 +17,6 @@ struct ClassRule {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ClassDef {
-    lanes: f64,
-    width: f64,
-    sidewalk_share: f64,
-    verge: f64,
-    curbed: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Absorb {
     max_offset: f64,
     share: f64,
@@ -34,7 +25,6 @@ struct Absorb {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Def {
     rule: Vec<ClassRule>,
     drivable: String,
@@ -42,22 +32,17 @@ pub struct Def {
     oneway_yes: String,
     oneway_reverse: String,
     parking: Parking,
-    class: BTreeMap<String, ClassDef>,
-    lane_width: f64,
-    lane_width_valid: [f64; 2],
     width_valid: [f64; 2],
     sidewalk_width: f64,
     no_lane_classes: String,
-    shared_min_width: f64,
     walk_width_valid: [f64; 2],
     yes: String,
     no: String,
-    presence_share: f64,
-    fronting: tags::Fronting,
     absorb: Absorb,
     node_snap: f64,
     dual: Dual,
     register: Register,
+    traffic: tags::Traffic,
     attrs: Vec<String>,
     bends: Bends,
     side: Side,
@@ -75,14 +60,10 @@ struct Curbs {
     curbed: String,
     none: String,
     reach: f64,
-    min_samples: usize,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct CycleLane {
-    values: String,
-    width: f64,
     width_valid: [f64; 2],
 }
 
@@ -102,13 +83,11 @@ struct Dual {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Parking {
     positions: String,
     orientations: String,
     old_position: String,
     none: String,
-    in_carriageway: String,
     depth: BTreeMap<String, f64>,
     default_orientation: String,
 }
@@ -187,6 +166,9 @@ pub fn run(w: &mut World) -> Result<()> {
     let register_lines = w.evidence.get(&d.register.kind).to_vec();
     let lent = tags::register(&mut roads, &register_lines, &d.register);
     w.ledger.observe("ways given facts by a register line running along them", lent);
+    let traffic_pts = w.evidence.get(&d.traffic.kind).to_vec();
+    let counted = tags::traffic_counts(&mut roads, &traffic_pts, &d.traffic);
+    w.ledger.observe("ways given AADT by a traffic count point", counted);
     let (rb_right, rb_left) = tags::roundabout_votes(&roads, &d.side);
     let class_of = |c: &Claim| -> String {
         let raw = c.s("class").unwrap_or("").to_string();
@@ -278,97 +260,114 @@ pub fn run(w: &mut World) -> Result<()> {
         }
     }
     let mut edges: Vec<Edge> = vec![];
-    let mut streets: Vec<Street> = vec![];
-    let lw = d.lane_width.clamp(d.lane_width_valid[0], d.lane_width_valid[1]);
+    let mut streets: Vec<ObservedStreet> = vec![];
     let mut verge_obs: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    let kerbs: Vec<(Vec<P>, bool)> = [&d.curbs.node_kind, &d.curbs.line_kind].iter().flat_map(|k| w.facts.get(k).iter()).filter(|c| c.s("type") == Some(d.curbs.kind_type.as_str())).filter_map(|c| {
-        let curbed = if matches(c.s("kerb"), &d.curbs.curbed) { true } else if matches(c.s("kerb"), &d.curbs.none) { false } else { return None };
-        Some((c.point().map(|p| vec![p]).or_else(|| c.line().cloned())?, curbed))
-    }).collect();
-    let way_lines: Vec<(&[P], &str)> = ways.iter().filter_map(|(c, k)| Some((c.line()?.as_slice(), k.as_str()))).collect();
-    let curbed_class = tags::curbed_by_class(&way_lines, &kerbs, d.curbs.reach, d.curbs.min_samples);
-    for (k, v) in &curbed_class {
-        w.ledger.param(&format!("street.curbed.{k}"), serde_json::json!(v), true, 0);
-    }
-    let curbed_of = |class: &str, k: &ClassDef| curbed_class.get(class).copied().unwrap_or(k.curbed);
-    let mut tmp: Vec<(usize, [f64; 2], (f64, f64), bool, [Option<bool>; 2], [Option<f64>; 2], u32, Vec<String>, [SideParking; 2])> = vec![];
+    let mut tmp: Vec<(usize, [Option<f64>; 2], [Option<bool>; 2], [Option<f64>; 2], Option<u32>, [Option<SideParking>; 2], bool)> = vec![];
     let is_oneway = |c: &Claim| (matches(c.s("oneway"), &d.oneway_yes) || matches(c.s("class"), &d.oneway_classes)) && c.s("junction") != Some("roundabout");
     let dir_near = |l: &[P], p: P| -> Option<P> {
         l.windows(2).min_by(|a, b| gx::seg_dist(p, a[0], a[1]).total_cmp(&gx::seg_dist(p, b[0], b[1]))).map(|w| gx::norm(gx::sub(w[1], w[0])))
     };
-    let dual_of = |pi: usize| -> (bool, Option<bool>) {
+    let dual_of = |pi: usize| -> (bool, Option<bool>, bool) {
         let (wi, l) = &pieces[pi];
         let (c, class) = &ways[*wi];
         let name = c.s("name").unwrap_or("");
-        if !is_oneway(c) {
-            return (false, None);
+        let stated_ow = is_oneway(c);
+        let twin_elig = !stated_ow
+            && !name.is_empty()
+            && c.s("oneway").is_none()
+            && matches(Some(class.as_str()), "primary|trunk|motorway|secondary")
+            && gx::length(l) >= 15.0;
+        if !stated_ow && !twin_elig {
+            return (false, None, false);
         }
         let same_name = |o: &Claim| o.s("name").unwrap_or("").is_empty() || name.is_empty() || o.s("name") == Some(name);
         let total = gx::length(l);
         let n = (total / d.dual.sample).ceil().max(1.0) as usize;
-        let (mut hit, mut left) = (0, 0);
+        let (mut hit, mut left, mut twin_hit) = (0, 0, 0);
         for i in 0..=n {
             let (p, t) = gx::along(l, total * i as f64 / n as f64);
-            let twin = pieces.iter().enumerate().find(|(qi, (wj, m))| {
-                let (o, oc) = &ways[*wj];
-                *qi != pi && *wj != *wi && oc == class && same_name(o) && is_oneway(o) && gx::line_dist(p, m) <= d.dual.max_gap && dir_near(m, p).is_some_and(|u| gx::dot(u, t) <= -d.dual.parallel_cos)
-            });
-            if let Some((_, (_, m))) = twin {
-                hit += 1;
-                let q = gx::line_closest(p, m).0;
-                left += (gx::cross(t, gx::sub(q, p)) > 0.0) as usize;
+            if stated_ow {
+                let twin = pieces.iter().enumerate().find(|(qi, (wj, m))| {
+                    let (o, oc) = &ways[*wj];
+                    *qi != pi && *wj != *wi && oc == class && same_name(o) && is_oneway(o) && gx::line_dist(p, m) <= d.dual.max_gap && dir_near(m, p).is_some_and(|u| gx::dot(u, t) <= -d.dual.parallel_cos)
+                });
+                if let Some((_, (_, m))) = twin {
+                    hit += 1;
+                    let q = gx::line_closest(p, m).0;
+                    left += (gx::cross(t, gx::sub(q, p)) > 0.0) as usize;
+                }
+            }
+            if twin_elig {
+                let pair = pieces.iter().enumerate().any(|(qi, (wj, m))| {
+                    let (o, oc) = &ways[*wj];
+                    qi != pi
+                        && *wj != *wi
+                        && oc == class
+                        && o.s("name") == Some(name)
+                        && !o.s("oneway").is_some_and(|v| matches(Some(v), &d.no))
+                        && gx::length(m) >= 15.0
+                        && gx::line_dist(p, m) <= 25.0
+                        && dir_near(m, p).is_some_and(|u| gx::dot(u, t).abs() >= d.dual.parallel_cos)
+                });
+                if pair {
+                    twin_hit += 1;
+                }
             }
         }
-        let dual = hit as f64 >= d.dual.share * (n + 1) as f64;
-        (dual, dual.then_some(2 * left >= hit))
+        let dual = stated_ow && hit as f64 >= d.dual.share * (n + 1) as f64;
+        let twin_pair = twin_elig && twin_hit as f64 >= d.dual.share * (n + 1) as f64;
+        (dual, dual.then_some(2 * left >= hit), twin_pair)
     };
+    let mut kerb_lines: Vec<(Vec<P>, bool, String)> = vec![];
+    for c in w.facts.get(&d.curbs.line_kind) {
+        if matches(c.s("type"), &d.curbs.kind_type) {
+            if let Some(l) = c.line() {
+                if l.len() >= 2 {
+                    let is_curbed = !matches(c.s("kerb"), &d.curbs.none);
+                    kerb_lines.push((l.clone(), is_curbed, c.source.clone()));
+                }
+            }
+        }
+    }
+    let mut kerb_line_idx = gx::SegIndex::new();
+    for (ki, (l, _, _)) in kerb_lines.iter().enumerate() {
+        kerb_line_idx.add_line(l, ki);
+    }
+    let kerb_nodes: Vec<(P, bool, String)> = w
+        .facts
+        .get(&d.curbs.node_kind)
+        .iter()
+        .filter(|c| matches(c.s("type"), &d.curbs.kind_type))
+        .filter_map(|c| {
+            let p = c.point()?;
+            let is_curbed = !matches(c.s("kerb"), &d.curbs.none);
+            Some((p, is_curbed, c.source.clone()))
+        })
+        .collect();
+    let mut curbed_mapped = 0usize;
     let (mut dual_right, mut dual_left) = (0, 0);
-    let mut duals = 0;
-    let mut oneways = 0;
     for (pi, (wi, _)) in pieces.iter().enumerate() {
-        let (c, class) = &ways[*wi];
+        let (c, _class) = &ways[*wi];
         let rev = way_rev[*wi];
-        let k = d.class.get(class).or_else(|| d.class.get("default")).expect("street.toml needs [class.default]");
-        let mut parking = [parking_of(c, 0, &d.parking), parking_of(c, 1, &d.parking)];
+        let mut parking: [Option<SideParking>; 2] = [0, 1].map(|s| {
+            let pk = parking_of(c, s, &d.parking);
+            (!pk.position.is_empty() || pk.depth > 0.0).then_some(pk)
+        });
         if rev {
             parking.swap(0, 1);
         }
-        let mut inferred: Vec<String> = c.attrs.keys().filter_map(|k| k.strip_suffix(":inferred")).map(String::from).collect();
-        let (dual, twin_left) = dual_of(pi);
-        duals += dual as usize;
+        let (_dual, twin_left, twin_pair) = dual_of(pi);
         match twin_left {
             Some(true) => dual_right += 1,
             Some(false) => dual_left += 1,
             None => {}
         }
-        let one_dir = !dual && is_oneway(c) && k.lanes >= 2.0 && c.f("lanes").is_none() && c.f("width").is_none();
-        oneways += one_dir as usize;
-        let part = if dual || one_dir { 0.5 } else { 1.0 };
-        let lanes = c.f("lanes").filter(|x| *x >= 1.0 && !matches(Some(class), &d.no_lane_classes)).map(|x| x as u32);
+        let lanes = c.f("lanes").filter(|x| *x >= 1.0 && !matches(Some(_class), &d.no_lane_classes)).map(|x| x as u32);
         let width = c.f("width").filter(|x| *x >= d.width_valid[0] && *x <= d.width_valid[1]);
-        let lane_park = |s: usize| if matches(Some(&parking[s].position), &d.parking.in_carriageway) { parking[s].depth } else { 0.0 };
-        let tag_side0 = |s: usize| if (s == 0) != rev { "left" } else { "right" };
-        let lane_cycle = |s: usize| -> f64 {
-            let v = c.s(&format!("cycleway_{}", tag_side0(s))).or(c.s("cycleway_both")).or(c.s("cycleway"));
-            if !matches(v, &d.cycle_lane.values) {
-                return 0.0;
-            }
-            c.f(&format!("cycleway_{}_width", tag_side0(s))).or(c.f("cycleway_both_width")).filter(|x| *x >= d.cycle_lane.width_valid[0] && *x <= d.cycle_lane.width_valid[1]).unwrap_or(d.cycle_lane.width)
+        let hw = match width {
+            Some(wd) => [Some(wd / 2.0), Some(wd / 2.0)],
+            None => [None, None],
         };
-        let (hw, width_inferred) = match (width, lanes) {
-            (Some(wd), _) => ([wd / 2.0, wd / 2.0], false),
-            (None, Some(n)) => ([n as f64 * lw / 2.0 + lane_park(0) + lane_cycle(0), n as f64 * lw / 2.0 + lane_park(1) + lane_cycle(1)], false),
-            (None, None) => {
-                inferred.push("width".to_string());
-                ([part * k.width / 2.0, part * k.width / 2.0], true)
-            }
-        };
-        let hw1 = hw[0].min(hw[1]);
-        let walled_in = !matches(Some(class), &d.no_lane_classes) && side_tags(c, &d).iter().any(|t| *t == Some(true));
-        let lanes_n = lanes.unwrap_or_else(|| {
-            inferred.push("lanes".into());
-            ((part * k.lanes).ceil() as u32).max(if k.lanes > 0.0 || walled_in { 1 } else { 0 })
-        });
         let mut tags = side_tags(c, &d);
         if rev {
             tags.swap(0, 1);
@@ -380,123 +379,170 @@ pub fn run(w: &mut World) -> Result<()> {
                 o.sort_by(|a, b| a.total_cmp(b));
                 let m = o[o.len() / 2];
                 walk_off[s] = Some(m);
-                if curbed_of(class, k) {
-                    verge_obs.entry(class.clone()).or_default().push((m - hw[s] - d.sidewalk_width / 2.0).max(0.0));
+                if let Some(h) = hw[s] {
+                    verge_obs.entry(_class.clone()).or_default().push((m - h - d.sidewalk_width / 2.0).max(0.0));
                 }
             }
         }
-        let floor_lane = if lanes.is_some() { lw } else { d.lane_width_valid[0] };
-        let floor_shared = if lanes_n == 0 { d.shared_min_width / 2.0 } else { 0.0 };
-        tmp.push((pi, hw, ((lanes_n as f64 * lw / 2.0).min(hw1), (lanes_n as f64 * floor_lane / 2.0 + floor_shared).min(hw1)), width_inferred, tags, walk_off, lanes_n, inferred, parking));
+        tmp.push((pi, hw, tags, walk_off, lanes, parking, twin_pair));
     }
-    w.ledger.infer("street pieces read as one carriageway of a divided road (half lanes and width)", duals);
-    w.ledger.infer("untold one-way street pieces given one direction's lanes and width (half their class's)", oneways);
-    let keys: Vec<(String, String)> = tmp.iter().map(|t| { let (c, k) = &ways[pieces[t.0].0]; (c.s("name").unwrap_or("").to_string(), k.clone()) }).collect();
-    let carried = tags::carried_sidewalks(&keys, &tmp.iter().map(|t| t.4).collect::<Vec<_>>());
-    let mut carried_n = 0;
-    for (t, c) in tmp.iter_mut().zip(&carried) {
-        if let Some(b) = c {
-            t.4 = [Some(*b), Some(*b)];
-            t.7.push("sidewalk_from_continuing_street".into());
-            carried_n += 1;
-        }
-    }
-    w.ledger.infer("street pieces given the sidewalk tags of the same named street (all stating pieces agree)", carried_n);
-    let mut verge_med: BTreeMap<String, f64> = BTreeMap::new();
     for (k, mut v) in verge_obs {
         v.sort_by(|a, b| a.total_cmp(b));
         let m = v[v.len() / 2];
         w.ledger.param(&format!("street.observed_verge.{k}"), serde_json::json!(m), true, v.len());
-        verge_med.insert(k, m);
     }
-    let blds: Vec<(P, f64)> = w.bld.iter().filter_map(|b| Some((geo::Centroid::centroid(&b.poly)?.0, geo::Area::unsigned_area(&b.poly)))).collect();
-    let lines: Vec<&[P]> = tmp.iter().map(|t| pieces[t.0].1.as_slice()).collect();
-    let front = tags::fronting(&lines, &blds, d.fronting.reach);
-    let stated: Vec<(f64, bool)> = tmp.iter().zip(&front).flat_map(|(t, f)| (0..2).filter_map(move |s| match (t.5[s], t.4[s]) {
-        (Some(_), _) => Some((f[s], true)),
-        (None, Some(b)) if t.6 > 0 => Some((f[s], b)),
-        _ => None,
-    })).collect();
-    let threshold = tags::fit_threshold(&stated, d.fronting.min_samples);
-    match threshold {
-        Some(t) => w.ledger.param("street.fronting_threshold", serde_json::json!(t), true, stated.len()),
-        None => w.ledger.gap("sidewalks from fronting buildings", format!("{} stated sides: too few of each answer to fit (the class share is used)", stated.len())),
-    }
-    let mut by_front = 0;
-    for ((pi, hw, (min_hw, floor_hw), width_inferred, tags, walk_off, lanes_n, mut inferred, parking), front) in tmp.into_iter().zip(front) {
+    for (pi, hw, tags, walk_off, lanes_n, parking, twin_pair) in tmp {
         let (wi, pts) = &pieces[pi];
         let (c, class) = &ways[*wi];
         let rev = way_rev[*wi];
         let tag_side = |s: usize| if (s == 0) != rev { "left" } else { "right" };
-        let k = d.class.get(class).or_else(|| d.class.get("default")).unwrap();
-        let mut walk = [0.0; 2];
-        let mut verge = [0.0; 2];
+        let mut walk: [Option<f64>; 2] = [None, None];
+        let mut walk_present: [Option<bool>; 2] = [None, None];
+        let mut verge: [Option<f64>; 2] = [None, None];
         for s in 0..2 {
-            let has = match (walk_off[s], tags[s]) {
-                (Some(_), _) => true,
-                (None, Some(b)) => b,
-                (None, None) if lanes_n == 0 => false,
-                (None, None) => {
-                    inferred.push(format!("sidewalk_{}", if s == 0 { "left" } else { "right" }));
-                    match threshold {
-                        Some(t) => {
-                            by_front += 1;
-                            front[s] >= t
-                        }
-                        None => k.sidewalk_share >= d.presence_share,
-                    }
-                }
+            let present = match (walk_off[s], tags[s]) {
+                (Some(_), _) => Some(true),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
             };
-            if has {
+            walk_present[s] = present;
+            if present == Some(true) {
                 let line_w = absorbed_w.get(&(pi, s)).map(|v| {
                     let mut v = v.clone();
                     v.sort_by(|a, b| a.total_cmp(b));
                     v[v.len() / 2]
                 });
                 let valid = |x: &f64| *x >= d.walk_width_valid[0] && *x <= d.walk_width_valid[1];
-                let ww = c.f(&format!("sidewalk_{}_width", tag_side(s))).filter(valid).or(c.f("sidewalk_width").filter(valid)).or(line_w).unwrap_or(d.sidewalk_width);
+                let ww = c.f(&format!("sidewalk_{}_width", tag_side(s))).filter(valid).or(c.f("sidewalk_width").filter(valid)).or(line_w);
                 walk[s] = ww;
-                verge[s] = match walk_off[s] {
-                    Some(o) => (o - hw[s] - ww / 2.0).max(0.0),
-                    None => {
-                        inferred.push(format!("verge_{}", if s == 0 { "left" } else { "right" }));
-                        *verge_med.get(class).unwrap_or(&k.verge)
-                    }
-                };
+                verge[s] = walk_off[s].and_then(|o| hw[s].and_then(|h| ww.map(|w| (o - h - w / 2.0).max(0.0))));
             }
         }
         let si = streets.len();
         let pts = &tags::round_bends(pts, &d.bends);
-        let oneway = matches(c.s("oneway"), &d.oneway_yes) || matches(c.s("class"), &d.oneway_classes) || c.s("junction") == Some("roundabout");
-        streets.push(Street {
+        let mut attr_sources = BTreeMap::new();
+        let oneway_stated = if c.s("oneway").is_some() {
+            attr_sources.insert("oneway".into(), c.source.clone());
+            Some(matches(c.s("oneway"), &d.oneway_yes))
+        } else if matches(c.s("class"), &d.oneway_classes)
+            || matches(c.s("junction"), &d.side.roundabout)
+            || twin_pair
+        {
+            attr_sources.insert("oneway".into(), "highway_class".into());
+            Some(true)
+        } else {
+            None
+        };
+        if c.s("name").is_some() {
+            attr_sources.insert("name".into(), c.source.clone());
+        }
+        if hw[0].is_some() {
+            attr_sources.insert("half_left".into(), c.source.clone());
+        }
+        if hw[1].is_some() {
+            attr_sources.insert("half_right".into(), c.source.clone());
+        }
+        if lanes_n.is_some() {
+            attr_sources.insert("lanes".into(), c.source.clone());
+        }
+        if c.s("surface").is_some() {
+            attr_sources.insert("surface".into(), c.source.clone());
+        }
+        for s in 0..2 {
+            if walk_present[s].is_some() {
+                let src = if walk_off[s].is_some() { "sidewalk_line" } else { c.source.as_str() };
+                attr_sources.insert(format!("sidewalk_{}", if s == 0 { "left" } else { "right" }), src.to_string());
+            }
+        }
+        let mut curbed: Option<bool> = if matches(c.s("kerb"), &d.curbs.curbed) {
+            attr_sources.insert("curbed".into(), c.source.clone());
+            Some(true)
+        } else if matches(c.s("kerb"), &d.curbs.none) {
+            attr_sources.insert("curbed".into(), c.source.clone());
+            Some(false)
+        } else {
+            None
+        };
+        if curbed.is_none() {
+            let k_reach = hw[0].or(hw[1]).map_or(d.curbs.reach, |h| (h + 4.0).min(d.curbs.reach));
+            let (mut yes_n, mut no_n) = (0usize, 0usize);
+            let mut kerb_src = String::new();
+            let total_l = gx::length(pts);
+            let n_samp = (total_l / 8.0).ceil().clamp(1.0, 12.0) as usize;
+            for si_k in 0..=n_samp {
+                let q = gx::along(pts, total_l * si_k as f64 / n_samp as f64).0;
+                if let Some((_, _, ki)) = kerb_line_idx.near(q, k_reach) {
+                    if kerb_lines[ki].1 {
+                        yes_n += 2;
+                    } else {
+                        no_n += 2;
+                    }
+                    if kerb_src.is_empty() {
+                        kerb_src = kerb_lines[ki].2.clone();
+                    }
+                }
+            }
+            for (kp, kc, ks) in &kerb_nodes {
+                if gx::line_dist(*kp, pts) <= k_reach {
+                    if *kc {
+                        yes_n += 1;
+                    } else {
+                        no_n += 1;
+                    }
+                    if kerb_src.is_empty() {
+                        kerb_src = ks.clone();
+                    }
+                }
+            }
+            if yes_n >= 2 && yes_n > no_n {
+                curbed = Some(true);
+                attr_sources.insert("curbed".into(), kerb_src);
+                curbed_mapped += 1;
+            } else if no_n >= 2 && no_n > yes_n {
+                curbed = Some(false);
+                attr_sources.insert("curbed".into(), kerb_src);
+                curbed_mapped += 1;
+            }
+        } else {
+            curbed_mapped += 1;
+        }
+        let bridge = c.s("bridge").is_some_and(|b| !matches(Some(b), &d.no));
+        let shared = lanes_n == Some(0) || matches(Some(class), &d.no_lane_classes);
+        let street_attrs = tags::attrs_of(c, &d.attrs);
+        streets.push(ObservedStreet {
             id: si,
-            name: c.s("name").unwrap_or("").to_string(),
+            name: c.s("name").filter(|s| !s.is_empty()).map(str::to_string),
             class: class.clone(),
             line: gx::line_of(pts),
             half: hw,
             lanes: lanes_n,
-            oneway,
+            oneway: oneway_stated,
             verge,
             sidewalk: walk,
-            surface: c.s("surface").unwrap_or("").to_string(),
-            bridge: c.s("bridge").is_some_and(|b| !matches(Some(b), &d.no)),
+            sidewalk_present: walk_present,
+            surface: c.s("surface").filter(|s| !s.is_empty()).map(str::to_string),
+            sidewalk_surface: [None, None],
+            bridge,
+            curbed,
+            shared,
             cycleway: vec![
                 c.s("cycleway").unwrap_or("").to_string(),
                 c.s(&format!("cycleway_{}", tag_side(0))).or(c.s("cycleway_both")).unwrap_or("").to_string(),
                 c.s(&format!("cycleway_{}", tag_side(1))).or(c.s("cycleway_both")).unwrap_or("").to_string(),
             ],
-            cycleway_width: [0, 1].map(|s| c.f(&format!("cycleway_{}_width", tag_side(s))).or(c.f("cycleway_both_width")).unwrap_or(0.0)),
+            cycleway_width: [0, 1].map(|s| c.f(&format!("cycleway_{}_width", tag_side(s))).or(c.f("cycleway_both_width")).filter(|x| *x >= d.cycle_lane.width_valid[0] && *x <= d.cycle_lane.width_valid[1])),
             parking,
-            inferred,
-            filled: Vec::new(),
-            attrs: tags::attrs_of(c, &d.attrs),
+            attrs: street_attrs,
+            source: c.source.clone(),
+            attr_sources,
             context: false,
+            parking_regime: None,
         });
-        edges.push(Edge { street: si, pts: pts.clone(), hw, min_hw, floor_hw, verge, walk, bridge: streets[si].bridge, width_inferred, width_stated: !width_inferred, kerb_seen: [false; 2], curbed: curbed_of(class, k), shared: lanes_n == 0, walk_line: walk_off });
+        edges.push(Edge { street: si, pts: pts.clone(), hw, verge, walk, bridge, kerb_seen: [false; 2], curbed, shared, walk_line: walk_off });
     }
+    w.ledger.observe("streets with curbed state from road or kerb facts", curbed_mapped);
     w.ledger.observe("sidewalk lines merged into the street beside them", used_walk.iter().filter(|x| **x).count());
     w.ledger.observe("street edges", edges.len());
-    w.ledger.infer("street sides given sidewalks or none by how built up they are (fitted on stated sides)", by_front);
     let (right, left) = (rb_right + dual_right, rb_left + dual_left);
     w.ledger.observe("roundabout ways and divided-road carriageways showing right-hand traffic", right);
     w.ledger.observe("roundabout ways and divided-road carriageways showing left-hand traffic", left);
@@ -507,7 +553,7 @@ pub fn run(w: &mut World) -> Result<()> {
             if geom_side.is_none() {
                 w.ledger.observe("driving side from place_facts", 1);
             }
-            w.map.meta.driving_side = s.to_string();
+            w.area.meta.driving_side = Some(s.to_string());
         }
         None => w.ledger.gap("driving side", format!("{right} ways show right-hand traffic, {left} left-hand: too few or too mixed")),
     }
@@ -518,13 +564,140 @@ pub fn run(w: &mut World) -> Result<()> {
             if piece.0.len() < 2 || gx::length(&piece.0) <= gx::gd().eps_len {
                 continue;
             }
-            let k = d.class.get(class).or_else(|| d.class.get("default")).unwrap();
-            let hw = c.f("width").filter(|x| *x >= d.width_valid[0] && *x <= d.width_valid[1]).unwrap_or(k.width) / 2.0;
-            streets.push(Street { id: streets.len(), name: c.s("name").unwrap_or("").into(), class: class.clone(), line: gx::line_of(&piece.0), half: [hw, hw], lanes: k.lanes as u32, surface: c.s("surface").unwrap_or("").into(), context: true, ..Default::default() });
+            let hw = c.f("width").filter(|x| *x >= d.width_valid[0] && *x <= d.width_valid[1]).map(|w| [Some(w / 2.0), Some(w / 2.0)]).unwrap_or([None, None]);
+            let lanes = c.f("lanes").filter(|x| *x >= 1.0 && !matches(Some(class), &d.no_lane_classes)).map(|x| x as u32);
+            let mut ctx_sources = BTreeMap::new();
+            let ctx_oneway = if c.s("oneway").is_some() {
+                ctx_sources.insert("oneway".into(), c.source.clone());
+                Some(matches(c.s("oneway"), &d.oneway_yes))
+            } else if matches(c.s("class"), &d.oneway_classes) || matches(c.s("junction"), &d.side.roundabout) {
+                ctx_sources.insert("oneway".into(), "highway_class".into());
+                Some(true)
+            } else {
+                None
+            };
+            streets.push(ObservedStreet {
+                id: streets.len(),
+                name: c.s("name").filter(|s| !s.is_empty()).map(str::to_string),
+                class: class.clone(),
+                line: gx::line_of(&piece.0),
+                half: hw,
+                lanes,
+                oneway: ctx_oneway,
+                surface: c.s("surface").filter(|s| !s.is_empty()).map(str::to_string),
+                source: c.source.clone(),
+                attr_sources: ctx_sources,
+                context: true,
+                ..Default::default()
+            });
         }
     }
     w.ledger.observe("street pieces in the context ring beyond the map square", streets.iter().filter(|s| s.context).count());
     w.net = Net { edges, carriage: gx::empty(), shared: gx::empty(), kerbside: gx::empty(), outer: gx::empty() };
-    w.map.streets = streets;
+    w.area.streets = streets;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::ByKind;
+    use map::ledger::Ledger;
+    use observe::world::Place;
+
+    #[test]
+    fn mapped_kerb_lines_and_road_tags_set_curbed_truthfully() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let facts = ByKind::new(vec![
+            Claim {
+                source: "osm".into(),
+                unit: String::new(),
+                fid: "r1".into(),
+                kind: "road".into(),
+                geom: Geom::Line(vec![P { x: -30.0, y: 0.0 }, P { x: 30.0, y: 0.0 }]),
+                attrs: [("class".into(), serde_json::json!("residential"))].into(),
+                priority: 50,
+                attrs_only: false,
+            },
+            Claim {
+                source: "osm".into(),
+                unit: String::new(),
+                fid: "r2".into(),
+                kind: "road".into(),
+                geom: Geom::Line(vec![P { x: -30.0, y: 25.0 }, P { x: 30.0, y: 25.0 }]),
+                attrs: [("class".into(), serde_json::json!("unclassified")), ("kerb".into(), serde_json::json!("no"))].into(),
+                priority: 50,
+                attrs_only: false,
+            },
+            Claim {
+                source: "bgt".into(),
+                unit: String::new(),
+                fid: "k1".into(),
+                kind: "barrier".into(),
+                geom: Geom::Line(vec![P { x: -20.0, y: 3.5 }, P { x: 20.0, y: 3.5 }]),
+                attrs: [("type".into(), serde_json::json!("kerb"))].into(),
+                priority: 60,
+                attrs_only: false,
+            },
+        ]);
+        let mut w = World::new(Place { lat: 0.0, lon: 0.0, half: 50.0, label: "t".into() }, facts, vec![], Ledger::default());
+        run(&mut w).unwrap();
+        assert_eq!(w.area.streets[0].curbed, Some(true));
+        assert_eq!(w.area.streets[0].attr_sources.get("curbed").map(String::as_str), Some("bgt"));
+        assert_eq!(w.area.streets[1].curbed, Some(false));
+        assert_eq!(w.area.streets[1].attr_sources.get("curbed").map(String::as_str), Some("osm"));
+    }
+
+    #[test]
+    fn highway_class_roundabout_and_twin_carriageways_set_oneway() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let facts = ByKind::new(vec![
+            Claim {
+                source: "osm".into(),
+                unit: String::new(),
+                fid: "r_link".into(),
+                kind: "road".into(),
+                geom: Geom::Line(vec![P { x: -40.0, y: -30.0 }, P { x: 0.0, y: -30.0 }]),
+                attrs: [("class".into(), serde_json::json!("motorway_link"))].into(),
+                priority: 50,
+                attrs_only: false,
+            },
+            Claim {
+                source: "osm".into(),
+                unit: String::new(),
+                fid: "r_rb".into(),
+                kind: "road".into(),
+                geom: Geom::Line(vec![P { x: 10.0, y: -30.0 }, P { x: 30.0, y: -30.0 }]),
+                attrs: [("class".into(), serde_json::json!("tertiary")), ("junction".into(), serde_json::json!("circular"))].into(),
+                priority: 50,
+                attrs_only: false,
+            },
+            Claim {
+                source: "osm".into(),
+                unit: String::new(),
+                fid: "r_twin_a".into(),
+                kind: "road".into(),
+                geom: Geom::Line(vec![P { x: -40.0, y: 10.0 }, P { x: 40.0, y: 10.0 }]),
+                attrs: [("class".into(), serde_json::json!("primary")), ("name".into(), serde_json::json!("Grand Blvd"))].into(),
+                priority: 50,
+                attrs_only: false,
+            },
+            Claim {
+                source: "osm".into(),
+                unit: String::new(),
+                fid: "r_twin_b".into(),
+                kind: "road".into(),
+                geom: Geom::Line(vec![P { x: 40.0, y: 22.0 }, P { x: -40.0, y: 22.0 }]),
+                attrs: [("class".into(), serde_json::json!("primary")), ("name".into(), serde_json::json!("Grand Blvd"))].into(),
+                priority: 50,
+                attrs_only: false,
+            },
+        ]);
+        let mut w = World::new(Place { lat: 0.0, lon: 0.0, half: 50.0, label: "t2".into() }, facts, vec![], Ledger::default());
+        run(&mut w).unwrap();
+        for s in &w.area.streets {
+            assert_eq!(s.oneway, Some(true), "street {} {}", s.id, s.class);
+            assert_eq!(s.attr_sources.get("oneway").map(String::as_str), Some("highway_class"));
+        }
+    }
 }

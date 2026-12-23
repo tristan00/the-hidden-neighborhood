@@ -43,11 +43,7 @@ pub struct Part {
     #[serde(default)]
     pub material: String,
     #[serde(default)]
-    pub text: String,
-    #[serde(default)]
     pub ink: Rgb,
-    #[serde(default)]
-    pub border: f64,
     #[serde(default)]
     pub when: String,
     #[serde(default)]
@@ -281,27 +277,22 @@ impl Kit {
                 "text" => {
                     let c = w([o[0], o[1], o[2] + sz[2] / 2.0]);
                     b.plate(c, neg(xa), za, &polygon(sz[0], sz[2], 0, 0.0), sz[1], &paint);
-                    let words = if part.text.is_empty() { t.text } else { part.text.as_str() };
+                    let words = t.text;
                     let own = t.attrs.get("ink").and_then(|v| {
                         let c: Vec<u8> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                         (c.len() == 3).then(|| [c[0], c[1], c[2]])
                     });
                     let ink = Paint::new(material, own.unwrap_or(part.ink));
                     let front = sz[1] / 2.0 + self.table.text_lift;
+                    let use_serif = t.attrs.get("font").is_some_and(|v| v == "serif") || (sz[0] >= 1.4 && sz[2] <= 0.75);
                     let draw_face = |b: &mut Builder, sign: f64| {
                         let at3 = |x: f64, y: f64| -> P3 { [c[0] - xa[0] * (x * sign) + ya[0] * (front * sign), c[1] - xa[1] * (x * sign) + ya[1] * (front * sign), c[2] + y] };
-                        for q in self.font.layout(words, sz[0], sz[2]) {
+                        for q in self.font.panel(words, sz[0], sz[2], use_serif) {
                             b.quad(at3(q[0], q[1]), at3(q[2], q[1]), at3(q[2], q[3]), at3(q[0], q[3]), &ink);
-                        }
-                        if part.border > 0.0 {
-                            let (hw, hh, k) = (sz[0] / 2.0, sz[2] / 2.0, part.border * sz[2]);
-                            for q in [[-hw, hh - k, hw, hh], [-hw, -hh, hw, -hh + k], [-hw, -hh, -hw + k, hh], [hw - k, -hh, hw, hh]] {
-                                b.quad(at3(q[0], q[1]), at3(q[2], q[1]), at3(q[2], q[3]), at3(q[0], q[3]), &ink);
-                            }
                         }
                     };
                     draw_face(b, 1.0);
-                    if sz[1] <= 0.05 && (!words.is_empty() || part.border > 0.0) {
+                    if sz[1] <= 0.05 && !words.is_empty() {
                         draw_face(b, -1.0);
                     }
                 }

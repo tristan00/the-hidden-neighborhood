@@ -1,215 +1,118 @@
-sample_rate = 44100
 volume = 0.6
 ambient_volume = 0.75
-fade_out_s = 0.008
 ref_dist_m = 3.0
 hearing_m = 45.0
 cooldown_s = 0.08
 pitch_jitter = 0.08
 step_interval_s = { sneak = 0.65, walk = 0.45, run = 0.28 }
-step_gain = { sneak = 0.25, walk = 0.55, run = 0.9 }
+step_gain = { sneak = 0.10, walk = 0.28, run = 0.52 }
 
 [ambient]
-length_s = 4.0
-fade_s = 0.4
 indoor_gain = 0.28
-wind_hz = 320.0
 wind_ref_ms = 12.0
 wind_alt_m = 60.0
-wind_gain = 0.22
+wind_gain = 0.28
 gust_depth = 0.28
-rain_hz = 2400.0
-rain_gain = 0.24
-city_hz = 165.0
-city_gain = 0.12
+rain_gain = 0.34
+city_gain = 0.22
 city_dist_m = 45.0
-water_hz = 520.0
-water_gain = 0.16
+water_gain = 0.26
 water_dist_m = 55.0
-bird_interval_s = [4.5, 11.5]
-bird_gain = 0.22
-cricket_interval_s = [1.8, 4.2]
-cricket_gain = 0.14
+birds_bed_gain = 0.08
+crickets_bed_gain = 0.2
+drain_gain = 0.36
+indoor_bed_gain = 0.12
+cricket_interval_s = [2.2, 5.2]
+cricket_gain = 0.16
 
-[sound.click]
-layer = [
-    { wave = "sine", freq = [1650.0, 1280.0], length = 0.038, attack = 0.002, decay = 0.011, gain = 0.34 },
-    { wave = "sine", freq = [820.0, 640.0], length = 0.032, attack = 0.002, decay = 0.010, gain = 0.18 },
-]
+[foley]
+dig = { cue = "dig_earth", every_s = 0.55 }
+eat = { cue = "chew", every_s = 0.45 }
+drink = { cue = "drink_lap", every_s = 0.8 }
 
-[sound.ui_tick]
-layer = [{ wave = "sine", freq = [1150.0, 920.0], length = 0.025, attack = 0.001, decay = 0.008, gain = 0.26 }]
-
-[sound.shutter]
-layer = [
-    { wave = "noise", freq = [6000.0, 3000.0], length = 0.055, attack = 0.001, decay = 0.016, gain = 0.5 },
-    { wave = "noise", freq = [5000.0, 2500.0], delay = 0.042, length = 0.07, attack = 0.001, decay = 0.018, gain = 0.42 },
-]
-
-[sound.bin_crash]
-layer = [
-    { wave = "noise", freq = [3000.0, 800.0], length = 0.6, attack = 0.002, decay = 0.15, gain = 0.8 },
-    { wave = "square", freq = [180.0, 90.0], length = 0.4, attack = 0.001, decay = 0.08, gain = 0.25 },
-]
-
-[sound.lid_clank]
-layer = [
-    { wave = "sine", freq = [920.0, 900.0], length = 0.5, attack = 0.001, decay = 0.12, gain = 0.5 },
-    { wave = "sine", freq = [1530.0, 1500.0], length = 0.4, attack = 0.001, decay = 0.08, gain = 0.3 },
-    { wave = "noise", freq = [4000.0, 4000.0], length = 0.05, attack = 0.001, decay = 0.01, gain = 0.4 },
-]
-
-[sound.rummage]
-layer = [
-    { wave = "noise", freq = [2400.0, 1400.0], length = 0.22, attack = 0.025, decay = 0.08, gain = 0.34 },
-    { wave = "noise", freq = [3100.0, 1700.0], delay = 0.14, length = 0.24, attack = 0.02, decay = 0.09, gain = 0.36 },
-    { wave = "noise", freq = [2000.0, 1100.0], delay = 0.31, length = 0.26, attack = 0.025, decay = 0.10, gain = 0.28 },
-]
-
-[sound.eat]
-layer = [
-    { wave = "noise", freq = [1850.0, 900.0], length = 0.085, attack = 0.004, decay = 0.028, gain = 0.44 },
-    { wave = "noise", freq = [1550.0, 750.0], delay = 0.095, length = 0.09, attack = 0.004, decay = 0.03, gain = 0.40 },
-    { wave = "noise", freq = [1350.0, 680.0], delay = 0.19, length = 0.08, attack = 0.005, decay = 0.026, gain = 0.32 },
-]
-
-[sound.drink]
-layer = [
-    { wave = "noise", freq = [1400.0, 620.0], length = 0.075, attack = 0.006, decay = 0.028, gain = 0.28 },
-    { wave = "sine", freq = [320.0, 520.0], length = 0.06, attack = 0.004, decay = 0.022, gain = 0.22 },
-    { wave = "noise", freq = [1250.0, 580.0], delay = 0.09, length = 0.08, attack = 0.006, decay = 0.03, gain = 0.26 },
-    { wave = "sine", freq = [360.0, 580.0], delay = 0.09, length = 0.065, attack = 0.004, decay = 0.024, gain = 0.20 },
-]
-
-[sound.chatter]
-layer = [
-    { wave = "sine", freq = [680.0, 880.0], length = 0.075, attack = 0.006, decay = 0.032, gain = 0.24 },
-    { wave = "saw", freq = [340.0, 410.0], length = 0.07, attack = 0.008, decay = 0.028, gain = 0.12 },
-    { wave = "sine", freq = [820.0, 640.0], delay = 0.09, length = 0.085, attack = 0.006, decay = 0.036, gain = 0.22 },
-    { wave = "sine", freq = [720.0, 940.0], delay = 0.19, length = 0.08, attack = 0.006, decay = 0.034, gain = 0.20 },
-]
-
-[sound.hiss]
-layer = [{ wave = "noise", freq = [7000.0, 6000.0], length = 0.7, attack = 0.05, decay = 0.35, gain = 0.5 }]
-
-[sound.bark]
-layer = [
-    { wave = "saw", freq = [520.0, 300.0], length = 0.18, attack = 0.005, decay = 0.06, gain = 0.5 },
-    { wave = "noise", freq = [1500.0, 800.0], length = 0.15, attack = 0.005, decay = 0.05, gain = 0.3 },
-]
-
-[sound.swipe]
-layer = [{ wave = "noise", freq = [800.0, 5000.0], length = 0.2, attack = 0.05, decay = 0.08, gain = 0.5 }]
-
-[sound.spray]
-layer = [{ wave = "noise", freq = [9000.0, 8000.0], length = 0.6, attack = 0.02, decay = 0.4, gain = 0.4 }]
-
-[sound.step]
-layer = [
-    { wave = "sine", freq = [95.0, 52.0], length = 0.055, attack = 0.002, decay = 0.016, gain = 0.24 },
-    { wave = "noise", freq = [950.0, 420.0], length = 0.095, attack = 0.002, decay = 0.024, gain = 0.36 },
-]
-
-[sound.jump]
-layer = [
-    { wave = "sine", freq = [130.0, 220.0], length = 0.12, attack = 0.004, decay = 0.05, gain = 0.35 },
-    { wave = "noise", freq = [600.0, 1600.0], length = 0.14, attack = 0.005, decay = 0.045, gain = 0.3 },
-]
-
-[sound.hurt]
-layer = [
-    { wave = "saw", freq = [190.0, 75.0], length = 0.22, attack = 0.002, decay = 0.08, gain = 0.45 },
-    { wave = "noise", freq = [1800.0, 450.0], length = 0.18, attack = 0.002, decay = 0.06, gain = 0.4 },
-]
-
-[sound.ui_open]
-layer = [
-    { wave = "sine", freq = [720.0, 960.0], length = 0.065, attack = 0.003, decay = 0.028, gain = 0.3 },
-    { wave = "sine", freq = [1080.0, 1320.0], delay = 0.024, length = 0.07, attack = 0.003, decay = 0.03, gain = 0.22 },
-]
-
-[sound.ui_close]
-layer = [
-    { wave = "sine", freq = [1020.0, 760.0], length = 0.06, attack = 0.002, decay = 0.024, gain = 0.28 },
-    { wave = "sine", freq = [760.0, 580.0], delay = 0.022, length = 0.065, attack = 0.002, decay = 0.026, gain = 0.2 },
-]
-
-[sound.ui_deny]
-layer = [
-    { wave = "sine", freq = [240.0, 175.0], length = 0.06, attack = 0.002, decay = 0.022, gain = 0.3 },
-    { wave = "sine", freq = [185.0, 135.0], delay = 0.048, length = 0.075, attack = 0.002, decay = 0.03, gain = 0.32 },
-]
-
-[sound.save_ok]
-layer = [
-    { wave = "sine", freq = [660.0, 665.0], length = 0.095, attack = 0.004, decay = 0.04, gain = 0.28 },
-    { wave = "sine", freq = [990.0, 1005.0], delay = 0.055, length = 0.14, attack = 0.004, decay = 0.058, gain = 0.3 },
-]
-
-[sound.step_soft]
-layer = [
-    { wave = "sine", freq = [75.0, 42.0], length = 0.06, attack = 0.004, decay = 0.02, gain = 0.16 },
-    { wave = "noise", freq = [640.0, 280.0], length = 0.12, attack = 0.006, decay = 0.035, gain = 0.48 },
-]
-
-[sound.land]
-layer = [
-    { wave = "sine", freq = [115.0, 44.0], length = 0.11, attack = 0.002, decay = 0.034, gain = 0.42 },
-    { wave = "noise", freq = [820.0, 260.0], length = 0.13, attack = 0.003, decay = 0.038, gain = 0.36 },
-]
-
-[sound.step_indoor]
-layer = [
-    { wave = "sine", freq = [190.0, 110.0], length = 0.07, attack = 0.002, decay = 0.02, gain = 0.22 },
-    { wave = "noise", freq = [750.0, 340.0], length = 0.08, attack = 0.002, decay = 0.02, gain = 0.26 },
-]
-
-[sound.step_wet]
-layer = [
-    { wave = "noise", freq = [2400.0, 900.0], length = 0.13, attack = 0.003, decay = 0.038, gain = 0.42 },
-    { wave = "noise", freq = [700.0, 350.0], length = 0.09, attack = 0.002, decay = 0.024, gain = 0.22 },
-]
-
-[sound.splash]
-layer = [
-    { wave = "noise", freq = [3200.0, 900.0], length = 0.28, attack = 0.015, decay = 0.09, gain = 0.45 },
-    { wave = "sine", freq = [340.0, 160.0], length = 0.14, attack = 0.006, decay = 0.05, gain = 0.18 },
-]
-
-[sound.climb]
-layer = [
-    { wave = "noise", freq = [1700.0, 700.0], length = 0.11, attack = 0.004, decay = 0.03, gain = 0.35 },
-]
-
-[sound.bird_a]
-layer = [
-    { wave = "sine", freq = [2550.0, 3850.0], length = 0.09, attack = 0.008, decay = 0.038, gain = 0.24 },
-    { wave = "sine", freq = [3800.0, 2750.0], delay = 0.082, length = 0.115, attack = 0.008, decay = 0.048, gain = 0.22 },
-    { wave = "sine", freq = [2950.0, 4200.0], delay = 0.195, length = 0.075, attack = 0.006, decay = 0.032, gain = 0.18 },
-]
-
-[sound.bird_b]
-layer = [
-    { wave = "sine", freq = [3100.0, 4450.0], length = 0.078, attack = 0.006, decay = 0.032, gain = 0.22 },
-    { wave = "sine", freq = [3350.0, 4700.0], delay = 0.088, length = 0.092, attack = 0.006, decay = 0.036, gain = 0.21 },
-    { wave = "sine", freq = [4650.0, 3550.0], delay = 0.18, length = 0.085, attack = 0.005, decay = 0.034, gain = 0.16 },
-]
-
-[sound.bird_c]
-layer = [
-    { wave = "sine", freq = [1750.0, 2150.0], length = 0.13, attack = 0.015, decay = 0.06, gain = 0.20 },
-    { wave = "sine", freq = [2080.0, 1620.0], delay = 0.145, length = 0.16, attack = 0.015, decay = 0.07, gain = 0.18 },
-]
-
-[sound.cricket]
-layer = [
-    { wave = "sine", freq = [4200.0, 4150.0], length = 0.052, attack = 0.004, decay = 0.022, gain = 0.17 },
-    { wave = "sine", freq = [4260.0, 4190.0], delay = 0.068, length = 0.054, attack = 0.004, decay = 0.022, gain = 0.16 },
-    { wave = "sine", freq = [4220.0, 4140.0], delay = 0.138, length = 0.058, attack = 0.004, decay = 0.024, gain = 0.15 },
-]
-
-[sound.owl]
-layer = [
-    { wave = "sine", freq = [395.0, 368.0], length = 0.24, attack = 0.045, decay = 0.14, gain = 0.20 },
-    { wave = "sine", freq = [360.0, 325.0], delay = 0.34, length = 0.36, attack = 0.055, decay = 0.19, gain = 0.22 },
-]
+[clip]
+click = { file = "ui_click", gain = 0.85 }
+ui_click = { file = "ui_click", gain = 0.85 }
+ui_tick = { file = "ui_hover", gain = 0.75 }
+ui_hover = { file = "ui_hover", gain = 0.75 }
+ui_open = { file = "ui_open", gain = 0.85 }
+ui_close = { file = "ui_close", gain = 0.85 }
+ui_deny = { file = "ui_deny", gain = 0.85 }
+ui_alert = { file = "ui_alert", gain = 0.9 }
+ui_quest = { file = "ui_quest", gain = 0.9 }
+save_ok = { file = "save_ok", gain = 0.9 }
+rank_up = { file = "rank_up", gain = 0.95 }
+shutter = { file = "shutter", gain = 0.85 }
+bin_crash = { file = "bin_crash", gain = 1.0 }
+bin_open = { file = "bin_open", gain = 0.85 }
+lid_clank = { file = "lid_clank", gain = 0.9 }
+rummage = { file = "rummage", gain = 0.8 }
+eat = { file = "eat_crunch", gain = 0.62 }
+eat_crunch = { file = "eat_crunch", gain = 0.85 }
+chew = { file = "chew", gain = 1.0 }
+drink = { file = "drink_lap", gain = 0.8 }
+drink_lap = { file = "drink_lap", gain = 0.8 }
+dig_earth = { file = "dig_earth", gain = 0.55 }
+sniff = { file = "sniff", gain = 0.8 }
+door_creak = { file = "door_creak", gain = 0.85 }
+cat_flap = { file = "cat_flap", gain = 0.8 }
+chatter = { file = "raccoon_chitter", gain = 0.85 }
+chitter = { file = "squirrel_chatter", gain = 0.85 }
+raccoon_chitter = { file = "raccoon_chitter", gain = 0.85 }
+squirrel_chatter = { file = "squirrel_chatter", gain = 0.85 }
+hiss = { file = "cat_hiss", gain = 0.9 }
+cat_hiss = { file = "cat_hiss", gain = 0.9 }
+cat_purr = { file = "cat_purr", gain = 0.7 }
+bark = { file = "bark", gain = 0.95 }
+growl = { file = "growl", gain = 0.9 }
+badger_grunt = { file = "growl", gain = 1.0 }
+swipe = { file = "swipe_hit", gain = 0.62 }
+swipe_hit = { file = "swipe_hit", gain = 0.62 }
+spray = { file = "skunk_spray", gain = 0.95 }
+skunk_spray = { file = "skunk_spray", gain = 0.95 }
+skunk_stomp = { file = "skunk_stomp", gain = 0.85 }
+step = { file = "step_asphalt", gain = 0.42 }
+step_asphalt = { file = "step_asphalt", gain = 0.42 }
+step_soft = { file = "step_grass", gain = 0.36 }
+step_grass = { file = "step_grass", gain = 0.36 }
+step_gravel = { file = "step_gravel", gain = 0.45 }
+step_wood = { file = "step_wood", gain = 0.75 }
+step_metal = { file = "step_metal", gain = 0.8 }
+step_snow = { file = "step_snow", gain = 0.7 }
+step_indoor = { file = "step_indoor", gain = 0.65 }
+step_wet = { file = "step_water", gain = 0.8 }
+step_water = { file = "step_water", gain = 0.8 }
+jump = { file = "jump", gain = 0.8 }
+land = { file = "land", gain = 0.9 }
+hurt = { file = "hurt", gain = 0.95 }
+splash = { file = "splash", gain = 0.9 }
+swim = { file = "swim", gain = 0.8 }
+climb = { file = "climb", gain = 0.75 }
+wing_flap = { file = "wing_flap", gain = 0.8 }
+stash = { file = "stash", gain = 0.85 }
+kingdom = { file = "kingdom", gain = 0.9 }
+rest = { file = "rest", gain = 0.8 }
+drop_item = { file = "drop_item", gain = 0.8 }
+heartbeat = { file = "heartbeat", gain = 0.52 }
+bird_a = { file = "bird_a", gain = 0.8 }
+bird_b = { file = "bird_b", gain = 0.8 }
+bird_c = { file = "bird_c", gain = 0.8 }
+pigeon = { file = "pigeon_coo", gain = 0.8 }
+pigeon_coo = { file = "pigeon_coo", gain = 0.8 }
+crow = { file = "crow_caw", gain = 0.85 }
+crow_caw = { file = "crow_caw", gain = 0.85 }
+cricket = { file = "cricket", gain = 0.7 }
+owl = { file = "owl", gain = 0.45 }
+fox_yip = { file = "fox_yip", gain = 0.9 }
+grunt = { file = "grunt", gain = 0.42 }
+meow = { file = "meow", gain = 0.85 }
+human_hey = { file = "human_hey", gain = 0.58 }
+whoosh = { file = "car_pass", gain = 0.9 }
+car_pass = { file = "car_pass", gain = 0.9 }
+car_horn = { file = "car_horn", gain = 0.95 }
+whoosh_wet = { file = "whoosh_wet", gain = 0.9 }
+thunder = { file = "thunder", gain = 1.0 }
+leaf_rustle = { file = "rustle", gain = 0.75 }
+rustle = { file = "rustle", gain = 0.75 }
+time_skip = { file = "time_skip", gain = 0.85 }
+sprint_whoosh = { file = "sprint_whoosh", gain = 0.8 }

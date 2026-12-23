@@ -33,6 +33,8 @@ struct Params {
     flown: Option<Flown>,
     #[serde(default)]
     crop_m: Option<f64>,
+    #[serde(default)]
+    answer_s: Option<u64>,
 }
 
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
@@ -59,7 +61,7 @@ fn ask(m: &Manifest, proj: &Proj, half: f64, p: Params, pixel_m: Option<f64>) ->
         bail!("{}: {} urls for {} bands", m.id, p.urls.len(), p.bands.len());
     }
     let ask = Ask { requests, rgb, bands: p.bands, pixel_m: pixel_m.unwrap_or(p.pixel_m), max_px: p.max_px, nodata: p.nodata, max_nodata_share: p.max_nodata_share, fill_nearest: p.fill_nearest, fill_max_m: p.fill_max_m, difference: p.difference, legend: p.legend };
-    with_flown(m, proj, window::fetch(m, proj, half, &ask)?, p.flown.as_ref())
+    with_flown(m, proj, window::fetch_with(m, proj, half, &ask, p.answer_s)?, p.flown.as_ref())
 }
 
 pub fn with_flown(m: &Manifest, proj: &Proj, got: Got, f: Option<&Flown>) -> Result<Got> {
@@ -67,4 +69,21 @@ pub fn with_flown(m: &Manifest, proj: &Proj, got: Got, f: Option<&Flown>) -> Res
         (Got::Raster(r, hit, note), Some(f)) => Got::Raster(r, hit, format!("{}; {note}", flown::read(m, f, proj)?)),
         (g, _) => g,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_wms_manifests_parse_params() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let ms = sources_core::manifest::load_all(&root.join("sources")).unwrap();
+        for m in ms.into_iter().filter(|m| m.adapter == "wms") {
+            let p: Params = serde_json::from_value(m.params.clone()).unwrap_or_else(|e| panic!("{} params: {e}", m.id));
+            assert!(matches!(p.format.as_str(), "rgb" | "tiff"), "{}: bad format {}", m.id, p.format);
+            assert!(!p.url.is_empty() || !p.urls.is_empty(), "{}: empty url/urls", m.id);
+        }
+    }
 }

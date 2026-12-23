@@ -244,15 +244,29 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
             .into_iter()
             .flat_map(|pc| {
                 let (kind, unit) = (pc.kind, pc.unit);
-                pc.poly.0.into_iter().map(move |q| Piece { kind: kind.clone(), poly: gx::mp(q), unit })
+                let clipped = gx::clean(gx::inter(&pc.poly, &floors[li]));
+                clipped.0.into_iter().map(move |q| Piece { kind: kind.clone(), poly: gx::mp(q), unit })
             })
             .filter(|pc| geom::area(&pc.poly) > 0.0)
             .collect();
-        merge_thin_slivers(&mut flat, (d.wall * 2.5).max(0.3));
+        merge_thin_slivers(&mut flat, (d.wall * 2.5).max(0.65), &floors[li]);
+        absorb_uncovered(&mut flat, &floors[li], 0.65);
         lvl.rooms = flat
             .into_iter()
-            .filter(|pc| !pc.poly.0.is_empty())
-            .map(|pc| Room { floor: d.floor_of(&pc.kind), kind: pc.kind, rings: gx::rings_of(&f.to_world(&pc.poly)), unit: pc.unit, filled_by: NAME.into() })
+            .flat_map(|pc| {
+                let (kind, floor_mat, unit) = (pc.kind.clone(), d.floor_of(&pc.kind), pc.unit);
+                let poly = gx::clean(gx::inter(&pc.poly, &floors[li]));
+                poly.0.into_iter().filter_map(move |q| {
+                    let mp = gx::mp(q);
+                    (!is_sliver_poly(&mp, 0.58) || geom::area(&mp) >= 0.4).then(|| Room {
+                        floor: floor_mat.clone(),
+                        kind: kind.clone(),
+                        rings: gx::rings_of(&f.to_world(&mp)),
+                        unit,
+                        filled_by: NAME.into(),
+                    })
+                })
+            })
             .filter(|r| !r.rings.is_empty())
             .collect();
         t.rooms += lvl.rooms.len();
@@ -262,59 +276,150 @@ fn plan_building(it: &mut Interior, b: &Building, f: &Frame, drive: Option<(Pt, 
     Ok(())
 }
 
-fn merge_thin_slivers(pieces: &mut Vec<Piece>, min_thick: f64) {
-    use geo::{Distance, Euclidean, Length};
+fn min_span(m: &MultiPolygon) -> f64 {
+    let mut best = f64::INFINITY;
+    for q in &m.0 {
+        let coords = &q.exterior().0;
+        if coords.len() < 3 {
+            continue;
+        }
+        let mut q_min = f64::INFINITY;
+        for w in coords.windows(2) {
+            let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+            let l = (dx * dx + dy * dy).sqrt();
+            if l <= 1e-6 {
+                continue;
+            }
+            let (nx, ny) = (-dy / l, dx / l);
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for p in coords {
+                let v = p.x * nx + p.y * ny;
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+            q_min = q_min.min(hi - lo);
+        }
+        best = best.min(q_min);
+    }
+    if best.is_finite() { best } else { 0.0 }
+}
+
+fn is_sliver_poly(m: &MultiPolygon, min_thick: f64) -> bool {
+    use geo::Length;
+    let a = geom::area(m);
+    if a <= 0.0 {
+        return true;
+    }
+    if min_span(m) < min_thick {
+        return true;
+    }
+    let per: f64 = m.0.iter().map(|q| geo::Euclidean.length(q.exterior())).sum();
+    per > 0.0 && (2.0 * a / per) < min_thick * 0.62
+}
+
+fn weld_piece(a: &MultiPolygon, b: &MultiPolygon, floor: &MultiPolygon) -> Option<MultiPolygon> {
+    let direct = gx::clean(gx::inter(&gx::union_all(&[a.clone(), b.clone()]), floor));
+    if direct.0.len() == 1 {
+        return Some(direct);
+    }
+    let bridged = gx::clean(gx::inter(&gx::close(&gx::union_all(&[a.clone(), b.clone()]), 0.04), floor));
+    (bridged.0.len() == 1).then_some(bridged)
+}
+
+fn merge_thin_slivers(pieces: &mut Vec<Piece>, min_thick: f64, floor: &MultiPolygon) {
+    use geo::{Distance, Euclidean};
     if pieces.len() < 2 {
         return;
     }
-    let is_sliver = |m: &MultiPolygon| -> bool {
-        let a = geom::area(m);
-        if a <= 0.0 {
-            return true;
-        }
-        let per: f64 = m.0.iter().map(|q| Euclidean.length(q.exterior())).sum();
-        per > 0.0 && (2.0 * a / per) < min_thick
-    };
     let mut bbs: Vec<[f64; 4]> = pieces.iter().map(|pc| geom::bbox(&pc.poly)).collect();
-    let mut slivers: Vec<bool> = pieces.iter().map(|pc| is_sliver(&pc.poly)).collect();
-    let tol = 0.05;
-    for i in 0..pieces.len() {
-        if !slivers[i] {
-            continue;
-        }
-        let u_i = pieces[i].unit;
-        let bi = bbs[i];
-        let best = (0..pieces.len())
-            .filter(|&j| {
-                j != i
-                    && !pieces[j].poly.0.is_empty()
-                    && !slivers[j]
-                    && bbs[j][2] + tol >= bi[0]
-                    && bi[2] + tol >= bbs[j][0]
-                    && bbs[j][3] + tol >= bi[1]
-                    && bi[3] + tol >= bbs[j][1]
-            })
-            .filter_map(|j| {
-                let dist = Euclidean.distance(&pieces[i].poly, &pieces[j].poly);
-                (dist <= tol).then_some((j, pieces[j].unit == u_i, dist))
-            })
-            .min_by(|a, b| b.1.cmp(&a.1).then(a.2.total_cmp(&b.2)))
-            .map(|x| x.0);
-        if let Some(j) = best {
-            let merged = gx::union_all(&[pieces[j].poly.clone(), pieces[i].poly.clone()]);
-            if merged.0.len() == 1 {
-                bbs[j] = geom::bbox(&merged);
-                slivers[j] = is_sliver(&merged);
-                pieces[j].poly = merged;
-                pieces[i].poly = MultiPolygon(vec![]);
-                slivers[i] = false;
+    let mut slivers: Vec<bool> = pieces.iter().map(|pc| is_sliver_poly(&pc.poly, min_thick)).collect();
+    let tol = 0.12;
+    loop {
+        let mut changed = false;
+        for i in 0..pieces.len() {
+            if !slivers[i] || pieces[i].poly.0.is_empty() {
                 continue;
             }
+            let u_i = pieces[i].unit;
+            let bi = bbs[i];
+            let mut candidates: Vec<(usize, bool, f64)> = (0..pieces.len())
+                .filter(|&j| {
+                    j != i
+                        && !pieces[j].poly.0.is_empty()
+                        && bbs[j][2] + tol >= bi[0]
+                        && bi[2] + tol >= bbs[j][0]
+                        && bbs[j][3] + tol >= bi[1]
+                        && bi[3] + tol >= bbs[j][1]
+                })
+                .filter_map(|j| {
+                    let dist = Euclidean.distance(&pieces[i].poly, &pieces[j].poly);
+                    (dist <= tol).then_some((j, pieces[j].unit == u_i && !slivers[j], dist))
+                })
+                .collect();
+            candidates.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.total_cmp(&b.2)));
+            for (j, _, _) in candidates {
+                if let Some(merged) = weld_piece(&pieces[j].poly, &pieces[i].poly, floor) {
+                    bbs[j] = geom::bbox(&merged);
+                    slivers[j] = is_sliver_poly(&merged, min_thick);
+                    pieces[j].poly = merged;
+                    pieces[i].poly = MultiPolygon(vec![]);
+                    slivers[i] = false;
+                    changed = true;
+                    break;
+                }
+            }
         }
-        pieces[i].poly = MultiPolygon(vec![]);
-        slivers[i] = false;
+        if !changed {
+            break;
+        }
+    }
+    for i in 0..pieces.len() {
+        if slivers[i] {
+            pieces[i].poly = MultiPolygon(vec![]);
+        }
     }
     pieces.retain(|pc| !pc.poly.0.is_empty());
+}
+
+fn absorb_uncovered(pieces: &mut Vec<Piece>, floor: &MultiPolygon, _min_thick: f64) {
+    use geo::{Distance, Euclidean};
+    let covered = gx::union_all(&pieces.iter().map(|pc| pc.poly.clone()).collect::<Vec<_>>());
+    let rem = gx::clean(gx::minus(floor, &covered));
+    for q in rem.0 {
+        let q_mp = gx::mp(q);
+        if geom::area(&q_mp) < 0.02 {
+            continue;
+        }
+        let mut best: Vec<(usize, f64)> = pieces
+            .iter()
+            .enumerate()
+            .filter_map(|(j, pc)| {
+                let d = Euclidean.distance(&q_mp, &pc.poly);
+                (d <= 0.35).then_some((j, d))
+            })
+            .collect();
+        best.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut merged_into = false;
+        for &(j, _) in &best {
+            if let Some(merged) = weld_piece(&pieces[j].poly, &q_mp, floor) {
+                pieces[j].poly = merged;
+                merged_into = true;
+                break;
+            }
+        }
+        if !merged_into {
+            if let Some(&(j, _)) = best.first() {
+                let combined = gx::clean(gx::inter(&gx::close(&gx::union_all(&[pieces[j].poly.clone(), q_mp.clone()]), 0.15), floor));
+                if combined.0.len() == 1 {
+                    pieces[j].poly = combined;
+                    merged_into = true;
+                }
+            }
+        }
+        if !merged_into && geom::area(&q_mp) >= 0.25 {
+            pieces.push(Piece { kind: "store".into(), poly: q_mp, unit: None });
+        }
+    }
 }
 
 fn garage_door_at(b: &Building) -> Option<(Pt, Pt)> {

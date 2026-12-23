@@ -1,0 +1,68 @@
+{
+ "id": "owl_ortho",
+ "name": "OWLv2 open-vocabulary detector (google/owlv2-base-patch16-ensemble), run on the orthophoto for yard objects and roof solar panels",
+ "license": "model weights Apache 2.0 (Google, Hugging Face hub); outputs derived from the orthophoto",
+ "notes": [
+  "OWLv2 inference over 960 px orthophoto tiles (96 px overlap, 0.18 m native) with per-class calibrated thresholds, metric size bounds, NMS, and FLAIR building-gate filtering for rooftop solar panels. Roof shapes are predicted by the compact OBB-aligned RoofNet model in roof_imagery."
+ ],
+ "role": "raster",
+ "adapter": "model",
+ "priority": 0,
+ "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "input": "ortho",
+  "input_bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "planes": [
+   {
+    "source": "land_cover_flair",
+    "band": "class",
+    "range": [0.0, 1.0],
+    "presence": true
+   }
+  ],
+  "script": "tools/owl_detect.py",
+  "model": {
+   "hub_id": "google/owlv2-base-patch16-ensemble",
+   "threshold": 0.2,
+   "nms_iou": 0.4,
+   "native_m": 0.18,
+   "tile": 960,
+   "overlap": 96,
+   "building_only_classes": [5],
+   "groups": [
+    {
+     "band": "class",
+     "queries": [
+      [1, "a swimming pool", 0.22, 2.0, 22.0],
+      [2, "a circular trampoline from above", 0.18, 1.5, 6.5],
+      [3, "a small roofed shed", 0.25, 1.5, 8.0],
+      [4, "a timber terrace deck", 0.14, 2.0, 16.0],
+      [5, "photovoltaic solar panel array", 0.2, 1.5, 22.0]
+     ]
+    }
+   ]
+  },
+  "packages": [
+   ["torch", "torch"],
+   ["transformers", "transformers"],
+   ["numpy", "numpy"],
+   ["scipy", "scipy"]
+  ],
+  "bands": [
+   {
+    "name": "class",
+    "classes": ["none", "pool", "trampoline", "shed", "deck", "solar_panel"]
+   }
+  ],
+  "python": "python"
+ }
+}

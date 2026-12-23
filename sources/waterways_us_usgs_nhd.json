@@ -24,10 +24,10 @@
   40.049,
   -83.018
  ],
- "tile_zoom": 15,
+ "tile_zoom": 0,
  "params": {
   "protocol": "wfs",
-  "url": "https://hydro.nationalmap.gov/arcgis/rest/services/NHDPlus_HR/MapServer/3/query?where=ftype%20IN%20(460,336,428)&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,gnis_name,ftype,fcode&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "url": "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/NHDPlus_High_Resolution_9March2023_view/FeatureServer/0/query?where=ftype%20IN%20(460,336,428)&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=gnis_name,ftype,fcode&f=geojson&resultOffset={start}&resultRecordCount={count}",
   "page": 1000,
   "max_pages": 5,
   "axis": "lonlat"

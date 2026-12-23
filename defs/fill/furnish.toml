@@ -51,8 +51,8 @@ why = "GAM56"
 [[row]]
 name = "wardrobe"
 emit = "furniture"
-anchor = "room_opposite"
-at = { clear = 0.9 }
+anchor = "room_wall"
+at = { clear = 0.9, opposite = 1.0 }
 when = { kind = ["bedroom"] }
 reach = 0.3
 probe = 1.0
@@ -102,15 +102,51 @@ why = "GAM63"
 [[row]]
 name = "tv"
 emit = "furniture"
-anchor = "room_opposite"
-at = { clear = 0.9 }
+anchor = "room_wall"
+at = { clear = 0.9, opposite = 1.0 }
 when = { kind = ["living"] }
 reach = 0.3
 probe = 1.0
 min_samples = 10
-size = [1.2, 0.4, 0.6]
-offset = 0.2
+size = [1.35, 0.42, 0.68]
+offset = 0.22
 default = [{ value = 1.0, source = "US EIA Residential Energy Consumption Survey 2020 (televisions): nearly every home has one; one a living room" }]
+why = "GAM56"
+[[row]]
+name = "armchair"
+emit = "furniture"
+anchor = "room_wall"
+with = "sofa"
+beside = [1.55, 0.55]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.88, 0.86, 0.86]
+default = [{ value = 0.85, source = "Neufert 4th ed. living rooms: lounge seating group with armchair beside sofa" }]
+why = "GAM56"
+[[row]]
+name = "floor_lamp"
+emit = "furniture"
+anchor = "room_wall"
+with = "sofa"
+beside = [-1.32, -0.05]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.38, 0.38, 1.65]
+default = [{ value = 0.85, source = "Neufert 4th ed. living rooms: standing reading lamp beside the seating group" }]
+why = "GAM56"
+[[row]]
+name = "bookshelf"
+emit = "furniture"
+anchor = "room_wall"
+with = "tv"
+beside = [1.35, 0.0]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.0, 0.34, 1.95]
+default = [{ value = 0.80, source = "Neufert 4th ed. living rooms: bookcase storage along the media wall" }]
 why = "GAM56"
 
 [[row]]
@@ -130,12 +166,12 @@ name = "chair"
 emit = "furniture"
 anchor = "room_centre"
 with = "dining_table"
-beside = [0.0, 0.7]
+beside = [-0.42, 0.7]
 yaw = "face"
 reach = 0.3
 probe = 1.0
 min_samples = 10
-size = [0.45, 0.45, 0.9]
+size = [0.46, 0.46, 0.9]
 default = [{ value = 1.0, source = "Neufert 4th ed. dining: 0.6 m of table edge and a 0.45 m chair per diner" }]
 why = "GAM56 GAM63"
 [[row]]
@@ -143,11 +179,36 @@ name = "chair"
 emit = "furniture"
 anchor = "room_centre"
 with = "dining_table"
-beside = [0.0, -0.7]
+beside = [0.42, 0.7]
+yaw = "face"
 reach = 0.3
 probe = 1.0
 min_samples = 10
-size = [0.45, 0.45, 0.9]
+size = [0.46, 0.46, 0.9]
+default = [{ value = 1.0, source = "Neufert 4th ed. dining: 0.6 m of table edge and a 0.45 m chair per diner" }]
+why = "GAM56 GAM63"
+[[row]]
+name = "chair"
+emit = "furniture"
+anchor = "room_centre"
+with = "dining_table"
+beside = [-0.42, -0.7]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.46, 0.46, 0.9]
+default = [{ value = 1.0, source = "Neufert 4th ed. dining: 0.6 m of table edge and a 0.45 m chair per diner" }]
+why = "GAM56 GAM63"
+[[row]]
+name = "chair"
+emit = "furniture"
+anchor = "room_centre"
+with = "dining_table"
+beside = [0.42, -0.7]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.46, 0.46, 0.9]
 default = [{ value = 1.0, source = "Neufert 4th ed. dining: 0.6 m of table edge and a 0.45 m chair per diner" }]
 why = "GAM56 GAM63"
 
@@ -213,6 +274,67 @@ min_samples = 10
 size = [1.8, 0.9, 0.9]
 default = [{ value = 1.0, source = "NKBA Kitchen Planning Guidelines 2012, guidelines 6-7: an island where 42 in work aisles remain; every kitchen that fits one gets one (no share measured)" }]
 why = "GAM58"
+[[row]]
+name = "pantry"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9, opposite = 1.0 }
+when = { kind = ["kitchen"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.9, 0.55, 2.0]
+offset = 0.32
+default = [{ value = 0.85, source = "Residential kitchen larder and dry-food pantry storage cabinet prevalence" }]
+why = "GAM57 GAM60"
+[[row]]
+name = "kitchen_bin"
+emit = "furniture"
+anchor = "room_wall"
+with = "kitchen_counter"
+beside = [0.95, 0.45]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.35, 0.35, 0.65]
+default = [{ value = 0.9, source = "Residential kitchen waste bin beside preparation counter" }]
+why = "GAM57"
+[[row]]
+name = "pet_bowl"
+emit = "furniture"
+anchor = "room_wall"
+with = "kitchen_counter"
+beside = [-0.95, 0.55]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.22, 0.22, 0.08]
+default = [{ value = 0.45, source = "Household pet food and water bowl placed on kitchen floor" }]
+why = "GAM57"
+[[row]]
+name = "kitchen_bin"
+emit = "furniture"
+anchor = "room_wall"
+with = "kitchen_counter_short"
+beside = [0.85, 0.45]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.35, 0.35, 0.65]
+default = [{ value = 0.9, source = "Residential kitchen waste bin beside compact counter" }]
+why = "GAM57"
+[[row]]
+name = "pet_bowl"
+emit = "furniture"
+anchor = "room_wall"
+with = "kitchen_counter_short"
+beside = [-0.85, 0.55]
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [0.22, 0.22, 0.08]
+default = [{ value = 0.45, source = "Household pet food and water bowl in compact kitchen" }]
+why = "GAM57"
 
 [[row]]
 name = "toilet"
@@ -242,8 +364,8 @@ why = "GAM59 GAM60"
 [[row]]
 name = "bathtub"
 emit = "furniture"
-anchor = "room_opposite"
-at = { clear = 0.9, large = 4.4 }
+anchor = "room_wall"
+at = { clear = 0.9, large = 4.4, opposite = 1.0 }
 when = { kind = ["bathroom"], large = ["yes"] }
 reach = 0.3
 probe = 1.0
@@ -255,8 +377,8 @@ why = "GAM59"
 [[row]]
 name = "shower"
 emit = "furniture"
-anchor = "room_opposite"
-at = { clear = 0.9, large = 4.4 }
+anchor = "room_wall"
+at = { clear = 0.9, large = 4.4, opposite = 1.0 }
 when = { kind = ["bathroom"], large = ["no"] }
 reach = 0.3
 probe = 1.0
@@ -304,6 +426,31 @@ size = [1.2, 0.6, 0.71]
 default = [{ value = 1.0, source = "DfE Building Bulletin 103 (2014): 1.8-2.1 m2 a pupil in a general classroom; BS EN 1729-1:2015 size 6 desk 0.71 m high" }]
 why = "GAM33"
 [[row]]
+name = "chair"
+emit = "furniture"
+anchor = "room_grid"
+with = "school_desk"
+beside = [0.0, -0.55]
+reach = 0.2
+probe = 1.0
+min_samples = 10
+size = [0.44, 0.44, 0.82]
+default = [{ value = 1.0, source = "BS EN 1729-1:2015 classroom pupil chair paired with school desk" }]
+why = "GAM33"
+[[row]]
+name = "bookshelf"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9, opposite = 1.0 }
+when = { kind = ["classroom"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.8, 0.36, 1.95]
+offset = 0.22
+default = [{ value = 1.0, source = "DfE Building Bulletin 103 (2014): classroom wall bookcase storage" }]
+why = "GAM33"
+[[row]]
 name = "desk"
 emit = "furniture"
 anchor = "room_wall"
@@ -322,19 +469,96 @@ name = "shop_shelf"
 emit = "furniture"
 anchor = "room_wall"
 at = { clear = 0.9 }
-when = { kind = ["shop"], category = ["!restaurant", "!fast_food", "!cafe", "!bar", "!fast_food_restaurant", "!casual_eatery"] }
+when = { kind = ["shop"], category = ["!restaurant", "!fast_food", "!cafe", "!bar", "!pub", "!fast_food_restaurant", "!casual_eatery", "!hardware", "!doityourself", "!books", "!bookshop", "!library", "!bank"] }
 reach = 0.3
 probe = 1.0
 min_samples = 10
 size = [2.0, 0.5, 2.0]
-offset = 0.25
+offset = 0.3
 default = [{ value = 1.0, source = "Neufert 4th ed. shops: wall shelving 0.3-0.6 m deep along the selling floor" }]
+why = "GAM31"
+[[row]]
+name = "shop_shelf"
+emit = "furniture"
+anchor = "room_grid"
+at = { dx = 2.6, dy = 2.1, margin = 1.2, clear = 0.9 }
+when = { kind = ["shop"], category = ["supermarket", "convenience", "grocery", "greengrocer", "department_store", "pharmacy"] }
+reach = 0.4
+probe = 1.0
+min_samples = 10
+size = [2.2, 0.65, 2.0]
+attrs = { stock = "shop_stock" }
+default = [{ value = 1.0, source = "Supermarket and grocery gondola shelving aisles" }]
+why = "GAM31"
+[[row]]
+name = "fridge"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["shop"], category = ["supermarket", "convenience", "grocery", "greengrocer", "bakery", "ice_cream"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [2.0, 0.7, 2.0]
+offset = 0.4
+attrs = { stock = "fridge" }
+default = [{ value = 1.0, source = "Food retail refrigerated display wall" }]
+why = "GAM31"
+[[row]]
+name = "shop_shelf"
+emit = "furniture"
+anchor = "room_grid"
+at = { dx = 2.5, dy = 2.1, margin = 1.1, clear = 0.9 }
+when = { kind = ["shop"], category = ["pet", "pet_store", "pet_shop", "veterinary"] }
+reach = 0.4
+probe = 1.0
+min_samples = 10
+size = [2.0, 0.55, 1.95]
+attrs = { stock = "pet_food" }
+default = [{ value = 1.0, source = "Pet shop retail supply shelving aisles" }]
+why = "GAM31"
+[[row]]
+name = "shelving"
+emit = "furniture"
+anchor = "room_grid"
+at = { dx = 3.2, dy = 2.3, margin = 1.2, clear = 0.9 }
+when = { kind = ["shop"], category = ["hardware", "doityourself", "trade", "garden_centre", "building_materials"] }
+reach = 0.4
+probe = 1.0
+min_samples = 10
+size = [2.4, 0.75, 2.2]
+attrs = { stock = "stored_feed" }
+default = [{ value = 1.0, source = "Hardware and DIY store heavy-duty aisle racking" }]
+why = "GAM31"
+[[row]]
+name = "bookshelf"
+emit = "furniture"
+anchor = "room_grid"
+at = { dx = 2.6, dy = 1.9, margin = 1.1, clear = 0.9 }
+when = { kind = ["shop"], category = ["books", "bookshop", "library", "stationery"] }
+reach = 0.4
+probe = 1.0
+min_samples = 10
+size = [2.2, 0.4, 2.0]
+default = [{ value = 1.0, source = "Bookshop and library display bookcase rows" }]
+why = "GAM31"
+[[row]]
+name = "desk"
+emit = "furniture"
+anchor = "room_grid"
+at = { dx = 2.8, dy = 2.2, margin = 1.2, clear = 0.9 }
+when = { kind = ["shop"], category = ["bank", "insurance", "estate_agent"] }
+reach = 0.4
+probe = 1.0
+min_samples = 10
+size = [1.4, 0.8, 0.75]
+default = [{ value = 1.0, source = "Retail banking and service advisor desks" }]
 why = "GAM31"
 [[row]]
 name = "shop_counter"
 emit = "furniture"
-anchor = "room_opposite"
-at = { clear = 0.9 }
+anchor = "room_wall"
+at = { clear = 0.9, opposite = 1.0 }
 when = { kind = ["shop"] }
 reach = 0.3
 probe = 1.0
@@ -344,11 +568,37 @@ offset = 0.9
 default = [{ value = 1.0, source = "Neufert 4th ed. shops: a counter with the till, the cashier's 0.6 m behind it" }]
 why = "GAM31"
 [[row]]
+name = "pet_bowl"
+emit = "furniture"
+anchor = "room_wall"
+with = "shop_counter"
+beside = [0.95, 0.55]
+when = { kind = ["shop"], category = ["pet", "pet_store", "pet_shop", "veterinary"] }
+reach = 0.2
+probe = 1.0
+min_samples = 10
+size = [0.22, 0.22, 0.08]
+default = [{ value = 1.0, source = "Pet shop floor sample bowl beside service counter" }]
+why = "GAM31"
+[[row]]
+name = "shop_counter"
+emit = "furniture"
+anchor = "room_wall"
+with = "shop_counter"
+beside = [2.4, 0.0]
+when = { kind = ["shop"], category = ["supermarket", "grocery", "department_store"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.8, 0.7, 0.95]
+default = [{ value = 1.0, source = "Supermarket parallel checkout lane counter" }]
+why = "GAM31"
+[[row]]
 name = "table"
 emit = "furniture"
 anchor = "room_grid"
 at = { dx = 2.0, dy = 2.0, margin = 1.0, clear = 0.9 }
-when = { kind = ["shop"], category = ["restaurant", "fast_food", "cafe", "bar", "fast_food_restaurant", "casual_eatery"] }
+when = { kind = ["shop"], category = ["restaurant", "fast_food", "cafe", "bar", "pub", "bakery", "ice_cream", "fast_food_restaurant", "casual_eatery"] }
 reach = 0.3
 probe = 1.0
 min_samples = 10
@@ -356,17 +606,81 @@ size = [0.8, 0.8, 0.75]
 default = [{ value = 1.0, source = "Neufert 4th ed. restaurants: 1.6-2.0 m2 a seat, tables for four on about a 2 m grid" }]
 why = "GAM31"
 [[row]]
+name = "chair"
+emit = "furniture"
+anchor = "room_grid"
+with = "table"
+beside = [-0.68, 0.0]
+reach = 0.2
+probe = 1.0
+min_samples = 10
+size = [0.44, 0.44, 0.86]
+default = [{ value = 1.0, source = "Restaurant dining chair beside seating table" }]
+why = "GAM31"
+[[row]]
+name = "chair"
+emit = "furniture"
+anchor = "room_grid"
+with = "table"
+beside = [0.68, 0.0]
+reach = 0.2
+probe = 1.0
+min_samples = 10
+size = [0.44, 0.44, 0.86]
+default = [{ value = 1.0, source = "Restaurant dining chair opposite side of seating table" }]
+why = "GAM31"
+[[row]]
 name = "kitchen_counter"
 emit = "furniture"
 anchor = "room_wall"
 at = { clear = 0.9 }
-when = { kind = ["store"], unit = ["no"], category = ["restaurant", "fast_food", "cafe", "fast_food_restaurant", "casual_eatery"] }
+when = { kind = ["store"], unit = ["no"], category = ["restaurant", "fast_food", "cafe", "bar", "pub", "bakery", "fast_food_restaurant", "casual_eatery"] }
 reach = 0.3
 probe = 1.0
 min_samples = 10
 size = [2.4, 0.7, 0.9]
-offset = 0.35
+offset = 0.38
 default = [{ value = 1.0, source = "FDA Food Code 2022 4-301.12: a food establishment has a handwashing and preparation sink in its kitchen" }]
+why = "GAM32"
+[[row]]
+name = "cooker"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9, opposite = 1.0 }
+when = { kind = ["store"], unit = ["no"], category = ["restaurant", "fast_food", "cafe", "bar", "pub", "bakery", "fast_food_restaurant", "casual_eatery"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [1.2, 0.75, 0.9]
+offset = 0.4
+default = [{ value = 1.0, source = "Commercial restaurant back-of-house cooking range" }]
+why = "GAM32"
+[[row]]
+name = "fridge"
+emit = "furniture"
+anchor = "room_corner"
+at = { clear = 0.9 }
+when = { kind = ["store"], unit = ["no"], category = ["restaurant", "fast_food", "cafe", "bar", "pub", "bakery", "fast_food_restaurant", "casual_eatery"] }
+reach = 0.4
+probe = 1.0
+min_samples = 10
+size = [0.85, 0.75, 2.0]
+offset = 0.65
+attrs = { stock = "restaurant" }
+default = [{ value = 1.0, source = "Commercial kitchen upright refrigerator" }]
+why = "GAM32"
+[[row]]
+name = "shelving"
+emit = "furniture"
+anchor = "room_wall"
+at = { clear = 0.9 }
+when = { kind = ["store"], unit = ["no"], category = ["pet", "pet_store", "pet_shop", "hardware", "doityourself", "supermarket", "convenience", "grocery"] }
+reach = 0.3
+probe = 1.0
+min_samples = 10
+size = [2.0, 0.55, 2.0]
+offset = 0.32
+default = [{ value = 1.0, source = "Commercial back-of-house stockroom shelving" }]
 why = "GAM32"
 
 [[row]]
@@ -385,8 +699,8 @@ why = "GAM35"
 [[row]]
 name = "shelving"
 emit = "furniture"
-anchor = "room_opposite"
-at = { clear = 0.9 }
+anchor = "room_wall"
+at = { clear = 0.9, opposite = 1.0 }
 when = { kind = ["garage"] }
 reach = 0.3
 probe = 1.0

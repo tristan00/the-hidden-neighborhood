@@ -147,12 +147,42 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     let pd = path::pd()?;
     let kerbs: std::collections::BTreeSet<usize> =
         c.layer.homes.iter().filter(|h| h.unit == 0).filter_map(|h| path::nearest(&w, h.kerb, pd.snap)).filter(|k| g.lot[*k] == 0).collect();
-    let spawn = kerbs
+    let mut spawn_pool: Vec<usize> = kerbs
         .iter()
         .copied()
         .filter(|k| Some(parts[*k]) == main && clear_spot(&w, *k))
+        .collect();
+    if spawn_pool.is_empty() {
+        let step = (g.f.len() / 256).max(1);
+        for k in (0..g.f.len()).step_by(step) {
+            if Some(parts[k]) == main && clear_spot(&w, k) {
+                spawn_pool.push(k);
+            }
+        }
+    }
+    let half = c.map.meta.half_size;
+    let margin = if half >= 120.0 { half - 35.0 } else { half - 8.0 };
+    let spawn = spawn_pool
+        .into_iter()
         .map(|k| (g.f.centre(k), k))
-        .min_by(|a, b| a.0[0].hypot(a.0[1]).total_cmp(&b.0[0].hypot(b.0[1])).then(a.1.cmp(&b.1)))
+        .max_by(|(pa, ka), (pb, kb)| {
+            let score = |p: [f64; 2]| -> f64 {
+                let r = p[0].hypot(p[1]);
+                let band = if (40.0..=80.0).contains(&r) {
+                    35.0
+                } else if (25.0..=95.0).contains(&r) {
+                    18.0 - (r - 60.0).abs() * 0.25
+                } else {
+                    -(r - 60.0).abs() * 0.5
+                };
+                let edge_pen = if p[0].abs() > margin || p[1].abs() > margin { -45.0 } else { 0.0 };
+                let cover = c.map.trees.iter().any(|t| (t.p[0] - p[0]).hypot(t.p[1] - p[1]) <= 10.0)
+                    || c.map.shrubs.iter().any(|sh| sh.rings.first().and_then(|ring| ring.first()).is_some_and(|&q| (q[0] - p[0]).hypot(q[1] - p[1]) <= 10.0));
+                let near_dens = c.layer.dens.iter().filter(|dn| (dn.p[0] - p[0]).hypot(dn.p[1] - p[1]) <= 65.0).take(4).count() as f64;
+                band + edge_pen + if cover { 16.0 } else { 0.0 } + near_dens * 8.0
+            };
+            score(*pa).total_cmp(&score(*pb)).then(kb.cmp(ka))
+        })
         .map(|x| x.0)
         .unwrap_or([0.0, 0.0]);
     let clothing = schedule::clothing(&schedule::sd()?, cal.sunset - cal.sunrise).to_string();

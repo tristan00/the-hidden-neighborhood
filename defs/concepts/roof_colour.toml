@@ -1,7 +1,7 @@
 image = "ortho"
 inset = 0.5
 vegetation = ["tree", "vegetation"]
-keep = [0.15, 0.85]
+keep = [0.08, 0.72]
 min_pixels = 10
 pavement = ["paved", "concrete", "driveway", "sidewalk", "cycleway", "parking"]
 pavement_stride = 7

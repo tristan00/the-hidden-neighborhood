@@ -1,0 +1,32 @@
+{
+ "id": "buildings_jp_gsi_wakayama",
+ "name": "GSI building footprints 2023 (30和歌山県), CGISJ ArcGIS rehost",
+ "license": "CC BY 4.0 compatible (Conservation GIS Consortium Japan; source: GSI)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   33.4,
+   135.0,
+   34.4,
+   136.0
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  33.87985,
+  135.15367
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/vtIFKqGmW1wohBxY/arcgis/rest/services/%E5%BB%BA%E7%AF%89%E7%89%A92023_30%E5%92%8C%E6%AD%8C%E5%B1%B1%E7%9C%8C/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules_from": "buildings_jp_gsi_tokyo"
+}

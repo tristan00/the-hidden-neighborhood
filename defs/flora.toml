@@ -1,4 +1,4 @@
-forms = ["round", "conical", "columnar", "vase", "spreading", "weeping", "palm"]
+forms = ["round", "conical", "columnar", "vase", "spreading", "weeping", "palm", "eucalyptus"]
 
 [cultivar]
 columnar = ["fastigiat", "columnar", "pyramidal", "stricta", "erecta", "italica", "upright"]
@@ -72,7 +72,7 @@ Sophora = { leaf = "broadleaved", cycle = "deciduous", form = "round" }
 Sorbus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }
 Styphnolobium = { leaf = "broadleaved", cycle = "deciduous", form = "round" }
 Syringa = { leaf = "broadleaved", cycle = "deciduous", form = "round" }
-Tilia = { leaf = "broadleaved", cycle = "deciduous", form = "conical" }
+Tilia = { leaf = "broadleaved", cycle = "deciduous", form = "round" }
 Ulmus = { leaf = "broadleaved", cycle = "deciduous", form = "vase" }
 Zelkova = { leaf = "broadleaved", cycle = "deciduous", form = "vase" }
 Ilex = { leaf = "broadleaved", form = "conical" }
@@ -82,7 +82,7 @@ Quercus = { leaf = "broadleaved", form = "round" }
 Acacia = { leaf = "broadleaved", cycle = "evergreen", form = "spreading" }
 Arbutus = { leaf = "broadleaved", cycle = "evergreen", form = "round" }
 Ceratonia = { leaf = "broadleaved", cycle = "evergreen", form = "round" }
-Eucalyptus = { leaf = "broadleaved", cycle = "evergreen", form = "round" }
+Eucalyptus = { leaf = "broadleaved", cycle = "evergreen", form = "eucalyptus" }
 Ficus = { leaf = "broadleaved", cycle = "evergreen", form = "spreading" }
 Laurus = { leaf = "broadleaved", cycle = "evergreen", form = "round" }
 Ligustrum = { leaf = "broadleaved", cycle = "evergreen", form = "round" }

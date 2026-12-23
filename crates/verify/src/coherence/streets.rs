@@ -58,11 +58,13 @@ fn markings(s: &Scene, d: &Def) -> Check {
     let mut k = Check::new("markings on the carriageway", format!("hard: any sample more than {} m off a street's carriageway", st.marking_slack));
     let ground: Vec<_> = s.map.streets.iter().zip(&s.strips).filter(|(t, _)| !t.bridge).map(|(_, m)| geo::Buffer::buffer(m, st.marking_slack)).collect();
     let slack = gx::union_all(&ground);
-    for (i, m) in s.map.markings.iter().enumerate() {
+    let bay_ok = gx::union_all(&[slack.clone(), geo::Buffer::buffer(&s.road_surf, st.marking_slack)]);
+    for (i, m) in s.map.markings.iter().enumerate().filter(|(_, m)| !matches!(m.kind.as_str(), "pitch_line" | "stall" | "tactile")) {
         let l = pts(&m.line);
         let len = gx::length(&l);
         let n = (len / c.sample).ceil().max(1.0) as usize;
-        let off = (0..=n).filter(|j| !slack.contains(&geo::Point(gx::along(&l, len * *j as f64 / n as f64).0))).count();
+        let area = if m.kind == "parking" { &bay_ok } else { &slack };
+        let off = (0..=n).filter(|j| !area.contains(&geo::Point(gx::along(&l, len * *j as f64 / n as f64).0))).count();
         k.tested += 1;
         if off > 0 {
             k.failed.push(format!("{} marking {i} ({}) leaves the carriageway at {off} of {} samples", m.kind, m.color, n + 1));

@@ -1,0 +1,38 @@
+{
+ "id": "ortho_ca_nb",
+ "name": "GeoNB Provincial Orthophoto Imagery (New Brunswick)",
+ "license": "Open Government Licence - New Brunswick",
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   44.5,
+   -69.1,
+   48.1,
+   -63.7
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  46.11254,
+  -64.85404
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://geonb.snb.ca/arcgis/rest/services/GeoNB_Basemap_Imagery/MapServer/export?bbox={minx},{miny},{maxx},{maxy}&bboxSR=3857&imageSR=3857&size={width},{height}&format=png&f=image",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.3,
+  "max_px": 2048,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

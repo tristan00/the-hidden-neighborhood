@@ -1,0 +1,46 @@
+{
+ "id": "playground_sg_nparks",
+ "name": "NParks Play and Fitness Equipment (Singapore)",
+ "license": "Singapore Open Data Licence (National Parks Board / data.gov.sg)",
+ "notes": [
+  "NParks Play and Fitness Equipment point locations across Singapore parks (NParks_Play_and_Fitness_Equipment/FeatureServer/0)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   1.15,
+   103.6,
+   1.48,
+   104.1
+  ]
+ ],
+ "countries": [
+  "SGP"
+ ],
+ "sample": [
+  1.31429,
+  103.86054
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/XqaKEQIgV03geG0E/arcgis/rest/services/NParks_Play_and_Fitness_Equipment/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ObjectId,GLOBALID&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ObjectId": "*"
+   },
+   "kind": "playground_equipment",
+   "geom": "point",
+   "attrs": {
+    "register_id": "GLOBALID"
+   }
+  }
+ ]
+}

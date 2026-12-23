@@ -1,0 +1,38 @@
+{
+ "id": "signals_ca_toronto",
+ "name": "City of Toronto Traffic Signals",
+ "license": "Open Government Licence - Toronto",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   43.58,
+   -79.64,
+   43.86,
+   -79.11
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  43.68058,
+  -79.41323
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.toronto.ca/arcgis/rest/services/cot_geospatial2/MapServer/9/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "traffic_signals",
+   "geom": "point"
+  }
+ ]
+}

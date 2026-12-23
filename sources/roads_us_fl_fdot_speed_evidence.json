@@ -1,0 +1,63 @@
+{
+ "id": "roads_us_fl_fdot_speed_evidence",
+ "name": "FDOT Roadway Characteristics Inventory maximum speed limits (Florida, evidence)",
+ "license": "Public domain (Florida Department of Transportation, Open Data)",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   24.4,
+   -87.64,
+   31.01,
+   -79.97
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  28.345,
+  -82.697
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/O1JpcwDW8sjYuddV/arcgis/rest/services/Maximum_Speed_Limit_TDA/FeatureServer/0/query?where=SPEED%3E0&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=FID,SPEED,ROADWAY&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SPEED": "*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "maxspeed": "SPEED"
+   },
+   "set": {
+    "_unit": " mph"
+   },
+   "derive": {
+    "maxspeed": [
+     "+",
+     "maxspeed",
+     "_unit"
+    ]
+   },
+   "words": {
+    "_unit": [
+     [
+      null,
+      [
+       ""
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

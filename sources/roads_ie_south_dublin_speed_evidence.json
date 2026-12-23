@@ -1,0 +1,76 @@
+{
+ "id": "roads_ie_south_dublin_speed_evidence",
+ "name": "South Dublin County Council special speed limit bye-laws (evidence)",
+ "license": "CC BY 4.0 (South Dublin County Council)",
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   53.22,
+   -6.55,
+   53.37,
+   -6.26
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "sample": [
+  53.331,
+  -6.359
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/PxbTDTskGHCe4sv6/arcgis/rest/services/Special_Speed_Limit_Bye_Laws_2026_WFL1/FeatureServer/0/query?where=Speed_Limit_2026%20IS%20NOT%20NULL&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ENG_NAMED_STREET,Speed_Limit_2026&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Speed_Limit_2026": "*"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "maxspeed": "Speed_Limit_2026",
+    "name": "ENG_NAMED_STREET"
+   },
+   "codes": {
+    "maxspeed": [
+     [
+      "30|30km",
+      "30"
+     ],
+     [
+      "50km",
+      "50"
+     ],
+     [
+      "60km",
+      "60"
+     ],
+     [
+      "80km",
+      "80"
+     ],
+     [
+      "100km",
+      "100"
+     ],
+     [
+      "120km",
+      "120"
+     ],
+     [
+      "30km Periodic|Default Speed Limit",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

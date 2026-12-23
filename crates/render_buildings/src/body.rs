@@ -1,13 +1,19 @@
+use crate::occlude::Neighbours;
 use crate::openings::{self, Place};
 use crate::roof::Planes;
 use crate::structure::{self, Kind};
-use crate::wall::{self, Hole, Ring};
+use crate::wall::{self, Hole, Occlusion, Ring};
 use crate::{look, Defs};
+use map::gx;
 use map::layers::Opening;
 use render_kit::plane::{grow, inside, open_ring, polygons, signed_area, triangulate};
 use render_kit::{Builder, Paint, Pt, P3};
 
 pub struct Body<'a> {
+    pub bi: usize,
+    pub part: Option<usize>,
+    pub ground: f64,
+    pub neighbours: Option<&'a Neighbours>,
     pub rings: &'a [Vec<Pt>],
     pub base: f64,
     pub eave: f64,
@@ -31,15 +37,21 @@ pub struct Body<'a> {
     pub anchor: Pt,
 }
 
-fn ring_walls(b: &mut Builder, r: &Ring, holes: &[Hole], kind: Kind, d: &Defs) {
+fn ring_walls(b: &mut Builder, r: &Ring, holes: &[Hole], occ: Option<&Occlusion>, kind: Kind, d: &Defs) {
     match kind {
-        Kind::Walled => wall::draw(b, r, holes),
-        Kind::Open => structure::posts(b, r, &d.walls.structure),
+        Kind::Walled => wall::draw(b, r, holes, occ),
+        Kind::Open => structure::posts(b, r, &d.walls.structure, occ),
         Kind::Glass => {
-            wall::draw(b, r, holes);
-            structure::bars(b, r, &d.walls.structure);
+            wall::draw(b, r, holes, occ);
+            structure::bars(b, r, &d.walls.structure, occ);
         }
-        Kind::Decks(n) => structure::decks(b, r, &d.walls.structure, n, r.wall),
+        Kind::Decks(n) => structure::decks(b, r, &d.walls.structure, n, r.wall, occ),
+    }
+}
+
+fn emit_ledge(b: &mut Builder, occ: Option<&Occlusion>, a: Pt, c: Pt, out: Pt, width: f64, z0: f64, z1: f64, paint: &Paint) {
+    for (sa, sc) in wall::unoccluded_spans(occ, a, c, out, z0, z1) {
+        b.bar(sa, sc, width, z0, z1, paint);
     }
 }
 
@@ -67,145 +79,108 @@ pub fn key(role: &str, material: &str) -> String {
 }
 
 pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
-    let base_wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
-    let p = body.anchor;
-    let h0 = ((p[0] * 12.9898 + p[1] * 78.233).sin() * 43758.5453).fract().abs();
-    let h1 = ((p[0] * 39.3468 + p[1] * 11.1353).sin() * 24634.6345).fract().abs();
-    let h2 = ((p[0] * 91.731 + p[1] * 53.417).sin() * 19283.7465).fract().abs();
-    let unstated_wall = matches!(body.wall_material, "" | "unknown") && body.wall_colour.len() < 3;
-    let (wall_c, wall_key_override) = if body.wall_colour.len() >= 3 {
-        (base_wall_c, None)
-    } else if unstated_wall {
-        const PALETTE: &[([u8; 3], Option<&str>)] = &[
-            ([214, 206, 190], Some("wall/plaster")),
-            ([198, 188, 170], Some("wall/plaster")),
-            ([210, 186, 150], Some("wall/plaster")),
-            ([168, 108, 86], Some("wall/brick")),
-            ([154, 96, 78], Some("wall/brick")),
-            ([188, 166, 146], Some("wall/plaster")),
-            ([182, 182, 176], Some("wall/plaster")),
-            ([222, 218, 208], Some("wall/plaster")),
-            ([176, 134, 106], Some("wall/brick")),
-        ];
-        let idx = (h2 * PALETTE.len() as f64) as usize % PALETTE.len();
-        let (base, mat) = PALETTE[idx];
-        let val = 0.94 + 0.12 * h0;
-        let warm = 0.04 * (h1 - 0.5);
-        let c = [
-            (base[0] as f64 * (val + warm)).clamp(0.0, 255.0).round() as u8,
-            (base[1] as f64 * val).clamp(0.0, 255.0).round() as u8,
-            (base[2] as f64 * (val - warm)).clamp(0.0, 255.0).round() as u8,
-        ];
-        (c, mat)
-    } else if body.wall_material == "metal" {
-        const METAL_PALETTE: &[[u8; 3]] = &[
-            [156, 162, 168],
-            [118, 126, 134],
-            [138, 144, 146],
-            [92, 98, 106],
-            [148, 152, 144],
-            [126, 136, 146],
-            [162, 156, 146],
-            [106, 114, 112],
-        ];
-        let base = METAL_PALETTE[(h2 * METAL_PALETTE.len() as f64) as usize % METAL_PALETTE.len()];
-        let val = 0.93 + 0.14 * h0;
-        let warm = 0.04 * (h1 - 0.5);
-        let c = [
-            (base[0] as f64 * (val + warm)).clamp(0.0, 255.0).round() as u8,
-            (base[1] as f64 * val).clamp(0.0, 255.0).round() as u8,
-            (base[2] as f64 * (val - warm)).clamp(0.0, 255.0).round() as u8,
-        ];
-        (c, None)
-    } else {
-        let val = 0.90 + 0.18 * h0;
-        let warm = 0.09 * (h1 - 0.35);
-        let c = [
-            (base_wall_c[0] as f64 * (val + warm)).clamp(0.0, 255.0).round() as u8,
-            (base_wall_c[1] as f64 * val).clamp(0.0, 255.0).round() as u8,
-            (base_wall_c[2] as f64 * (val - warm)).clamp(0.0, 255.0).round() as u8,
-        ];
-        (c, None)
-    };
+    let _ = body.anchor;
+    let wall_c = look(body.wall_colour, &d.walls.colour, body.wall_material);
     let s = &d.walls.structure;
     let glasshouse = body.structure == Kind::Glass;
     let clear = Paint::new("glass/clear", d.openings.glass);
-    let mut wall_key = wall_key_override.map(str::to_string).unwrap_or_else(|| key("wall", body.wall_material));
+    let mut wall_key = key("wall", body.wall_material);
     if d.walls.finishes.iter().any(|f| *f == format!("{}/{}", body.wall_material, body.finish)) {
         wall_key = format!("{wall_key}/{}", body.finish);
     }
     let wall = if glasshouse { clear.clone() } else { Paint::new(&wall_key, wall_c).worn(body.wear, body.base + body.foot) };
     let glass = if body.inside { clear.clone() } else { Paint::new("glass", d.interior.wall) };
-    let plinth_c = if unstated_wall {
-        [
-            (wall_c[0] as f64 * 0.72).clamp(0.0, 255.0).round() as u8,
-            (wall_c[1] as f64 * 0.73).clamp(0.0, 255.0).round() as u8,
-            (wall_c[2] as f64 * 0.75).clamp(0.0, 255.0).round() as u8,
-        ]
+    let plinth_c = look(&[], &d.walls.plinth, body.wall_material);
+    let plinth = if glasshouse {
+        Paint::new("wall/brick", s.dwarf_colour)
+    } else if wall_key.starts_with("wall/brick") || wall_key.starts_with("wall/stone") {
+        Paint::new(&wall_key, render_kit::scale(plinth_c, 0.96)).worn(body.wear, body.base + body.foot)
     } else {
-        look(&[], &d.walls.plinth, body.wall_material)
+        Paint::new("plinth", plinth_c).worn(body.wear, body.base + body.foot)
     };
-    let plinth = if glasshouse { Paint::new("wall/brick", s.dwarf_colour) } else { Paint::new("plinth", plinth_c) };
     let rise = body.ridge - body.eave;
     let form = d.roofs.form(body.roof).filter(|f| f.kind != "flat" && rise > 0.0);
-    let (roof_key, roof_c) = if body.roof_colour.len() >= 3 {
-        (key("roof", body.roof_material), look(body.roof_colour, &d.roofs.colour, body.roof_material))
-    } else if !matches!(body.roof_material, "" | "unknown") {
-        let rbase = look(&[], &d.roofs.colour, body.roof_material);
-        let rv = 0.86 + 0.24 * h0;
-        let rwarm = 0.04 * (h1 - 0.5);
-        let rc = [
-            (rbase[0] as f64 * (rv + rwarm)).clamp(0.0, 255.0).round() as u8,
-            (rbase[1] as f64 * rv).clamp(0.0, 255.0).round() as u8,
-            (rbase[2] as f64 * (rv - rwarm)).clamp(0.0, 255.0).round() as u8,
-        ];
-        (key("roof", body.roof_material), rc)
-    } else if form.is_some() {
-        const PITCHED_ROOFS: &[(&str, [u8; 3])] = &[
-            ("roof/tile", [148, 76, 54]),
-            ("roof/tile", [132, 68, 48]),
-            ("roof/slate", [68, 72, 78]),
-            ("roof/slate", [80, 82, 86]),
-            ("roof/tile", [112, 72, 58]),
-            ("roof/slate", [58, 62, 68]),
-        ];
-        let ridx = ((h1 * 3.7 + h2 * 5.3).fract() * PITCHED_ROOFS.len() as f64) as usize % PITCHED_ROOFS.len();
-        let (rmat, rbase) = PITCHED_ROOFS[ridx];
-        let rv = 0.92 + 0.16 * h0;
-        let rc = [
-            (rbase[0] as f64 * rv).clamp(0.0, 255.0).round() as u8,
-            (rbase[1] as f64 * rv).clamp(0.0, 255.0).round() as u8,
-            (rbase[2] as f64 * rv).clamp(0.0, 255.0).round() as u8,
-        ];
-        (rmat.to_string(), rc)
-    } else {
-        (key("roof", body.roof_material), look(body.roof_colour, &d.roofs.colour, body.roof_material))
-    };
+    let roof_key = key("roof", body.roof_material);
+    let roof_c = look(body.roof_colour, &d.roofs.colour, body.roof_material);
     let roof = if glasshouse { clear.clone() } else { Paint::new(&roof_key, roof_c).along(body.roof_dir) };
     let index = |r: &Vec<Pt>| body.rings.iter().position(|x| std::ptr::eq(x, r)).unwrap_or(0);
     let (z0, floor) = (body.base + body.foot, body.base + if glasshouse { body.floor.max(s.dwarf) } else { body.floor });
+    let occ = body.neighbours.map(|n| Occlusion {
+        bi: body.bi,
+        part: body.part,
+        eave: body.eave,
+        ground: body.ground,
+        neighbours: n,
+    });
+    let visible_ops: Vec<&Opening> = ops
+        .iter()
+        .copied()
+        .filter(|o| {
+            let Some(nb) = body.neighbours else { return true };
+            let Some(ring) = body.rings.get(o.ring) else { return true };
+            let r = open_ring(ring);
+            if o.edge >= r.len() {
+                return true;
+            }
+            let (a, c) = (r[o.edge], r[(o.edge + 1) % r.len()]);
+            let l = ((c[0] - a[0]).powi(2) + (c[1] - a[1]).powi(2)).sqrt();
+            if l <= 1e-4 {
+                return true;
+            }
+            let ax = [(c[0] - a[0]) / l, (c[1] - a[1]) / l];
+            let s = out_sign(body.rings, o.ring);
+            let out = [ax[1] * s, -ax[0] * s];
+            let p = [a[0] + ax[0] * o.along, a[1] + ax[1] * o.along];
+            let wz = body.ground + body.base + o.sill + o.height * 0.5;
+            !nb.is_occluded_at(body.bi, body.part, body.ground + body.eave, p, out, wz)
+        })
+        .collect();
     let holes = |k: usize| -> Vec<Hole> {
         let s = starts(open_ring(&body.rings[k]));
-        ops.iter()
+        visible_ops
+            .iter()
             .filter(|o| o.ring == k && o.edge + 1 < s.len())
             .map(|o| {
                 let c = s[o.edge] + o.along;
-                Hole { s0: c - o.width / 2.0, s1: c + o.width / 2.0, z0: body.base + o.sill, z1: body.base + o.sill + o.height, reveal: o.reveal }
+                let max_z1 = (body.eave - 0.15).max(body.base + o.sill + 0.25);
+                let z1 = (body.base + o.sill + o.height).min(max_z1);
+                Hole { s0: c - o.width / 2.0, s1: c + o.width / 2.0, z0: body.base + o.sill, z1, reveal: o.reveal }
             })
             .collect()
     };
-    let faces = if glasshouse { None } else { crate::faces::Faces::of(body.faces, body.base) };
+    let faces = if glasshouse || form.is_none() { None } else { crate::faces::Faces::of(body.faces, body.base, body.eave, body.ridge, body.rings) };
     if let Some(f) = &faces {
         let tol = d.roofs.faces.seek;
-        f.draw(b, d.roofs.faces.step, tol, &roof);
-        for (k, ring) in body.rings.iter().enumerate() {
-            let top = |p: Pt| f.top(p, tol);
-            let r = Ring { pts: open_ring(ring), out_sign: out_sign(body.rings, k), foot: z0, floor, top: &top, wall: &wall, plinth: &plinth };
-            if body.piers {
-                structure::piers(b, &r, &d.walls.structure, &plinth);
+        let fascia = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.86));
+        let ridge = Paint::new("trim", render_kit::scale(roof_c, 0.82));
+        f.draw(b, body.rings, d.roofs.faces.step, tol, d.roofs.thickness * 0.85, &roof, &fascia, &ridge);
+        if !body.inside {
+            let attic_ceil = Paint::new("inner_wall", d.interior.wall);
+            for poly in polygons(body.rings) {
+                let min_z = poly
+                    .iter()
+                    .flat_map(|r| open_ring(r))
+                    .map(|p| f.top(*p, tol))
+                    .fold(f64::INFINITY, f64::min)
+                    .min(body.eave);
+                let ceil_z = min_z - 0.16;
+                let (pts, tris) = triangulate(&poly);
+                for tri in tris.chunks(3) {
+                    let (p0, p1, p2) = (pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]);
+                    b.tri([p0[0], p0[1], ceil_z], [p2[0], p2[1], ceil_z], [p1[0], p1[1], ceil_z], &attic_ceil);
+                }
             }
-            ring_walls(b, &Ring { foot: if body.piers { floor } else { z0 }, ..r }, &holes(k), body.structure, d);
-            f.gables(b, open_ring(ring), tol, &wall);
+        }
+        for (k, ring) in body.rings.iter().enumerate() {
+            let seek = tol.max(0.35);
+            let top = |p: Pt| f.top(p, seek);
+            let sgn = out_sign(body.rings, k);
+            let bent_pts = f.bent(open_ring(ring), tol);
+            let r = Ring { pts: &bent_pts, out_sign: sgn, foot: z0, floor, top: &top, wall: &wall, plinth: &plinth };
+            if body.piers {
+                structure::piers(b, &r, &d.walls.structure, &plinth, occ.as_ref());
+            }
+            ring_walls(b, &Ring { foot: if body.piers { floor } else { z0 }, ..r }, &holes(k), occ.as_ref(), body.structure, d);
         }
     }
     for poly in polygons(body.rings).into_iter().filter(|_| faces.is_none()) {
@@ -214,32 +189,76 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
                 let k = index(ring);
                 let r = Ring { pts: open_ring(ring), out_sign: out_sign(body.rings, k), foot: z0, floor, top: &|_| body.eave, wall: &wall, plinth: &plinth };
                 if body.piers {
-                    structure::piers(b, &r, &d.walls.structure, &plinth);
-                    ring_walls(b, &Ring { foot: floor, ..r }, &holes(k), body.structure, d);
+                    structure::piers(b, &r, &d.walls.structure, &plinth, occ.as_ref());
+                    ring_walls(b, &Ring { foot: floor, ..r }, &holes(k), occ.as_ref(), body.structure, d);
                     continue;
                 }
-                ring_walls(b, &r, &holes(k), body.structure, d);
+                ring_walls(b, &r, &holes(k), occ.as_ref(), body.structure, d);
             }
             if let Kind::Decks(n) = body.structure {
                 let deck = Paint::new("floor/concrete", s.deck_colour);
+                let soffit = Paint::new("concrete", render_kit::scale(s.deck_colour, 0.72));
+                let (pts, tris) = triangulate(&poly);
                 for k in 1..n {
                     let z = floor + (body.eave - floor) * k as f64 / n as f64;
                     b.cap(&poly, &|_| z, &deck);
+                    for tri in tris.chunks(3) {
+                        let (p0, p1, p2) = (pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]);
+                        b.tri([p0[0], p0[1], z - 0.14], [p2[0], p2[1], z - 0.14], [p1[0], p1[1], z - 0.14], &soffit);
+                    }
+                }
+                for tri in tris.chunks(3) {
+                    let (p0, p1, p2) = (pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]);
+                    b.tri([p0[0], p0[1], body.eave - 0.14], [p2[0], p2[1], body.eave - 0.14], [p1[0], p1[1], body.eave - 0.14], &soffit);
                 }
             }
-            b.cap(&poly, &|_| body.eave, &roof);
-            if body.structure == Kind::Walled && !glasshouse {
+            if body.base > 0.0 {
+                let under = Paint::new("trim", render_kit::scale(wall_c, 0.78));
+                let (pts, tris) = triangulate(&poly);
+                for tri in tris.chunks(3) {
+                    let (p0, p1, p2) = (pts[tri[0] as usize], pts[tri[1] as usize], pts[tri[2] as usize]);
+                    b.tri([p0[0], p0[1], z0], [p2[0], p2[1], z0], [p1[0], p1[1], z0], &under);
+                }
+            }
+            if let Some(nb) = body.neighbours.filter(|_| body.part.is_some()) {
+                let roof_z = body.ground + body.eave;
+                let owned_poly: Vec<Vec<Pt>> = poly.iter().map(|r| r.to_vec()).collect();
+                let mut rem = gx::poly_of(&owned_poly);
+                for v in nb.part_volumes(body.bi) {
+                    if v.part == body.part {
+                        continue;
+                    }
+                    let covers_roof = (v.base <= roof_z + 0.02 && v.eave > roof_z + 0.02)
+                        || ((v.eave - roof_z).abs() <= 0.02 && v.part < body.part);
+                    if covers_roof {
+                        rem = gx::minus(&rem, &gx::poly_of(&v.rings));
+                    }
+                }
+                let rem_rings = gx::rings_of(&rem);
+                for cap_poly in polygons(&rem_rings) {
+                    b.cap(&cap_poly, &|_| body.eave, &roof);
+                }
+            } else {
+                b.cap(&poly, &|_| body.eave, &roof);
+            }
+            if body.structure == Kind::Walled && !glasshouse && body.eave > floor + 0.3 {
                 let tall = (body.eave - floor) > 4.2;
                 let para_h = if tall { 0.34 } else { 0.18 };
                 let coping = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.92));
                 let outer = open_ring(poly[0]);
+                let s_out = out_sign(body.rings, index(poly[0]));
                 for i in 0..outer.len() {
                     let (a, c) = (outer[i], outer[(i + 1) % outer.len()]);
-                    if (c[0] - a[0]).hypot(c[1] - a[1]) > 0.05 {
-                        b.bar(a, c, 0.20, body.eave - 0.04, body.eave + para_h - 0.07, &wall);
-                        b.bar(a, c, 0.28, body.eave + para_h - 0.07, body.eave + para_h, &coping);
+                    let elen = (c[0] - a[0]).hypot(c[1] - a[1]);
+                    if elen > 0.05 {
+                        let ax = [(c[0] - a[0]) / elen, (c[1] - a[1]) / elen];
+                        let out = [ax[1] * s_out, -ax[0] * s_out];
+                        for (sa, sc) in wall::unoccluded_spans(occ.as_ref(), a, c, out, body.eave - 0.02, body.eave - 0.01) {
+                            b.bar(sa, sc, 0.20, body.eave - 0.04, body.eave + para_h - 0.07, &wall);
+                            b.bar(sa, sc, 0.28, body.eave + para_h - 0.07, body.eave + para_h, &coping);
+                        }
                         if !body.piers && floor > z0 + 0.15 && floor < body.eave - 0.8 {
-                            b.bar(a, c, 0.09, floor - 0.06, floor + 0.04, &coping);
+                            emit_ledge(b, occ.as_ref(), a, c, out, 0.09, floor - 0.06, floor + 0.04, &coping);
                         }
                     }
                 }
@@ -291,9 +310,9 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             }
         }
         if body.overhang > 0.0 {
-            let t = d.roofs.thickness;
-            let fascia = Paint::new("trim", d.openings.sill.colour);
-            let soffit = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.72));
+            let t = d.roofs.thickness * 0.78;
+            let fascia = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.86));
+            let soffit = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.56));
             for [a, c, e] in &pieces {
                 b.tri(at(*a, -t), at(*e, -t), at(*c, -t), &soffit);
             }
@@ -306,13 +325,30 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
         for (k, pts) in &walls {
             let r = Ring { pts, out_sign: out_sign(body.rings, *k), foot: z0, floor, top: &z, wall: &wall, plinth: &plinth };
             if body.piers {
-                structure::piers(b, &r, &d.walls.structure, &plinth);
+                structure::piers(b, &r, &d.walls.structure, &plinth, occ.as_ref());
             }
             let r = Ring { foot: if body.piers { floor } else { z0 }, ..r };
-            ring_walls(b, &r, &holes(*k), body.structure, d);
+            ring_walls(b, &r, &holes(*k), occ.as_ref(), body.structure, d);
+        }
+        if body.structure == Kind::Walled && !glasshouse && !body.piers && floor > z0 + 0.18 && floor < body.eave - 0.8 {
+            let ledge = Paint::new("trim", render_kit::scale(d.openings.sill.colour, 0.84));
+            let outer = open_ring(poly[0]);
+            let s_out = out_sign(body.rings, index(poly[0]));
+            for i in 0..outer.len() {
+                if visible_ops.iter().any(|o| o.ring == 0 && o.edge == i && o.sill < floor + 0.08) {
+                    continue;
+                }
+                let (a, c) = (outer[i], outer[(i + 1) % outer.len()]);
+                let elen = (c[0] - a[0]).hypot(c[1] - a[1]);
+                if elen > 0.05 {
+                    let ax = [(c[0] - a[0]) / elen, (c[1] - a[1]) / elen];
+                    let out = [ax[1] * s_out, -ax[0] * s_out];
+                    emit_ledge(b, occ.as_ref(), a, c, out, 0.08, floor - 0.05, floor + 0.03, &ledge);
+                }
+            }
         }
     }
-    for o in ops {
+    for o in visible_ops {
         let r = open_ring(&body.rings[o.ring.min(body.rings.len() - 1)]);
         if o.edge >= r.len() {
             continue;
@@ -323,8 +359,40 @@ pub fn draw(b: &mut Builder, body: &Body, ops: &[&Opening], d: &Defs) {
             continue;
         }
         let ax = [(c[0] - a[0]) / l, (c[1] - a[1]) / l];
+        let p0 = [a[0] + ax[0] * (o.along - o.width * 0.5).max(0.0), a[1] + ax[1] * (o.along - o.width * 0.5).max(0.0)];
+        let p1 = [a[0] + ax[0] * (o.along + o.width * 0.5).min(l), a[1] + ax[1] * (o.along + o.width * 0.5).min(l)];
+        let wall_top = if let Some(f) = &faces {
+            let tol = d.roofs.faces.seek;
+            f.top(p0, tol).min(f.top(p1, tol))
+        } else if let Some(form) = form {
+            let slopes: Vec<bool> = body.rings[1..].iter().map(|_| true).collect();
+            let poly: Vec<&Vec<Pt>> = body.rings.iter().collect();
+            let planes = Planes::of(body.roof_dir, form, &poly, &slopes, d.roofs.plane_tolerance);
+            let rise = (body.ridge - body.eave).max(0.0);
+            if rise > 0.0 {
+                let top = body.rings.iter().flat_map(|rg| open_ring(rg)).map(|pt| planes.share(*pt)).fold(f64::NEG_INFINITY, f64::max).max(1e-6);
+                let z0 = body.eave + rise * planes.share(p0) / top;
+                let z1 = body.eave + rise * planes.share(p1) / top;
+                z0.min(z1)
+            } else {
+                body.eave
+            }
+        } else {
+            body.eave
+        };
+        let max_top = wall_top - 0.15;
+        if body.base + o.sill >= max_top {
+            continue;
+        }
+        let mut clamped = (*o).clone();
+        if body.base + clamped.sill + clamped.height > max_top {
+            clamped.height = (max_top - body.base - clamped.sill).max(0.0);
+            if clamped.height < 0.25 {
+                continue;
+            }
+        }
         let s = out_sign(body.rings, o.ring);
         let place = Place { a, ax, out: [ax[1] * s, -ax[0] * s], base: body.base, wall: wall_c, glass: glass.clone() };
-        openings::draw(b, o, &place, d);
+        openings::draw(b, &clamped, &place, d);
     }
 }

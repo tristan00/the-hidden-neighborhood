@@ -1,0 +1,64 @@
+{
+ "id": "census_ca_statcan_2021",
+ "name": "Statistics Canada 2021 Census Age by Dissemination Area",
+ "license": "Statistics Canada Open Licence",
+ "role": "evidence",
+ "adapter": "join",
+ "priority": 0,
+ "coverage": [
+  [
+   41.6,
+   -141.1,
+   83.2,
+   -52.6
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  43.68058,
+  -79.41323
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "joins": "census_ca_statcan_2021_da",
+  "key_attr": "area_id",
+  "key": {
+   "form": "text"
+  },
+  "table": {
+   "protocol": "arcgis",
+   "url": "https://services.arcgis.com/wjcPoefzjpzCgffS/arcgis/rest/services/Canadian_Age_and_Gender_2021/FeatureServer/3",
+   "key_field": "DAUID",
+   "batch": 50,
+   "quoted": true,
+   "page": 500,
+   "max_pages": 10
+  },
+  "combine": "first"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "census_area",
+   "geom": "row",
+   "attrs": {
+    "population": "Total_Total_Age",
+    "persons_0_4": "Total_0_to_4_years",
+    "persons_5_9": "Total_5_to_9_years",
+    "persons_10_14": "Total_10_to_14_years",
+    "persons_15_19": "Total_15_to_19_years",
+    "persons_65_plus": "Total_65_years_and_over"
+   },
+   "words": {
+    "population": "@count",
+    "persons_0_4": "@count",
+    "persons_5_9": "@count",
+    "persons_10_14": "@count",
+    "persons_15_19": "@count",
+    "persons_65_plus": "@count"
+   }
+  }
+ ]
+}

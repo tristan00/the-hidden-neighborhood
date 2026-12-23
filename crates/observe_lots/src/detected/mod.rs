@@ -4,7 +4,6 @@ mod lidar;
 mod since;
 
 use map::gx::{self, P};
-use map::schema::Prop;
 use observe::world::World;
 use anyhow::{bail, Result};
 use geo::{Area, BooleanOps, BoundingRect, Contains, Intersects, MultiPolygon};
@@ -18,6 +17,11 @@ enum Detector {
     Colour(imagery::Colour),
     Class(imagery::Class),
     Raised(lidar::Raised),
+    RaisedBed(imagery::RaisedBed),
+}
+
+pub(crate) fn is_dwelling_bld(class: Option<&str>, house_class: &str) -> bool {
+    class.is_none_or(|c| c == house_class || !matches!(c, "commercial" | "industrial" | "civic" | "outbuilding"))
 }
 
 #[derive(Deserialize)]
@@ -95,7 +99,7 @@ pub(crate) fn rect(s: &Shape) -> MultiPolygon {
     gx::mp(gx::poly(vec![q(-1.0, -1.0), q(1.0, -1.0), q(1.0, 1.0), q(-1.0, 1.0), q(-1.0, -1.0)]))
 }
 
-fn share_in(a: &MultiPolygon, b: &MultiPolygon) -> f64 {
+pub(super) fn share_in(a: &MultiPolygon, b: &MultiPolygon) -> f64 {
     let aa = a.unsigned_area();
     if aa <= 0.0 || !a.bounding_rect().zip(b.bounding_rect()).is_some_and(|(x, y)| x.intersects(&y)) {
         return 0.0;
@@ -114,6 +118,7 @@ pub fn run(w: &mut World) -> Result<()> {
             Detector::Colour(c) => (format!("{} by colour in the {}", c.kind, c.raster), imagery::colour(w, c)),
             Detector::Class(c) => (format!("{} by the {} class {}", c.kind, c.layer, c.class), imagery::class(w, c)),
             Detector::Raised(c) => (format!("{} by shape in the lidar's heights", c.kind), lidar::raised(w, c)),
+            Detector::RaisedBed(c) => (format!("{} by dark rectangular bed contrast in the {}", c.kind, c.raster), imagery::raised_bed(w, c)),
         })
         .collect();
     let mut all: Vec<Found> = vec![];
@@ -160,8 +165,6 @@ pub fn run(w: &mut World) -> Result<()> {
 
 fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
     let bd: observe_buildings::building::Def = w.def("building")?;
-    let rd: observe_buildings::roof::Def = w.def("roof")?;
-    let (learnt, _) = observe_buildings::roof::learnt_shapes(&w.bld, &rd);
     let mut by: BTreeMap<String, usize> = BTreeMap::new();
     for f in kept {
         let lot = w.lots.iter().position(|l| l.poly.contains(&geo::Point(f.c)));
@@ -170,7 +173,7 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
             *w.lots[l].rec.facts.entry(f.kind.clone()).or_insert_with(|| "0".into()) = (w.lots[l].rec.facts.get(&f.kind).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0) + 1).to_string();
         }
         let measured = !f.attrs.contains_key("seen_in");
-        w.map.yard_objects.push(map::schema::YardObject {
+        w.area.yard_objects.push(map::schema::YardObject {
             kind: f.kind.clone(),
             rings: gx::rings_of(&f.outline),
             height: f.height,
@@ -183,33 +186,69 @@ fn write(w: &mut World, d: &Def, kept: Vec<Found>) -> Result<()> {
             since: f.attrs.get("since").cloned().unwrap_or_default(),
         });
         match d.emit[&f.kind].as_str() {
-            "surface" => w.surface(&f.kind, &f.outline, lot, false, &f.source),
+            "surface" => {
+                let dup_patio = f.kind == "patio"
+                    && w.area
+                        .surfaces
+                        .iter()
+                        .filter(|s| s.kind == "patio")
+                        .any(|s| share_in(&f.outline, &gx::poly_of(&s.rings)) >= 0.5);
+                if !dup_patio {
+                    w.surface(&f.kind, &f.outline, lot, &f.source);
+                }
+            }
             "prop" => {
                 let pt = geo::Point(f.c);
-                if w.bld.iter().any(|b| b.poly.contains(&pt)) || (f.kind != "car" && w.net.carriage.contains(&pt)) {
+                let near_lamp = f.kind != "car"
+                    && w.facts
+                        .get("street_lamp")
+                        .iter()
+                        .chain(w.facts.get("power_pole"))
+                        .filter_map(|c| c.point())
+                        .any(|p| gx::dist(p, f.c) <= 1.5);
+                if w.bld.iter().any(|b| b.poly.contains(&pt)) || (f.kind != "car" && w.net.carriage.contains(&pt)) || near_lamp {
                     continue;
                 }
                 let mut attrs = f.attrs.clone();
                 let s = shape_of(&f);
                 attrs.insert("length".into(), format!("{:.1}", 2.0 * s.0));
                 attrs.insert("width".into(), format!("{:.1}", 2.0 * s.1));
-                w.map.props.push(Prop { kind: f.kind.clone(), p: gx::round_pt(f.c), yaw: f.u.x.atan2(f.u.y), height: f.height, text: String::new(), source: f.source.clone(), inferred: false, attrs, filled_by: String::new() });
+                if f.kind == "car" && f.attrs.get("curbside").is_some_and(|v| v == "yes") {
+                    if let Some((street_idx, _)) = w
+                        .net
+                        .edges
+                        .iter()
+                        .filter(|e| !e.bridge && !w.area.streets[e.street].context)
+                        .filter_map(|e| {
+                            let d = gx::dist(f.c, gx::line_closest(f.c, &e.pts).0);
+                            let reach = e.hw[0].unwrap_or(0.0).max(e.hw[1].unwrap_or(0.0)) + 2.5;
+                            (d <= reach).then_some((e.street, d))
+                        })
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                    {
+                        let st = &mut w.area.streets[street_idx];
+                        if st.parking_regime.is_none() {
+                            st.parking_regime = Some("parallel_unmarked".into());
+                            st.attr_sources.insert("parking_regime".into(), f.source.clone());
+                        }
+                    }
+                }
+                w.area.props.push(map::area::ObservedProp {
+                    kind: f.kind.clone(),
+                    p: gx::round_pt(f.c),
+                    yaw: Some(f.u.x.atan2(f.u.y)),
+                    height: Some(f.height),
+                    text: None,
+                    source: f.source.clone(),
+                    attrs,
+                });
             }
             "building" => {
                 let mut attrs = BTreeMap::new();
                 attrs.insert("type".into(), serde_json::json!(f.kind));
                 attrs.insert("height".into(), serde_json::json!(f.height));
                 let c = map::claims::Claim { source: f.source.clone(), unit: "detected".into(), fid: format!("{}_{:.0}_{:.0}", f.kind, f.c.x, f.c.y), kind: "building".into(), geom: map::claims::Geom::Area(f.outline.clone()), attrs, priority: 0, attrs_only: false };
-                let Some(mut b) = observe_buildings::building::make(w, &bd, c) else { continue };
-                let half_short = gx::obb(&b.poly).map(|(.., h)| h).unwrap_or(0.0);
-                b.b.roof = observe_buildings::roof::guess_shape(&rd, &learnt, &b.b.class, half_short);
-                b.b.roof_material = observe_buildings::roof::material_for(&rd, &b.b.class, &b.b.roof);
-                b.b.inferred.extend(["roof".to_string(), "roof_material".to_string()]);
-                if map::claims::matches(Some(&b.b.roof), &rd.sloped) {
-                    let rise = observe_buildings::roof::guess_height(&rd, half_short).min(f.height * 0.5);
-                    b.b.eave = b.b.ridge - rise;
-                    b.b.inferred.push("roof_height".into());
-                }
+                let Some(b) = observe_buildings::building::make(w, &bd, c) else { continue };
                 let i = w.bld.len();
                 w.bld.push(b);
                 if let Some(l) = lot {

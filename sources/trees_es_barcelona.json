@@ -1,0 +1,46 @@
+{
+ "id": "trees_es_barcelona",
+ "name": "Barcelona Street Trees Arbolado BCN (Spain)",
+ "license": "CC BY 4.0 (Ajuntament de Barcelona)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   41.34,
+   2.08,
+   41.47,
+   2.23
+  ]
+ ],
+ "countries": [
+  "ESP"
+ ],
+ "sample": [
+  41.42005,
+  2.17777
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/YFraetVkEAF1lMag/arcgis/rest/services/Arbolado_BCN/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=codi,nom_cientific,nom_castella,data_plantacio&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "codi": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "nom_cientific",
+    "common": "nom_castella",
+    "start_date": "data_plantacio",
+    "register_id": "codi"
+   }
+  }
+ ]
+}

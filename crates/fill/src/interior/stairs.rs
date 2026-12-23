@@ -72,19 +72,17 @@ fn fit(region: &MultiPolygon, dz: f64, d: &Def, step: f64, pass: f64) -> Option<
                     if !inside(&rect(ctr, u, l, wid)) {
                         continue;
                     }
-                    for dir in [-1.0, 1.0] {
-                        let du = gx::mul(u, dir);
-                        let back = gx::sub(ctr, gx::mul(du, l / 2.0));
-                        if !turn {
-                            let from = gx::add(back, gx::mul(du, w));
-                            return Some((pt(from), vec![], pt(gx::add(back, gx::mul(du, l)))));
-                        }
-                        let half = gx::mul(v, w / 2.0);
-                        let from = gx::add(gx::add(back, gx::mul(du, w)), half);
-                        let far = gx::add(back, gx::mul(du, l - w / 2.0));
-                        let via = vec![pt(gx::add(far, half)), pt(gx::sub(far, half))];
-                        return Some((pt(from), via, pt(gx::sub(gx::add(back, gx::mul(du, w)), half))));
+                    let du = gx::mul(u, -1.0);
+                    let back = gx::sub(ctr, gx::mul(du, l / 2.0));
+                    if !turn {
+                        let from = gx::add(back, gx::mul(du, w));
+                        return Some((pt(from), vec![], pt(gx::add(back, gx::mul(du, l)))));
                     }
+                    let half = gx::mul(v, w / 2.0);
+                    let from = gx::add(gx::add(back, gx::mul(du, w)), half);
+                    let far = gx::add(back, gx::mul(du, l - w / 2.0));
+                    let via = vec![pt(gx::add(far, half)), pt(gx::sub(far, half))];
+                    return Some((pt(from), via, pt(gx::sub(gx::add(back, gx::mul(du, w)), half))));
                 }
                 s += step;
             }

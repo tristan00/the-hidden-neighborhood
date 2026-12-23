@@ -1,12 +1,12 @@
-use map::claims::{ByKind, Claim};
-use map::defs;
 use crate::est;
-use map::gx::{self, rect_poly, P};
-use map::ledger::Ledger;
-use map::schema::{Building, Lot, Map, Surface};
-use map::raster::Raster;
 use anyhow::Result;
 use geo::MultiPolygon;
+use map::area::{ObservedArea, ObservedBuilding, ObservedLot, ObservedSurface};
+use map::claims::{ByKind, Claim};
+use map::defs;
+use map::gx::{self, rect_poly, P};
+use map::ledger::Ledger;
+use map::raster::Raster;
 use serde::de::DeserializeOwned;
 
 #[derive(Clone, Debug)]
@@ -19,7 +19,7 @@ pub struct Place {
 
 #[derive(Clone)]
 pub struct Bld {
-    pub b: Building,
+    pub b: ObservedBuilding,
     pub poly: MultiPolygon,
     pub claim: Claim,
 }
@@ -28,16 +28,12 @@ pub struct Bld {
 pub struct Edge {
     pub street: usize,
     pub pts: Vec<P>,
-    pub hw: [f64; 2],
-    pub min_hw: f64,
-    pub floor_hw: f64,
-    pub verge: [f64; 2],
-    pub walk: [f64; 2],
+    pub hw: [Option<f64>; 2],
+    pub verge: [Option<f64>; 2],
+    pub walk: [Option<f64>; 2],
     pub bridge: bool,
-    pub width_inferred: bool,
-    pub width_stated: bool,
     pub kerb_seen: [bool; 2],
-    pub curbed: bool,
+    pub curbed: Option<bool>,
     pub shared: bool,
     pub walk_line: [Option<f64>; 2],
 }
@@ -50,7 +46,7 @@ impl Default for Net {
 
 impl Edge {
     pub fn outer(&self, s: usize) -> f64 {
-        self.hw[s] + self.verge[s] + self.walk[s]
+        self.hw[s].unwrap_or(0.0) + self.verge[s].unwrap_or(0.0) + self.walk[s].unwrap_or(0.0)
     }
 }
 
@@ -72,24 +68,20 @@ pub struct Frame {
 
 #[derive(Clone)]
 pub struct LotW {
-    pub rec: Lot,
+    pub rec: ObservedLot,
     pub poly: MultiPolygon,
-    pub house: Option<usize>,
     pub front: Vec<(P, P)>,
-    pub frame: Option<Frame>,
     pub access: Option<P>,
     pub drive: Option<MultiPolygon>,
     pub walk: Option<MultiPolygon>,
 }
 
 impl LotW {
-    pub fn new(id: usize, poly: MultiPolygon, source: &str, land_use: &str) -> Self {
+    pub fn new(id: usize, poly: MultiPolygon, source: &str, land_use: Option<String>) -> Self {
         LotW {
-            rec: Lot { id, rings: gx::rings_of(&poly), land_use: land_use.into(), source: source.into(), ..Default::default() },
+            rec: ObservedLot { id, rings: gx::rings_of(&poly), land_use, source: source.into(), ..Default::default() },
             poly,
-            house: None,
             front: vec![],
-            frame: None,
             access: None,
             drive: None,
             walk: None,
@@ -102,6 +94,12 @@ impl LotW {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SolarCandidate {
+    pub bld: usize,
+    pub prob: f64,
+}
+
 pub struct World {
     pub place: Place,
     pub half: f64,
@@ -111,6 +109,7 @@ pub struct World {
     pub ledger: Ledger,
     pub rasters: Vec<Raster>,
     pub bld: Vec<Bld>,
+    pub solar_candidates: Vec<SolarCandidate>,
     pub net: Net,
     pub blocks: MultiPolygon,
     pub lots: Vec<LotW>,
@@ -118,8 +117,9 @@ pub struct World {
     pub cuts: Vec<MultiPolygon>,
     pub mapped: MultiPolygon,
     pub canopy_sees_small_trees: bool,
+    pub lidar_veg_trusted: bool,
     pub cover: Option<crate::cover::Cover>,
-    pub map: Map,
+    pub area: ObservedArea,
 }
 
 impl World {
@@ -134,6 +134,7 @@ impl World {
             ledger,
             rasters: vec![],
             bld: vec![],
+            solar_candidates: vec![],
             net: Net::default(),
             blocks: gx::empty(),
             lots: vec![],
@@ -142,7 +143,8 @@ impl World {
             mapped: gx::empty(),
             cover: None,
             canopy_sees_small_trees: false,
-            map: Map::default(),
+            lidar_veg_trusted: true,
+            area: ObservedArea::default(),
         }
     }
 
@@ -186,11 +188,20 @@ impl World {
             .collect()
     }
 
-    pub fn surface(&mut self, kind: &str, m: &MultiPolygon, lot: Option<usize>, inferred: bool, source: &str) {
+    pub fn surface(&mut self, kind: &str, m: &MultiPolygon, lot: Option<usize>, source: &str) {
         let m = gx::inter(m, &self.bounds);
         if m.0.is_empty() {
             return;
         }
-        self.map.surfaces.push(Surface { kind: kind.into(), rings: gx::rings_of(&m), lot, inferred, source: source.into(), lift: 0.0, area_use: String::new(), filled_by: String::new(), material: String::new(), colour: Vec::new() });
+        self.area.surfaces.push(ObservedSurface {
+            kind: kind.into(),
+            rings: gx::rings_of(&m),
+            lot,
+            source: source.into(),
+            lift: None,
+            area_use: None,
+            material: None,
+            colour: None,
+        });
     }
 }

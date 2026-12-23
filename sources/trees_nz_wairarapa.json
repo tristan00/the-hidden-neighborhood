@@ -1,0 +1,48 @@
+{
+ "id": "trees_nz_wairarapa",
+ "name": "Wairarapa Combined District Plan Notable Trees (New Zealand)",
+ "license": "CC BY 4.0 (Masterton, Carterton & South Wairarapa District Councils)",
+ "notes": [
+  "Wairarapa Combined District Plan Decision_Notable_Trees/FeatureServer/0 points with botanical and common names in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -41.6,
+   175.05,
+   -40.7,
+   176.25
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -40.96073,
+  175.66177
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/A7cbKwgfOOpgi0u0/arcgis/rest/services/Decision_Notable_Trees/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,GIS_ID,Botanical_Name,Common_Name_1&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "Botanical_Name",
+    "common_name": "Common_Name_1",
+    "register_id": "GIS_ID"
+   }
+  }
+ ]
+}

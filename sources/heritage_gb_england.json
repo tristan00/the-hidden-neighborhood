@@ -1,0 +1,49 @@
+{
+ "id": "heritage_gb_england",
+ "name": "National Heritage List for England (Historic England)",
+ "license": "Open Government Licence v3 (Historic England)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   49.86,
+   -7.09,
+   55.81,
+   2.07
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  51.52766,
+  -0.1946
+ ],
+ "radius_m": 400.0,
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/ZOdPfBS3aqqDYPUQ/arcgis/rest/services/National_Heritage_List_for_England_NHLE_v02_VIEW/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ListEntry,Name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat",
+  "centroid": true
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "Name",
+    "register_id": "ListEntry|OBJECTID"
+   }
+  }
+ ]
+}

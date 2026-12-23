@@ -5,7 +5,7 @@
  "role": "raster",
  "provides": "nir_ortho",
  "adapter": "arcgis_image",
- "priority": 0,
+ "priority": 1,
  "coverage": [
   [
    18.0,

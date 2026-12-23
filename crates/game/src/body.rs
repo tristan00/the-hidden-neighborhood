@@ -34,6 +34,8 @@ pub struct Body {
     pub swims: bool,
     pub jump: f64,
     pub roof_pitch: f64,
+    pub can_fly: bool,
+    pub fly_speed: f64,
     pub human: bool,
     pub drives: bool,
     pub crosses: Vec<String>,
@@ -60,6 +62,8 @@ impl Body {
             swims: false,
             jump: 0.0,
             roof_pitch: 0.0,
+            can_fly: false,
+            fly_speed: 0.0,
             human: true,
             drives: false,
             crosses: vec![],
@@ -80,6 +84,10 @@ pub struct SpeciesBody {
     pub wade_m: f64,
     pub swims: bool,
     pub roof_pitch_deg: f64,
+    #[serde(default)]
+    pub can_fly: bool,
+    #[serde(default)]
+    pub fly_mps: f64,
 }
 
 pub const CM: f64 = 100.0;
@@ -99,6 +107,8 @@ impl SpeciesBody {
             swims: self.swims,
             jump: self.jump_m,
             roof_pitch: self.roof_pitch_deg,
+            can_fly: self.can_fly,
+            fly_speed: self.fly_mps,
             human: false,
             drives: false,
             crosses: vec![],

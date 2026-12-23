@@ -1,8 +1,6 @@
 pub mod canopy;
 pub mod crowns;
-pub mod forms;
 pub mod habit;
-pub mod photo_kind;
 pub mod season;
 pub mod shrub;
 pub mod tree;
@@ -112,12 +110,4 @@ pub fn distance(m: &[bool], w: usize, h: usize) -> Vec<f64> {
         }
     }
     d
-}
-
-pub fn median(v: &mut [f64]) -> Option<f64> {
-    if v.is_empty() {
-        return None;
-    }
-    v.sort_by(|a, b| a.total_cmp(b));
-    Some(v[v.len() / 2])
 }

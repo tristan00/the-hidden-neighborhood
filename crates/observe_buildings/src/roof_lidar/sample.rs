@@ -70,10 +70,10 @@ impl Lidar {
         let ring = map::gx::minus(&geo::Buffer::buffer(poly, d.ground_ring[1]), &geo::Buffer::buffer(poly, d.ground_ring[0]));
         let mut seen: Vec<f64> = grid(&ring, d.step).into_iter().filter_map(|p| self.seen_ground(p)).collect();
         if seen.len() >= d.ground_min {
-            return Some((quantile(&mut seen, 0.5), true));
+            return map::quantile(&mut seen, 0.5).map(|g| (g, true));
         }
         let mut under: Vec<f64> = grid(poly, d.step).into_iter().filter_map(|p| self.dtm(p)).collect();
-        (!under.is_empty()).then(|| (quantile(&mut under, 0.5), false))
+        map::quantile(&mut under, 0.5).map(|g| (g, false))
     }
     pub fn roof(&self, poly: &geo::MultiPolygon, d: &SampleDef, ground: f64, observed: bool) -> Option<Roof> {
         let inner = geo::Buffer::buffer(poly, -d.inset);
@@ -98,12 +98,4 @@ pub fn grid(poly: &geo::MultiPolygon, step: f64) -> Vec<P> {
         }
     });
     out
-}
-
-pub fn quantile(v: &mut [f64], q: f64) -> f64 {
-    if v.is_empty() {
-        return f64::NAN;
-    }
-    v.sort_by(|a, b| a.total_cmp(b));
-    v[((v.len() - 1) as f64 * q).round() as usize]
 }

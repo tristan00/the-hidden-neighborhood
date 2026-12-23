@@ -1,0 +1,27 @@
+{
+ "id": "nightlights_viirs",
+ "name": "NASA GIBS VIIRS Black Marble global nighttime lights",
+ "license": "public domain (NASA EOSDIS GIBS)",
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "nightlights",
+ "coverage": "global",
+ "sample": [
+  40.049,
+  -83.018
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png",
+  "zoom": 8,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 16
+ },
+ "radius_m": 260.0
+}

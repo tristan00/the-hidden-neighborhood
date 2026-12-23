@@ -1,0 +1,87 @@
+[kinds.address]
+attrs = ["full_address"]
+reason = "Formatted full address deferred until mail/delivery UI needs them"
+
+[kinds.barrier]
+attrs = ["kerb_type"]
+reason = "Raw curb geometry classification handled via kerb and kerb_height"
+
+[kinds.bridge_area]
+attrs = ["movable"]
+reason = "Bridge leaf animation not yet modeled"
+
+[kinds.building]
+attrs = ["_height_ft", "geometry_source", "man_made", "postcode", "survey", "survey_date", "underside_altitude"]
+reason = "Unit conversion/provenance tags, survey notes, and unconsumed soffit clearance"
+
+[kinds.building_part]
+attrs = ["geometry_source"]
+reason = "Provenance metadata preserved on claim"
+
+[kinds.census_area]
+attrs = ["area_id", "households_caravan", "households_commercial_building", "households_converted_house", "households_detached", "households_flat", "households_flat_1_2_storeys", "households_flat_3_storeys", "households_flat_4_8_storeys", "households_flat_9_plus_storeys", "households_other_converted", "households_other_dwelling", "households_other_tenure", "households_purpose_built_flat", "households_rent_free", "households_semi_detached", "households_semi_terrace", "households_separate_house", "households_shared_ownership", "households_terraced", "share_built_before_2000", "share_built_from_2000", "share_households_with_children", "share_multi_family", "share_one_person_households", "share_single_family", "tract_id", "units_boat_rv_van"]
+reason = "Join identifiers and country-specific granular UK/StatCan/EU sub-bins retained as dataset provenance"
+
+[kinds.census_cell]
+attrs = ["area_id", "built_1919_1948", "built_1949_1978", "built_1979_1990", "built_1991_2000", "built_2001_2010", "built_2011_2019", "built_2020_later", "built_before_1919", "cell_id", "dwellings_built_1945_1969", "dwellings_built_1970_1989", "dwellings_built_before_1945", "dwellings_built_from_1990", "households_in_flats", "households_in_houses", "imputed"]
+reason = "Grid join keys and localized Nordic/EU cohort bins retained in dataset manifests"
+
+[kinds.civic_place]
+attrs = ["group"]
+reason = "Category grouping preserved for POI classification refinements"
+
+[kinds.furniture]
+attrs = ["group", "vending"]
+reason = "Category grouping and vending sub-types preserved for future street furniture rules"
+
+[kinds.landuse]
+attrs = ["zoning_name"]
+reason = "Display zoning label preserved on source claim; far_pct, bcr_pct, and zoning_code wired"
+
+[kinds.parcel]
+attrs = ["_living_sqft", "assessed_land_area_sqft", "assessment_class", "block_section", "building_attic", "building_carport_spaces", "building_class", "building_rooms", "cama_link", "division", "folio", "parcel_class", "parcel_id", "parcel_type", "property_type", "recorded_area", "strata_level", "tenure", "use_code", "use_description", "zone", "zoning"]
+reason = "Appraisal join keys, tax/assessment metadata, and raw sqft unit conversion helpers"
+
+[kinds.pool]
+attrs = ["swimming_pool"]
+reason = "OSM tag sub-type distinction not required by detected pool outline"
+
+[kinds.power_line]
+attrs = ["voltage"]
+reason = "Voltage class deferred; cable count and location drive wire height/bundle geometry"
+
+[kinds.road]
+attrs = ["_unit"]
+reason = "Internal manifest unit conversion helper"
+
+[kinds.shop]
+attrs = ["group"]
+reason = "Retail taxonomy grouping preserved for future shop-type rules"
+
+[kinds.sign]
+attrs = ["_prefix"]
+reason = "Internal manifest MUTCD code prefixing metadata"
+
+[kinds.solar]
+attrs = ["method"]
+reason = "Photovoltaic vs solar thermal distinction deferred"
+
+[kinds.traffic_count]
+attrs = ["aadt_ahead", "aadt_back", "awdt", "location", "method", "station", "truck_share"]
+reason = "Directional/auxiliary count fields deferred; AADT, HGV, buses, pedal_cycles, and AM/PM peak hours wired"
+
+[kinds.transit_stop]
+attrs = ["feed", "service_date", "stop_id"]
+reason = "GTFS feed provenance metadata"
+
+[kinds.tree]
+attrs = ["circumference_class", "common_name", "located_in", "name_da", "name_fi", "owner", "planted", "trunk_diameter_class"]
+reason = "Localized municipal tree-register metadata and ordinal trunk bins"
+
+[kinds.waste_zone]
+attrs = ["area_id", "customers", "section"]
+reason = "Collection route identifiers; schedule day strings active"
+
+[kinds.waterway]
+attrs = ["intermittent"]
+reason = "Seasonal dry-bed rendering not yet modeled"

@@ -1,0 +1,44 @@
+{
+ "id": "trees_dk_copenhagen_detected",
+ "name": "City of Copenhagen automatically detected tree heights",
+ "license": "Københavns Kommune open data (kk.dk/opendata)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   55.61,
+   12.44,
+   55.74,
+   12.74
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "sample": [
+  55.7085,
+  12.5687
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=k101:automatisk_detekterede_traeer_kk_beta&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "treeid": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "height": "traehoejde",
+    "register_id": "treeid"
+   }
+  }
+ ]
+}

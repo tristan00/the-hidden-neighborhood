@@ -1,10 +1,10 @@
 user_agent = "mapmaker"
 connect_s = 10
 silence_s = 30
-request_s = 50
+request_s = 20
 download_s = 1800
 max_body_bytes = 400_000_000
-named_silent_rounds = 2
+named_silent_rounds = 1
 rounds = 2
 pause_s = 1
 error_excerpt = 200
@@ -55,6 +55,11 @@ in_flight = 1
 gap_s = 61.0
 policy = "Wikidata Query Service: one query at a time per client (User-Agent policy and 429 on parallel queries); since 2026-12 it answers 429 with Retry-After 1000 s to more than one request a minute ('Aggressively rate-limiting to 1 req / min - this rule was created during active wdqs outage', reply of 2026-12-14): one a minute, back to 1.05 s when the rule is lifted"
 [[host]]
+name = "www.wikidata.org"
+in_flight = 1
+gap_s = 0.5
+policy = "Wikidata Action API: sequential requests with a modest gap avoid 429 rate-limiting"
+[[host]]
 name = "tile.openstreetmap.org"
 in_flight = 2
 gap_s = 0.0
@@ -94,3 +99,43 @@ name = "api.insee.fr"
 in_flight = 1
 gap_s = 2.05
 policy = "INSEE Melodi open API: 30 requests per minute per IP without authentication (api.insee.fr/melodi documentation)"
+[[host]]
+name = "api.ratings.food.gov.uk"
+in_flight = 2
+gap_s = 0.25
+policy = "Food Standards Agency FHRS v2 API: modest concurrency avoids throttling"
+[[host]]
+name = "commons.wikimedia.org"
+in_flight = 1
+gap_s = 1.0
+policy = "Wikimedia Commons API etiquette: sequential requests avoid HTTP 429"
+[[host]]
+name = "upload.wikimedia.org"
+in_flight = 2
+gap_s = 0.25
+policy = "Wikimedia image CDN: modest concurrency avoids HTTP 429"
+[[host]]
+name = "data.geopf.fr"
+in_flight = 3
+gap_s = 0.1
+policy = "IGN Geoplateforme WMTS/WMS: bounded concurrency avoids body stalls"
+[[host]]
+name = "services.arcgis.com"
+in_flight = 3
+gap_s = 0.1
+policy = "ArcGIS Online FeatureServer: bounded concurrency avoids 60/min large-geometry 429s"
+[[host]]
+name = "hydro.nationalmap.gov"
+in_flight = 2
+gap_s = 0.2
+policy = "USGS National Map ArcGIS: bounded concurrency avoids timeouts"
+[[host]]
+name = "imagery.nationalmap.gov"
+in_flight = 2
+gap_s = 0.2
+policy = "USGS National Map Imagery: bounded concurrency avoids timeouts"
+[[host]]
+name = "openmaps.gov.bc.ca"
+in_flight = 2
+gap_s = 0.2
+policy = "GeoBC WFS/WMS: bounded concurrency avoids timeouts"

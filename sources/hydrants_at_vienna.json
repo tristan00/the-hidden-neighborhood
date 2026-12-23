@@ -1,0 +1,43 @@
+{
+ "id": "hydrants_at_vienna",
+ "name": "Wien Hydranten (Austria)",
+ "license": "CC BY 4.0 (Stadt Wien, data.wien.gv.at)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.11,
+   16.18,
+   48.33,
+   16.58
+  ]
+ ],
+ "countries": [
+  "AUT"
+ ],
+ "sample": [
+  48.19819,
+  16.31231
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.wien.gv.at/daten/geo?service=WFS&version=2.0.0&request=GetFeature&typeNames=ogdwien:HYDRANTOGD&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "hydrant",
+   "geom": "point",
+   "attrs": {
+    "register_id": "OBJECTID"
+   }
+  }
+ ]
+}

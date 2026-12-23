@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Index {
-    #[allow(dead_code)]
-    source: String,
+    #[serde(rename = "source")]
+    _source: serde::de::IgnoredAny,
     sheets: Vec<(String, i64, i64)>,
 }
 

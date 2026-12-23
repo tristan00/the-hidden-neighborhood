@@ -197,7 +197,8 @@ fn otsu(v: &[f32], within: Option<&[bool]>, bins: usize) -> (Option<f64>, usize)
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("aerial_cover")?;
-    let present: Vec<&Layer> = d.layer.iter().filter(|l| if l.facts.is_empty() { w.raster(&l.raster).is_some() } else { w.facts.get(&l.facts).iter().any(|c| c.area().is_some()) }).collect();
+    let has_raster = d.layer.iter().any(|l| l.facts.is_empty() && w.raster(&l.raster).is_some());
+    let present: Vec<&Layer> = d.layer.iter().filter(|l| if l.facts.is_empty() { w.raster(&l.raster).is_some() } else { has_raster || w.facts.get(&l.facts).iter().any(|c| c.area().is_some()) }).collect();
     if present.is_empty() {
         w.ledger.gap("aerial land cover", format!("no raster among {:?}", d.layer.iter().map(|l| &l.raster).collect::<Vec<_>>()));
         return Ok(());
@@ -338,19 +339,28 @@ pub fn run(w: &mut World) -> Result<()> {
         })
         .collect();
     let (mut class, mut under) = (vec![unknown; n * n], vec![unknown; n * n]);
+    let road_corridor = road_corridor_mask(w, n, x0, d.cell)?;
+    let roof_id = names.iter().position(|n| n == "roof").map(|i| i as u8);
+    let paved_id = names.iter().position(|n| n == "paved").map(|i| i as u8);
     {
         use rayon::prelude::*;
         class.par_chunks_mut(n).zip(under.par_chunks_mut(n)).enumerate().for_each(|(j, (c_row, u_row))| {
             let base = j * n;
             for i in 0..n {
                 let k = base + i;
+                let on_road = road_corridor[k];
                 let mut first = true;
+                let mut saw_roof = false;
                 for (name_id, is_crown, rng, is) in &resolved {
                     let ok = rng.iter().all(|(v, lo, hi)| {
                         let x = v[k];
                         !x.is_nan() && (x as f64) >= *lo && (x as f64) < *hi
                     }) && is.iter().all(|(v, vals)| vals.contains(&v[k]));
                     if !ok {
+                        continue;
+                    }
+                    if on_road && roof_id == Some(*name_id) {
+                        saw_roof = true;
                         continue;
                     }
                     if first {
@@ -360,6 +370,12 @@ pub fn run(w: &mut World) -> Result<()> {
                     if !*is_crown {
                         u_row[i] = *name_id;
                         break;
+                    }
+                }
+                if first && saw_roof {
+                    if let Some(pid) = paved_id {
+                        c_row[i] = pid;
+                        u_row[i] = pid;
                     }
                 }
             }
@@ -380,4 +396,279 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.cover = Some(cov);
     Ok(())
+}
+
+fn road_corridor_mask(w: &World, n: usize, x0: f64, cell: f64) -> Result<Vec<bool>> {
+    let mut mask = vec![false; n * n];
+    let sw = map::street::StreetWidths::load()?;
+    let mut strips = Vec::new();
+    for c in w.facts.get("road") {
+        if c.s("tunnel").is_some_and(|v| !v.eq_ignore_ascii_case("no")) {
+            continue;
+        }
+        let Some(line) = c.line() else { continue };
+        let cls = c.s("class").unwrap_or("");
+        let resolved_cls = if cls.ends_with("_link") { "link" } else { cls };
+        let (half, _) = sw.half_and_verge(cls, c.f("width"), c.f("lanes"));
+        let pad = if matches!(resolved_cls, "motorway" | "trunk" | "primary" | "link") { 2.5 } else { 1.2 };
+        let hw = half + pad;
+        strips.push(gx::strip(line, hw, hw));
+    }
+    for kind in ["road_area", "bridge_area"] {
+        for c in w.facts.get(kind) {
+            if let Some(a) = c.area() {
+                strips.push(a.clone());
+            }
+        }
+    }
+    for c in w.facts.get("rail") {
+        if c.s("tunnel").is_some_and(|v| !v.eq_ignore_ascii_case("no")) {
+            continue;
+        }
+        if let Some(line) = c.line() {
+            strips.push(gx::strip(line, 3.0, 3.0));
+        }
+    }
+    if strips.is_empty() {
+        return Ok(mask);
+    }
+    for s in &strips {
+        let rings: Vec<Vec<(f64, f64)>> = gx::rings_of(s)
+            .iter()
+            .map(|ring| ring.iter().map(|q| ((q[0] - x0) / cell, (q[1] - x0) / cell)).collect())
+            .collect();
+        map::scan::scan_fill(&rings, n as i64, n as i64, |i, j| mask[j as usize * n + i as usize] = true);
+    }
+    for c in w.facts.get("building") {
+        if let Some(a) = c.area() {
+            let rings: Vec<Vec<(f64, f64)>> = gx::rings_of(a)
+                .iter()
+                .map(|ring| ring.iter().map(|q| ((q[0] - x0) / cell, (q[1] - x0) / cell)).collect())
+                .collect();
+            map::scan::scan_fill(&rings, n as i64, n as i64, |i, j| mask[j as usize * n + i as usize] = false);
+        }
+    }
+    Ok(mask)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::{ByKind, Claim, Geom};
+    use map::ledger::Ledger;
+    use map::proj::Proj;
+    use map::raster::{Band, Raster};
+    use observe::world::Place;
+
+    #[test]
+    fn highway_corridor_suppresses_roof_false_positives() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let road = Claim {
+            kind: "road".into(),
+            source: "osm".into(),
+            unit: String::new(),
+            fid: "r1".into(),
+            priority: 1,
+            attrs_only: false,
+            geom: Geom::Line(vec![gx::P { x: -20.0, y: 0.0 }, gx::P { x: 20.0, y: 0.0 }]),
+            attrs: serde_json::from_value(serde_json::json!({ "class": "motorway", "bridge": "yes" })).unwrap(),
+        };
+        let mut w = World::new(Place { lat: 0.0, lon: 0.0, half: 20.0, label: "test".into() }, ByKind::new(vec![road]), vec![], Ledger::default());
+        let proj = Proj::new(0.0, 0.0);
+        let mk = |src: &str, bands: Vec<&str>, data: Vec<Vec<f32>>| Raster {
+            source: src.into(),
+            bands: bands.into_iter().map(String::from).collect(),
+            w: 40,
+            h: 40,
+            data: data.into_iter().map(Band::F32).collect(),
+            merc: [-20.0, -20.0, 20.0, 20.0],
+            proj: proj.clone(),
+            shift: gx::P { x: 0.0, y: 0.0 },
+        };
+        let mut r = vec![120.0f32; 1600];
+        let mut g = vec![120.0f32; 1600];
+        let mut b = vec![120.0f32; 1600];
+        let mut h = vec![6.0f32; 1600];
+        for j in 30..40 {
+            for i in 0..40 {
+                let k = j * 40 + i;
+                r[k] = 60.0;
+                g[k] = 160.0;
+                b[k] = 60.0;
+                h[k] = 0.2;
+            }
+        }
+        w.rasters.push(mk("ortho", vec!["red", "green", "blue"], vec![r, g, b]));
+        w.rasters.push(mk("lidar", vec!["height"], vec![h]));
+        run(&mut w).unwrap();
+        let cov = w.cover.as_ref().unwrap();
+        assert_ne!(cov.at(gx::P { x: 0.0, y: 0.0 }), Some("roof"));
+        assert_eq!(cov.at(gx::P { x: 0.0, y: 0.0 }), Some("paved"));
+    }
+
+    #[test]
+    fn fine_ortho_beats_coarse_land_cover_and_falls_back_when_absent() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let proj = Proj::new(0.0, 0.0);
+        let mk = |src: &str, bands: Vec<&str>, data: Vec<Vec<f32>>| Raster {
+            source: src.into(),
+            bands: bands.into_iter().map(String::from).collect(),
+            w: 20,
+            h: 20,
+            data: data.into_iter().map(Band::F32).collect(),
+            merc: [-10.0, -10.0, 10.0, 10.0],
+            proj: proj.clone(),
+            shift: gx::P { x: 0.0, y: 0.0 },
+        };
+        let mut w = World::new(Place { lat: 0.0, lon: 0.0, half: 10.0, label: "test".into() }, ByKind::new(vec![]), vec![], Ledger::default());
+        let mut r = vec![120.0f32; 400];
+        let mut g = vec![120.0f32; 400];
+        let mut b = vec![120.0f32; 400];
+        for j in 10..20 {
+            for i in 0..20 {
+                let k = j * 20 + i;
+                r[k] = 50.0;
+                g[k] = 175.0;
+                b[k] = 50.0;
+            }
+        }
+        w.rasters.push(mk("ortho", vec!["red", "green", "blue"], vec![r, g, b]));
+        w.rasters.push(mk("land_cover", vec!["class"], vec![vec![1.0; 400]]));
+        w.rasters.push(mk("lidar", vec!["height"], vec![vec![0.1; 400]]));
+        run(&mut w).unwrap();
+        let cov = w.cover.as_ref().unwrap();
+        assert_eq!(cov.at(gx::P { x: 0.0, y: -5.0 }), Some("vegetation"));
+
+        let mut w_coarse = World::new(Place { lat: 0.0, lon: 0.0, half: 10.0, label: "test".into() }, ByKind::new(vec![]), vec![], Ledger::default());
+        w_coarse.rasters.push(mk("land_cover", vec!["class"], vec![vec![1.0; 400]]));
+        run(&mut w_coarse).unwrap();
+        let cov_c = w_coarse.cover.as_ref().unwrap();
+        assert_eq!(cov_c.at(gx::P { x: 0.0, y: -5.0 }), Some("paved"));
+    }
+
+    #[test]
+    fn seg_ortho_low_veg_and_exg_resolve_lawn_over_coarse_flair() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let proj = Proj::new(0.0, 0.0);
+        let mk = |src: &str, bands: Vec<&str>, data: Vec<Vec<f32>>| Raster {
+            source: src.into(),
+            bands: bands.into_iter().map(String::from).collect(),
+            w: 20,
+            h: 20,
+            data: data.into_iter().map(Band::F32).collect(),
+            merc: [-10.0, -10.0, 10.0, 10.0],
+            proj: proj.clone(),
+            shift: gx::P { x: 0.0, y: 0.0 },
+        };
+        let mut r = vec![120.0f32; 400];
+        let mut g = vec![120.0f32; 400];
+        let mut b = vec![120.0f32; 400];
+        let mut seg = vec![0.0f32; 400];
+        let mut flair = vec![1.0f32; 400];
+        for j in 0..20 {
+            for i in 0..20 {
+                let k = j * 20 + i;
+                if j >= 10 {
+                    r[k] = 75.0;
+                    g[k] = 135.0;
+                    b[k] = 65.0;
+                    seg[k] = 2.0;
+                    flair[k] = 1.0;
+                } else if i >= 10 {
+                    r[k] = 60.0;
+                    g[k] = 145.0;
+                    b[k] = 60.0;
+                    seg[k] = 0.0;
+                    flair[k] = 2.0;
+                } else {
+                    r[k] = 160.0;
+                    g[k] = 158.0;
+                    b[k] = 155.0;
+                    seg[k] = 0.0;
+                    flair[k] = 1.0;
+                }
+            }
+        }
+        let mut w = World::new(Place { lat: 0.0, lon: 0.0, half: 10.0, label: "test".into() }, ByKind::new(vec![]), vec![], Ledger::default());
+        w.rasters.push(mk("ortho", vec!["red", "green", "blue"], vec![r, g, b]));
+        w.rasters.push(mk("seg_ortho", vec!["class"], vec![seg]));
+        w.rasters.push(mk("land_cover_flair", vec!["class"], vec![flair]));
+        w.rasters.push(mk("lidar", vec!["height"], vec![vec![0.1; 400]]));
+        run(&mut w).unwrap();
+        let cov = w.cover.as_ref().unwrap();
+        assert_eq!(cov.at(gx::P { x: -5.0, y: -5.0 }), Some("vegetation"));
+        assert_eq!(cov.at(gx::P { x: 5.0, y: 5.0 }), Some("vegetation"));
+        assert_eq!(cov.at(gx::P { x: -5.0, y: 5.0 }), Some("gravel"));
+    }
+
+    #[test]
+    fn shadow_vs_asphalt_and_road_impervious_priors_do_not_bleed() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let proj = Proj::new(0.0, 0.0);
+        let mk = |src: &str, bands: Vec<&str>, data: Vec<Vec<f32>>| Raster {
+            source: src.into(),
+            bands: bands.into_iter().map(String::from).collect(),
+            w: 40,
+            h: 40,
+            data: data.into_iter().map(Band::F32).collect(),
+            merc: [-20.0, -20.0, 20.0, 20.0],
+            proj: proj.clone(),
+            shift: gx::P { x: 0.0, y: 0.0 },
+        };
+        let road = Claim {
+            kind: "road".into(),
+            source: "osm".into(),
+            unit: String::new(),
+            fid: "r1".into(),
+            priority: 1,
+            attrs_only: false,
+            geom: Geom::Line(vec![gx::P { x: -20.0, y: 0.0 }, gx::P { x: 20.0, y: 0.0 }]),
+            attrs: serde_json::from_value(serde_json::json!({ "class": "residential" })).unwrap(),
+        };
+        let mut w = World::new(Place { lat: 0.0, lon: 0.0, half: 20.0, label: "test".into() }, ByKind::new(vec![road]), vec![], Ledger::default());
+        let mut r = vec![30.0f32; 1600];
+        let mut g = vec![30.0f32; 1600];
+        let mut b = vec![30.0f32; 1600];
+        let mut h = vec![0.1f32; 1600];
+        let mut seg = vec![0.0f32; 1600];
+        let mut flair = vec![2.0f32; 1600];
+        for j in 0..40 {
+            let y = 20.0 - (j as f64 + 0.5);
+            for i in 0..40 {
+                let k = j * 40 + i;
+                if y >= 10.0 {
+                    h[k] = 5.0;
+                    flair[k] = 0.0;
+                    seg[k] = 1.0;
+                    r[k] = 120.0;
+                    g[k] = 110.0;
+                    b[k] = 100.0;
+                } else if y <= -8.0 {
+                    r[k] = 20.0;
+                    g[k] = 38.0;
+                    b[k] = 20.0;
+                    seg[k] = 2.0;
+                    flair[k] = 9.0;
+                } else if y >= -2.0 && y <= 2.0 {
+                    r[k] = 30.0;
+                    g[k] = 30.0;
+                    b[k] = 30.0;
+                    seg[k] = 0.0;
+                    flair[k] = 3.0;
+                }
+            }
+        }
+        w.rasters.push(mk("ortho", vec!["red", "green", "blue"], vec![r, g, b]));
+        w.rasters.push(mk("seg_ortho", vec!["class"], vec![seg]));
+        w.rasters.push(mk("land_cover_flair", vec!["class"], vec![flair]));
+        w.rasters.push(mk("lidar", vec!["height"], vec![h]));
+        run(&mut w).unwrap();
+        let cov = w.cover.as_ref().unwrap();
+        assert_eq!(cov.at(gx::P { x: 0.0, y: 0.0 }), Some("paved"));
+        assert_eq!(cov.at(gx::P { x: 0.0, y: -12.0 }), Some("vegetation"));
+    }
 }

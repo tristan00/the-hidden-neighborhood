@@ -1,5 +1,4 @@
 use super::planes::Pl;
-use super::sample::quantile;
 use crate::fit::z_at;
 use map::grid::Mask;
 use map::gx::{self, P};
@@ -17,6 +16,12 @@ pub struct ObjectDef {
     pub chimney_max: [f64; 3],
     #[serde(default = "default_chimney_max_span")]
     pub chimney_max_span: f64,
+    #[serde(default = "default_dormer_max")]
+    pub dormer_max: [f64; 3],
+    #[serde(default = "default_dormer_max_area")]
+    pub dormer_max_area: f64,
+    #[serde(default = "default_dormer_min_height")]
+    pub dormer_min_height: f64,
     pub height_q: f64,
 }
 
@@ -25,6 +30,15 @@ fn default_chimney_max() -> [f64; 3] {
 }
 fn default_chimney_max_span() -> f64 {
     2.2
+}
+fn default_dormer_max() -> [f64; 3] {
+    [3.2, 3.2, 2.4]
+}
+fn default_dormer_max_area() -> f64 {
+    9.0
+}
+fn default_dormer_min_height() -> f64 {
+    0.85
 }
 
 pub fn objects(pts: &[[f64; 3]], faces: &[&Pl], flat: bool, poly: &geo::MultiPolygon, step: f64, d: &ObjectDef) -> Vec<Element> {
@@ -72,14 +86,12 @@ pub fn objects(pts: &[[f64; 3]], faces: &[&Pl], flat: bool, poly: &geo::MultiPol
             v.iter().cloned().fold(f64::NEG_INFINITY, f64::max) - v.iter().cloned().fold(f64::INFINITY, f64::min) + step
         };
         let mut rs: Vec<f64> = cells.iter().map(|k| rise[*k]).collect();
-        let h = quantile(&mut rs, d.height_q);
+        let h = map::quantile(&mut rs, d.height_q).unwrap_or(f64::NAN);
         let (w, depth) = (span(t), span(dir));
         let (kind, size) = if flat {
             ("rooftop_unit", [w, depth, h])
-        } else if area >= d.dormer_area {
-            ("dormer", [w, depth, h])
-        } else if w.max(depth) > d.chimney_max_span {
-            if area >= 1.8 {
+        } else if area >= d.dormer_area || w.max(depth) > d.chimney_max_span {
+            if area >= 1.8 && area <= d.dormer_max_area && w <= d.dormer_max[0] && depth <= d.dormer_max[1] && h >= d.dormer_min_height && h <= d.dormer_max[2] {
                 ("dormer", [w, depth, h])
             } else {
                 continue;

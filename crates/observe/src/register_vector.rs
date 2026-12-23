@@ -1,6 +1,6 @@
 use crate::register::{Corr, Expr, RegDef};
 use anyhow::Result;
-use geo::MultiPolygon;
+use geo::{BoundingRect, MultiPolygon};
 use map::claims::{Claim, Geom};
 use map::gx::{SegIndex, P};
 use map::ledger::Ledger;
@@ -94,6 +94,21 @@ fn translate(c: &mut Claim, s: P) {
     }
 }
 
+fn claim_boxes(claims: &[&Claim], pad: f64) -> Vec<[f64; 4]> {
+    claims
+        .iter()
+        .filter_map(|c| match &c.geom {
+            Geom::Point(p) => Some([p.x - pad, p.y - pad, p.x + pad, p.y + pad]),
+            Geom::Line(l) => geo::LineString::new(l.clone()).bounding_rect().map(|r| [r.min().x - pad, r.min().y - pad, r.max().x + pad, r.max().y + pad]),
+            Geom::Area(mp) => mp.bounding_rect().map(|r| [r.min().x - pad, r.min().y - pad, r.max().x + pad, r.max().y + pad]),
+        })
+        .collect()
+}
+
+fn near_boxes(boxes: &[[f64; 4]], p: P) -> bool {
+    boxes.iter().any(|b| p.x >= b[0] && p.x <= b[2] && p.y >= b[1] && p.y <= b[3])
+}
+
 pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledger) -> Result<()> {
     let d: RegDef = map::defs::load("registration")?;
     let k = (d.max_shift_m / d.step_m).round() as i64;
@@ -132,7 +147,6 @@ pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledg
             }
         };
         let stride = ((d.coarse_sample_m / d.step_m).round() as i64).max(1);
-        let ref_coarse: Vec<(i64, i64, f64)> = ref_pts.iter().copied().filter(|(i, j, _)| i.rem_euclid(stride) == 0 && j.rem_euclid(stride) == 0).collect();
         let outer_side = outer.side();
         let mut by_source: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (i, c) in facts.iter().enumerate().filter(|(_, c)| c.kind == pair.kind) {
@@ -140,10 +154,13 @@ pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledg
         }
         for (source, ids) in by_source.into_iter().filter(|(_, ids)| ids.len() >= pair.min_claims) {
             let claims: Vec<&Claim> = ids.iter().map(|&i| &facts[i]).collect();
+            let boxes = claim_boxes(&claims, d.max_shift_m + pair.edge_m);
+            let local_ref: Vec<(i64, i64, f64)> = ref_pts.iter().copied().filter(|&(i, j, _)| near_boxes(&boxes, inner.p(i, j))).collect();
+            let local_coarse: Vec<(i64, i64, f64)> = local_ref.iter().copied().filter(|(i, j, _)| i.rem_euclid(stride) == 0 && j.rem_euclid(stride) == 0).collect();
             let mv = mask(&claims, &pair.moving, &outer, pair.edge_m);
             let score = |sx: i64, sy: i64, coarse: bool| {
                 let mut c = Corr::default();
-                let pts = if coarse && stride > 1 { &ref_coarse } else { &ref_pts };
+                let pts = if coarse && stride > 1 { &local_coarse } else { &local_ref };
                 for &(i, j, rv) in pts {
                     let mi = (i - sx + outer.n) as usize;
                     let mj = (j - sy + outer.n) as usize;
@@ -169,7 +186,7 @@ pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledg
             let r = d.refine_steps;
             let best = search((-r..=r).flat_map(|dy| (-r..=r).map(move |dx| (coarse.1 + dx, coarse.2 + dy))).filter(|(x, y)| x.abs() <= k && y.abs() <= k).collect(), false);
             let c0 = score(0, 0, false);
-            let apply = best.0 - c0 >= d.min_gain;
+            let apply = best.0 >= d.min_corr && best.0 - c0 >= d.min_gain;
             let shift = if apply { P { x: best.1 as f64 * d.step_m, y: best.2 as f64 * d.step_m } } else { P { x: 0.0, y: 0.0 } };
             if apply {
                 for &i in &ids {
@@ -182,4 +199,20 @@ pub fn run(facts: &mut [Claim], rasters: &[Raster], half: f64, ledger: &mut Ledg
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::gx;
+
+    #[test]
+    fn claim_boxes_filters_to_local_neighbourhood() {
+        let poly = gx::mp(gx::rect_poly(10.0, 20.0, 20.0, 30.0));
+        let c = Claim { source: "osm".into(), unit: "osm".into(), fid: "1".into(), kind: "building".into(), geom: Geom::Area(poly), attrs: Default::default(), priority: 50, attrs_only: false };
+        let boxes = claim_boxes(&[&c], 10.0);
+        assert!(near_boxes(&boxes, P { x: 15.0, y: 25.0 }));
+        assert!(near_boxes(&boxes, P { x: 0.0, y: 10.0 }));
+        assert!(!near_boxes(&boxes, P { x: -50.0, y: -50.0 }));
+    }
 }

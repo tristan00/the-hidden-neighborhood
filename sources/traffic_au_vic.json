@@ -1,0 +1,50 @@
+{
+ "id": "traffic_au_vic",
+ "name": "Victoria Historical Annual Average Daily Traffic Volume 2019 (DTP / VicRoads)",
+ "license": "CC BY 4.0 (State of Victoria, Department of Transport and Planning)",
+ "notes": [
+  "Statewide Victoria declared road network AADT GeoJSON from Transport Victoria Open Data, converted to point claims at closest point on segment."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   -39.2,
+   140.9,
+   -33.9,
+   150.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -37.8129,
+  144.95903
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "bulk_geojson",
+  "url": "https://opendata.transport.vic.gov.au/dataset/26fafd1a-8d59-4da0-93cd-29f371147d8f/resource/425799c9-658c-41cf-b9b0-6c9a145856cf/download/yearly_aadt_volume_2019.geojson",
+  "axis": "lonlat",
+  "centroid": true
+ },
+ "rules": [
+  {
+   "match": {
+    "Average Annual Daily Traffic Volume": "*"
+   },
+   "kind": "traffic_count",
+   "geom": "point",
+   "attrs": {
+    "aadt": "Average Annual Daily Traffic Volume",
+    "road": "Road Name",
+    "station": "Road Segment ID",
+    "method": "Calculation Methodology",
+    "year": "Calendar Year",
+    "hgv": "Percentage of Heavy Vehicles"
+   }
+  }
+ ]
+}

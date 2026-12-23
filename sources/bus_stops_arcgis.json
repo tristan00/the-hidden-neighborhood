@@ -32,6 +32,17 @@
   "layer_words": [
    "stop"
   ],
+  "layer_not_words": [
+   "crime",
+   "criminality",
+   "solar",
+   "embassy",
+   "greater",
+   "condemnation",
+   "proposed",
+   "planned",
+   "historic"
+  ],
   "fields": {
    "status": [
     "STATUS",

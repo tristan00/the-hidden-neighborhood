@@ -1,0 +1,51 @@
+{
+ "id": "trees_de_leipzig",
+ "name": "Leipzig Strassenbaumkataster (Germany)",
+ "license": "dl-de/by-2-0 (Stadt Leipzig)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   51.24,
+   12.24,
+   51.44,
+   12.54
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  51.34,
+  12.37
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/jUpNdisbWqRpMo35/arcgis/rest/services/Leipzig_Stra%C3%9Fenbaumkataster/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,baumnummer,gattung,ga_lang_wiss,ga_lang_deutsch,pflanzjahr,baumhoehe,kr_durchm,st_durchm,st_umfang&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "ga_lang_wiss",
+    "common": "ga_lang_deutsch",
+    "genus": "gattung",
+    "height": "baumhoehe",
+    "crown": "kr_durchm",
+    "dbh": "st_durchm",
+    "circumference_cm": "st_umfang",
+    "start_date": "pflanzjahr",
+    "register_id": "baumnummer|OBJECTID"
+   }
+  }
+ ]
+}

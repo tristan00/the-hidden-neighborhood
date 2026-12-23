@@ -34,12 +34,32 @@ struct Columns {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DirectFeed {
+    id: String,
+    provider: String,
+    url: String,
+    #[serde(default)]
+    bbox: Option<[f64; 4]>,
+    #[serde(default)]
+    countries: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Params {
-    catalogue: String,
-    columns: Columns,
+    #[serde(default)]
+    catalogue: Option<String>,
+    #[serde(default)]
+    columns: Option<Columns>,
+    #[serde(default)]
+    feeds: Vec<DirectFeed>,
+    #[serde(default)]
     data_type: String,
+    #[serde(default)]
     keyless: Vec<String>,
+    #[serde(default)]
     skip_status: Vec<String>,
+    #[serde(default)]
     max_span_deg: f64,
     max_feeds: usize,
     max_feed_bytes: u64,
@@ -57,8 +77,8 @@ struct Feed {
 }
 
 fn candidates(p: &Params, text: &str, lat: f64, lon: f64, iso2: Option<&str>) -> Result<Vec<Feed>> {
+    let Some(c) = &p.columns else { return Ok(vec![]) };
     let t = Table::new(text)?;
-    let c = &p.columns;
     let (id, ty, auth, st, prov) = (t.need(&c.id)?, t.need(&c.data_type)?, t.need(&c.auth)?, t.need(&c.status)?, t.need(&c.provider)?);
     let mirror = c.mirror.as_deref().map(|u| t.need(u)).transpose()?;
     let country_col = c.country.as_deref().and_then(|u| t.col(u));
@@ -213,7 +233,7 @@ fn load_feed(
     let cdir_path = feeds_dir.join(format!("{prefix}_dir.json"));
     let zip_path = feeds_dir.join(format!("{prefix}.zip"));
 
-    let remote_dir = if !zip_path.exists() {
+    let remote_dir = if !net::is_fresh(&zip_path, net::Ttl::Data) {
         net::cached_json_index(&cdir_path, || {
             let src = zip::remote(&f.url)?;
             let len = match &src {
@@ -292,15 +312,20 @@ fn load_feed(
         return Ok((Some((files, stops)), hit, None));
     }
 
-    if !zip_path.exists() {
-        let (size, _) = net::cached_json_index(&zip_path.with_extension("size.json"), || Ok(json!(net::size_of(&f.url)?)))
-            .with_context(|| format!("feed {} ({})", f.id, f.provider))?;
-        let size = size.as_u64().unwrap_or(u64::MAX);
-        if size > p.max_feed_bytes {
-            return Ok((None, true, Some(format!("{} ({}): {size} bytes, over the {} cap", f.id, f.provider, p.max_feed_bytes))));
+    if !net::is_fresh(&zip_path, net::Ttl::Data) {
+        let size = net::cached_json_index(&zip_path.with_extension("size.json"), || Ok(json!(net::size_of(&f.url)?)))
+            .ok()
+            .and_then(|(v, _)| v.as_u64());
+        if let Some(sz) = size {
+            if sz > p.max_feed_bytes {
+                return Ok((None, true, Some(format!("{} ({}): {sz} bytes, over the {} cap", f.id, f.provider, p.max_feed_bytes))));
+            }
         }
     }
     let (ar, hit) = net::cached_bytes(&zip_path, || net::get(&f.url)).with_context(|| format!("feed {} ({})", f.id, f.provider))?;
+    if ar.len() as u64 > p.max_feed_bytes {
+        return Ok((None, hit, Some(format!("{} ({}): {} bytes, over the {} cap", f.id, f.provider, ar.len(), p.max_feed_bytes))));
+    }
     let src = zip::Source::Bytes(&ar);
     let members = zip::members(&src)?;
     let mut files = service::Files::new();
@@ -347,9 +372,31 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let d: service::TransitDef = map::defs::load("transit")?;
     let (lat, lon) = proj.inv(geo::Coord { x: 0.0, y: 0.0 });
     let dir = net::cache_root().join(&m.id);
-    let (cat, _) = net::cached_index(&dir.join(format!("catalogue_{}.csv", net::hash8(&p.catalogue))), || net::get(&p.catalogue))?;
     let iso2 = sources_core::countries::iso2_at(lat, lon).ok().flatten();
-    let all = candidates(&p, &String::from_utf8_lossy(&cat), lat, lon, iso2.as_deref())?;
+    let mut all: Vec<Feed> = vec![];
+    for df in &p.feeds {
+        let in_box = df.bbox.is_none_or(|b| b[0] <= lat && lat <= b[2] && b[1] <= lon && lon <= b[3]);
+        let in_country = df.countries.is_empty() || iso2.as_deref().is_some_and(|cc| df.countries.iter().any(|c| c.eq_ignore_ascii_case(cc)));
+        if in_box && in_country && !all.iter().any(|f| f.url == df.url) {
+            let area = df.bbox.map(|b| (b[2] - b[0]) * (b[3] - b[1])).unwrap_or(0.0);
+            let same_country = iso2.as_deref().is_some_and(|cc| df.countries.iter().any(|c| c.eq_ignore_ascii_case(cc)));
+            all.push(Feed { id: df.id.clone(), provider: df.provider.clone(), url: df.url.clone(), area, wide: false, same_country });
+        }
+    }
+    let mut notes = vec![];
+    if let Some(cat_url) = p.catalogue.as_deref().filter(|u| !u.is_empty()) {
+        match net::cached_index(&dir.join(format!("catalogue_{}.csv", net::hash8(cat_url))), || net::get(cat_url)) {
+            Ok((cat, _)) => {
+                for f in candidates(&p, &String::from_utf8_lossy(&cat), lat, lon, iso2.as_deref())? {
+                    if !all.iter().any(|o| o.url == f.url) {
+                        all.push(f);
+                    }
+                }
+            }
+            Err(e) if !all.is_empty() => notes.push(format!("catalogue skipped: {e:#}")),
+            Err(e) => return Err(e),
+        }
+    }
     let (local, wide): (Vec<&Feed>, Vec<&Feed>) = all.iter().partition(|f| !f.wide);
     let reach = half + p.pad_m;
     let near = |la: f64, lo: f64| {
@@ -357,7 +404,6 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         c.x.abs() <= reach && c.y.abs() <= reach
     };
     let mut claims = vec![];
-    let mut notes = vec![];
     let mut hit = true;
     for group in [&local[..], &wide[..]] {
         if !claims.is_empty() || group.is_empty() {
@@ -368,7 +414,13 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             if used >= p.max_feeds {
                 break;
             }
-            let (loaded, h, skip_note) = load_feed(&p, f, &dir, &near)?;
+            let (loaded, h, skip_note) = match load_feed(&p, f, &dir, &near) {
+                Ok(v) => v,
+                Err(e) => {
+                    notes.push(format!("{} ({}): {e:#}", f.id, f.provider));
+                    continue;
+                }
+            };
             hit &= h;
             let Some((files, stops)) = loaded else {
                 if let Some(n) = skip_note {

@@ -1,0 +1,134 @@
+{
+ "id": "parcels_us_nj_statewide",
+ "name": "New Jersey Statewide Composite Parcels and MOD-IV Tax Assessment (NJGIN)",
+ "license": "Public Records (New Jersey Office of Information Technology, Office of GIS)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   38.92,
+   -75.56,
+   41.36,
+   -73.89
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  40.87081,
+  -74.11387
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://maps.nj.gov/arcgis/rest/services/Framework/Cadastral/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=PAMS_PIN,PROP_CLASS,PROP_USE,BLDG_DESC,YR_CONSTR,DWELL,COMM_DWELL&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "PAMS_PIN",
+    "use": "PROP_CLASS",
+    "building_start_date": "YR_CONSTR",
+    "building_units": "DWELL",
+    "building_levels": "BLDG_DESC"
+   },
+   "codes": {
+    "use": [
+     [
+      "2",
+      "residential"
+     ],
+     [
+      "4A",
+      "commercial"
+     ],
+     [
+      "4B",
+      "industrial"
+     ],
+     [
+      "4C",
+      "apartments"
+     ],
+     [
+      "3A|3B",
+      "agricultural"
+     ],
+     [
+      "15A|15B",
+      "education"
+     ],
+     [
+      "15C",
+      "public"
+     ],
+     [
+      "15D",
+      "religious"
+     ],
+     [
+      "15E|15F",
+      "public"
+     ],
+     [
+      "1",
+      "vacant"
+     ]
+    ]
+   },
+   "words": {
+    "building_start_date": "@count",
+    "building_units": "@count",
+    "building_levels": [
+     [
+      1,
+      [
+       "^1s"
+      ]
+     ],
+     [
+      1.5,
+      [
+       "^1.5s"
+      ]
+     ],
+     [
+      2,
+      [
+       "^2s"
+      ]
+     ],
+     [
+      2.5,
+      [
+       "^2.5s"
+      ]
+     ],
+     [
+      3,
+      [
+       "^3s"
+      ]
+     ],
+     [
+      4,
+      [
+       "^4s"
+      ]
+     ]
+    ]
+   }
+  }
+ ],
+ "complete": [
+  "parcel"
+ ]
+}

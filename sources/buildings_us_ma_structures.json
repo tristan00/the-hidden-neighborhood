@@ -1,0 +1,41 @@
+{
+ "id": "buildings_us_ma_structures",
+ "name": "Massachusetts Statewide Building Structures (MassGIS)",
+ "license": "Public Domain (Commonwealth of Massachusetts, MassGIS)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   41.23,
+   -73.51,
+   42.89,
+   -69.92
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  42.3333,
+  -71.03186
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Building_Structures/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=STRUCT_ID,LOCAL_ID&outSR=4326&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "STRUCT_ID|LOCAL_ID"
+   }
+  }
+ ]
+}

@@ -23,21 +23,11 @@ pub(crate) fn opt(v: Option<f64>) -> Value {
 }
 
 pub(crate) fn quantile(v: &[f64], q: f64) -> Value {
-    if v.is_empty() {
-        return Value::Null;
-    }
-    let mut s = v.to_vec();
-    s.sort_by(|a, b| a.total_cmp(b));
-    json!(round(s[((s.len() - 1) as f64 * q).round() as usize]))
+    map::quantile(&mut v.to_vec(), q).map_or(Value::Null, |x| json!(round(x)))
 }
 
 pub(crate) fn median(v: &[f64]) -> Option<f64> {
-    if v.is_empty() {
-        return None;
-    }
-    let mut s = v.to_vec();
-    s.sort_by(|a, b| a.total_cmp(b));
-    Some(s[(s.len() - 1) / 2])
+    map::median(&mut v.to_vec())
 }
 
 pub(crate) fn commonest(n: &BTreeMap<String, usize>) -> Option<(&String, usize)> {

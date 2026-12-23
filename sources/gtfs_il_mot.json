@@ -1,0 +1,50 @@
+{
+ "id": "gtfs_il_mot",
+ "name": "Ministry of Transport Israel GTFS Schedule (National)",
+ "license": "Israel Open Data (Ministry of Transport and Road Safety)",
+ "notes": [
+  "National Israel public transit GTFS feed from gtfs.mot.gov.il."
+ ],
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   29.4,
+   34.2,
+   33.4,
+   35.9
+  ]
+ ],
+ "countries": [
+  "ISR"
+ ],
+ "sample": [
+  32.08137,
+  34.7791
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "il_mot",
+    "provider": "Ministry of Transport and Road Safety",
+    "url": "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip",
+    "bbox": [
+     29.4,
+     34.2,
+     33.4,
+     35.9
+    ],
+    "countries": [
+     "IL"
+    ]
+   }
+  ],
+  "max_feeds": 1,
+  "max_feed_bytes": 157286400,
+  "max_table_bytes": 400000000,
+  "pad_m": 60.0
+ },
+ "rules_from": "transit_mobilitydatabase"
+}

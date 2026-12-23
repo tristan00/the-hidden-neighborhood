@@ -1,4 +1,10 @@
 hits = 10
+register_radius_m = 250.0
+address_tolerance_m = 75.0
+place_tolerance_m = 3000.0
+aliases = [["avenue", "ave", "av"], ["street", "st"], ["road", "rd"], ["boulevard", "blvd", "bd"], ["drive", "dr"], ["lane", "ln"], ["place", "pl"], ["highway", "hwy"], ["court", "ct"], ["terrace", "ter"], ["parkway", "pkwy"], ["square", "sq"],
+           ["first", "1st"], ["second", "2nd"], ["third", "3rd"], ["fourth", "4th"], ["fifth", "5th"], ["sixth", "6th"],
+           ["seventh", "7th"], ["eighth", "8th"], ["ninth", "9th"], ["tenth", "10th"], ["eleventh", "11th"], ["twelfth", "12th"]]
 compass = [["north", "n"], ["south", "s"], ["east", "e"], ["west", "w"], ["northeast", "ne"], ["northwest", "nw"], ["southeast", "se"], ["southwest", "sw"]]
 place_parts = ["city", "county", "state"]
 
@@ -13,6 +19,21 @@ url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={
 at = "/address"
 
 [[forward]]
+name = "ign_ban"
+country = ["France", "FR"]
+url = "https://data.geopf.fr/geocodage/search?index=address&limit={n}&q={q}"
+hits = "/features"
+lat = "/geometry/coordinates/1"
+lon = "/geometry/coordinates/0"
+number = "/properties/housenumber"
+street = "/properties/street"
+name_field = "/properties/name"
+address = "/properties"
+localities = ["oldcity", "city", "district"]
+country_code = "countrycode"
+street_type = ["/properties/type", "street"]
+
+[[forward]]
 name = "nominatim"
 url = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit={n}&q={q}"
 hits = ""
@@ -20,7 +41,12 @@ lat = "/lat"
 lon = "/lon"
 number = "/address/house_number"
 street = "/address/road"
-display = "/display_name"
+name_field = "/name"
+address = "/address"
+localities = ["city_district", "suburb", "village", "town", "city", "municipality", "hamlet", "neighbourhood"]
+regions = ["county", "state", "region"]
+country_code = "country_code"
+street_type = ["/category", "highway"]
 
 [[forward]]
 name = "photon"
@@ -30,4 +56,9 @@ lat = "/geometry/coordinates/1"
 lon = "/geometry/coordinates/0"
 number = "/properties/housenumber"
 street = "/properties/street"
-display = "/properties/name"
+name_field = "/properties/name"
+address = "/properties"
+localities = ["district", "locality", "city"]
+regions = ["county", "state", "statecode"]
+country_code = "countrycode"
+street_type = ["/properties/type", "street"]

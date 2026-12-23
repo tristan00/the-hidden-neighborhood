@@ -1,4 +1,3 @@
-use crate::view::{Scene, UNKNOWN};
 use map::claims::matches;
 use map::schema::Map;
 use sources::net;
@@ -8,7 +7,7 @@ use rayon::prelude::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use super::{quantile, Def, Photo, Service, GROUP_IDS};
+use super::{quantile, Def, Photo, Service, GROUP_IDS, UNKNOWN};
 use super::fetch::{crop_pano, list, list_panoramax};
 use super::pose::{across_track, inside_rings, seg_dist, travel_axis, Cues, Pose};
 use super::score::{resize, segment};
@@ -22,10 +21,11 @@ pub(super) struct Posed {
     pub seg: PathBuf,
     pub img: PathBuf,
     pub across: Option<f64>,
+    pub on_bridge: bool,
 }
 
 pub(super) struct Chosen {
-    pub photos: Vec<(Photo, [f64; 2], Option<f64>, Option<f64>)>,
+    pub photos: Vec<(Photo, [f64; 2], Option<f64>, Option<f64>, bool)>,
     pub funnel: serde_json::Map<String, Value>,
     pub stated_off: Vec<f64>,
 }
@@ -61,9 +61,9 @@ pub(super) fn choose(d: &Def, svc: &Service, map: &Map, drives: &BTreeMap<String
                 stated_off.push(map::units::bearing_gap(h, t));
             }
             let nearest = map.streets.iter().map(|st| (st.line.windows(2).map(|w| seg_dist(q, w[0], w[1])).fold(f64::INFINITY, f64::min), st.bridge)).min_by(|a, b| a.0.total_cmp(&b.0));
-            if map.bridges.iter().any(|b| inside_rings(&b.rings, q)) || nearest.is_some_and(|(_, br)| br) {
+            let is_bridge = map.bridges.iter().any(|b| inside_rings(&b.rings, q)) || nearest.is_some_and(|(_, br)| br);
+            if is_bridge {
                 on_bridge += 1;
-                continue;
             }
             match map::sun::elevation(&p.time, p.lat, p.lon) {
                 None => {
@@ -79,7 +79,7 @@ pub(super) fn choose(d: &Def, svc: &Service, map: &Map, drives: &BTreeMap<String
             if last.is_some_and(|l| (l[0] - q[0]).hypot(l[1] - q[1]) < d.spacing) {
                 continue;
             }
-            chosen.push((p, q, travel, across_track(&pos, i, &d.track)));
+            chosen.push((p, q, travel, across_track(&pos, i, &d.track), is_bridge));
             last = Some(q);
         }
     }
@@ -91,7 +91,7 @@ pub(super) fn choose(d: &Def, svc: &Service, map: &Map, drives: &BTreeMap<String
     }
     let funnel = json!({
         "drives_listed": drives.len(), "photos_listed": drives.values().map(Vec::len).sum::<usize>(),
-        "outside_the_square": outside, "without_an_image": no_url, "on_a_bridge_deck_the_map_gives_no_height_for": on_bridge,
+        "outside_the_square": outside, "without_an_image": no_url, "on_a_bridge_deck": on_bridge,
         "night_by_sun_elevation": night, "without_a_readable_time": no_time, "min_sun_elev_deg": d.min_sun_elev_deg,
         "drives_stating_one_heading_for_all_photos": constant_heading_drives,
         "at_spacing": at_spacing, "kept_by_even_stride": chosen.len(),
@@ -99,15 +99,15 @@ pub(super) fn choose(d: &Def, svc: &Service, map: &Map, drives: &BTreeMap<String
     Chosen { photos: chosen, funnel: funnel.as_object().cloned().unwrap_or_default(), stated_off }
 }
 
-pub(super) fn fetch(d: &Def, svc: &Service, cache: &Path, chosen: &[(Photo, [f64; 2], Option<f64>, Option<f64>)]) -> Result<Vec<std::result::Result<PathBuf, String>>> {
+pub(super) fn fetch(d: &Def, svc: &Service, cache: &Path, chosen: &[(Photo, [f64; 2], Option<f64>, Option<f64>, bool)]) -> Result<Vec<std::result::Result<PathBuf, String>>> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(d.fetch_budget_s);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(net::def().per_host).build()?;
     Ok(pool.install(|| {
         chosen
             .par_iter()
-            .map(|(p, _, travel, _)| {
+            .map(|(p, _, travel, _, _)| {
                 let path = cache.join("img").join(format!("{}.jpg", p.id));
-                if !path.exists() && std::time::Instant::now() > deadline {
+                if !net::is_fresh(&path, net::Ttl::Data) && std::time::Instant::now() > deadline {
                     return Err(String::new());
                 }
                 let got = net::cached_bytes(&path, || net::get(&p.url)).map(|_| path.clone()).map_err(|e| format!("{}: {:#}", p.id, e))?;
@@ -115,10 +115,11 @@ pub(super) fn fetch(d: &Def, svc: &Service, cache: &Path, chosen: &[(Photo, [f64
                     (Some(c), true) => {
                         let look = p.heading.or(*travel).unwrap_or(p.azimuth.unwrap_or(0.0));
                         let out = cache.join("img").join(format!("{}_crop_{}.jpg", p.id, net::hash8(&format!("{} {:?} {} {:?}", c.hfov, c.size, look, p.tilt))));
-                        if !out.exists() {
+                        if !net::is_fresh(&out, net::Ttl::Derived) {
                             let pano = image::open(&got).map_err(|e| format!("{}: {e}", p.id))?.to_rgb8();
                             let yaw = look - p.azimuth.unwrap_or(0.0);
                             crop_pano(&pano, yaw, p.tilt.unwrap_or_default(), 0.0, c.hfov, c.size[0], c.size[1]).save(&out).map_err(|e| format!("{}: {e}", p.id))?;
+                            net::mark_refreshed(&out);
                         }
                         Ok(out)
                     }
@@ -173,13 +174,7 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
         "commons" => super::commons::list(svc, map, &cache)?,
         k => bail!("{}: kind must be kartaview, panoramax or commons, not {k}", svc.id),
     };
-    let builder_days: std::collections::BTreeSet<String> = std::fs::read(map_dir.join("ledger.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|l| l["output"]["barrier_photos"]["days"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())).unwrap_or_default();
-    let day = |p: &Photo| p.time.chars().take_while(|c| *c != 'T').collect::<String>();
-    let before: usize = drives.values().map(Vec::len).sum();
-    let drives: BTreeMap<String, Vec<Photo>> = drives.into_iter().map(|(k, v)| (k, v.into_iter().filter(|p| !builder_days.contains(&day(p))).collect::<Vec<_>>())).filter(|(_, v)| !v.is_empty()).collect();
-    let on_builder_days = before - drives.values().map(Vec::len).sum::<usize>();
-    let mut ch = choose(d, svc, map, &drives);
-    ch.funnel.insert("dropped_on_builder_photo_days".into(), json!(on_builder_days));
+    let ch = choose(d, svc, map, &drives);
     let out = map_dir.join("photos").join(&svc.id);
     std::fs::create_dir_all(&out)?;
     let none = |why: &str, funnel: &serde_json::Map<String, Value>| -> Result<Option<String>> {
@@ -211,15 +206,19 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
     std::fs::create_dir_all(&seg_dir)?;
     let pairs: Vec<(PathBuf, PathBuf)> = kept.iter().map(|((p, ..), i)| (i.clone(), seg_dir.join(format!("{}.seg", i.file_stem().and_then(|x| x.to_str()).unwrap_or(&p.id))))).collect();
     let names = segment(d, &pairs, &seg_dir)?;
-    let mut groups: Vec<String> = vec![];
-    let scene = Scene::new(map, &d.scene, &mut groups)?;
+    let mut groups: Vec<String> = d.scene.surface.values().chain(d.scene.barrier.values()).chain(d.scene.prop.values().map(|v| &v.0)).cloned().collect();
+    for x in [&d.scene.building, &d.scene.tree, &d.scene.shrub, &d.scene.marking, &d.scene.sky] {
+        groups.push(x.clone());
+    }
+    groups.sort();
+    groups.dedup();
     let class_group = class_groups(d, &names, &mut groups);
     let road_g: Vec<bool> = (0..GROUP_IDS).map(|g| g < groups.len() && d.pose.road_groups.contains(&groups[g])).collect();
     let [ow, oh] = d.out_size;
     let posed: Vec<std::result::Result<Posed, &'static str>> = kept
         .par_iter()
         .zip(&pairs)
-        .map(|(((p, xy, travel, across), img), (_, seg))| {
+        .map(|(((p, xy, travel, across, on_bridge), img), (_, seg))| {
             let rgb = image::open(img).map_err(|_| "unreadable")?.to_rgb8();
             let (w, h) = (rgb.width() as usize, rgb.height() as usize);
             let raw = std::fs::read(seg).map_err(|_| "no segmentation")?;
@@ -237,6 +236,7 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
                 seg: seg.clone(),
                 img: img.clone(),
                 across: *across,
+                on_bridge: *on_bridge,
             })
         })
         .collect();
@@ -249,6 +249,8 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
     funnel.insert("left_out_by_photo_quality".into(), json!(quality_out));
     funnel.insert("without_a_photo_only_pose".into(), json!(no_pose));
     funnel.insert("posed".into(), json!(posed.len()));
+    let area: Option<map::area::ObservedArea> = std::fs::read(map_dir.join("area.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let scene = super::scene3d::Scene3D::build(map, area.as_ref(), &d.scene, &groups)?;
     let mut report = super::compare::compare(d, svc, map, &scene, &groups, &class_group, &names, &posed, &out)?;
     report["facade"] = super::facade::run(d, svc, map, &scene, &groups, &posed, &out).unwrap_or_else(|e| json!({"read": 0, "reason": format!("{e:#}")}));
     let stated = json!({
@@ -264,4 +266,31 @@ pub(super) fn run_service(map_dir: &Path, d: &Def, svc: &Service, map: &Map) -> 
     }
     std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&report)?)?;
     Ok(Some(format!("{}: {} posed from the photo alone, {} compared in {:.1}s -> {}", svc.id, posed.len(), report["compared"], t0.elapsed().as_secs_f64(), out.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::schema::{Bridge, Street};
+
+    #[test]
+    fn choose_keeps_bridge_photos() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let d: Def = map::defs::load("photos").unwrap();
+        let svcs = super::super::load_services(&d).unwrap();
+        let svc = &svcs[0];
+        let map = Map {
+            meta: map::schema::Meta { lat: 0.0, lon: 0.0, half_size: 50.0, ..Default::default() },
+            streets: vec![Street { id: 0, line: vec![[-10.0, 0.0], [10.0, 0.0]], bridge: true, ..Default::default() }],
+            bridges: vec![Bridge { kind: "road".into(), rings: vec![vec![[-10.0, -4.0], [10.0, -4.0], [10.0, 4.0], [-10.0, 4.0], [-10.0, -4.0]]], line: vec![[-10.0, 0.0], [10.0, 0.0]], deck: vec![3.0, 3.0], ..Default::default() }],
+            ..Default::default()
+        };
+        let mut drives = BTreeMap::new();
+        drives.insert("d1".into(), vec![Photo { id: "p1".into(), seq: "d1".into(), idx: 0, lat: 0.0, lon: 0.0, time: "2025-06-21T12:00:00Z".into(), url: "http://x/1.jpg".into(), heading: Some(90.0), fov: 70.0, azimuth: None, tilt: None }]);
+        let ch = choose(&d, svc, &map, &drives);
+        assert_eq!(ch.photos.len(), 1);
+        assert!(ch.photos[0].4);
+        assert_eq!(ch.funnel["on_a_bridge_deck"].as_u64(), Some(1));
+    }
 }

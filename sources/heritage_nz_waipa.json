@@ -1,0 +1,50 @@
+{
+ "id": "heritage_nz_waipa",
+ "name": "Waipa District Heritage Buildings (Waikato, New Zealand)",
+ "license": "CC BY 4.0 (Waipa District Council)",
+ "notes": [
+  "Waipa District Plan WaipaDistrictPlan_Policy_Heritage_Points_Heritage_Building/FeatureServer/0 mapped to historic civic_place points in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 50,
+ "coverage": [
+  [
+   -38.2,
+   175.05,
+   -37.72,
+   175.68
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -37.91021,
+  175.4688
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services9.arcgis.com/OsxSXqmTWVTZQ9ie/arcgis/rest/services/WaipaDistrictPlan_Policy_Heritage_Points_Heritage_Building/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=FID,Reference,site_name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "FID": "*"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "site_name",
+    "register_id": "Reference"
+   }
+  }
+ ]
+}

@@ -27,6 +27,10 @@ pub fn load<T: DeserializeOwned>(name: &str) -> Result<T> {
     typed(raw(name)?, name)
 }
 
+pub fn try_load<T: DeserializeOwned>(name: &str) -> Option<Result<T>> {
+    ROOT.get().map(|_| load(name))
+}
+
 pub fn typed<T: DeserializeOwned>(v: toml::Value, name: &str) -> Result<T> {
     v.try_into().with_context(|| format!("defs/{name}.toml does not match what the code expects"))
 }

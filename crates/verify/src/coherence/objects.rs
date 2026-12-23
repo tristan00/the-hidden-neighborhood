@@ -1,4 +1,4 @@
-use super::grid::WALK;
+use super::grid::{SIDEWALK, WALK, WATER};
 use super::scene::{at, at_poly, pt, pts, Scene};
 use super::{Check, Def};
 use map::claims::matches;
@@ -23,6 +23,7 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     let mut out = standing(s, d);
     out.push(before_doors(s, d));
     out.push(tree_pits(s, d));
+    out.push(parked_cars(s, d));
     out.push(yard_surfaces(s, d));
     out.extend(inlets(s, d));
     out
@@ -82,9 +83,47 @@ fn before_doors(s: &Scene, d: &Def) -> Check {
     k
 }
 
+fn poly_center(m: &geo::MultiPolygon) -> Option<P> {
+    use geo::BoundingRect;
+    let r = m.bounding_rect()?;
+    let c = r.center();
+    Some(P { x: c.x, y: c.y })
+}
+
 fn tree_pits(s: &Scene, d: &Def) -> Check {
     let (c, o) = (&d.common, &d.objects);
-    let mut k = Check::new("filled trees on paving stand in a pit", format!("hard: a filled tree on a walking surface with no {} within {} m", o.pits, c.touch));
+    let mut k = Check::new("filled trees on paving stand in a pit", format!("hard: a filled tree on a walking surface with no {} surface within {} m", o.pits, c.touch));
+    let pits: Vec<(&map::schema::Surface, geo::MultiPolygon)> = s
+        .map
+        .surfaces
+        .iter()
+        .filter(|f| matches(Some(&f.kind), &o.pits))
+        .map(|f| (f, gx::poly_of(&f.rings)))
+        .collect();
+    let collars: Vec<(&map::schema::Surface, geo::MultiPolygon)> = s
+        .map
+        .surfaces
+        .iter()
+        .filter(|f| f.area_use == "tree_pit_collar")
+        .map(|f| (f, gx::poly_of(&f.rings)))
+        .collect();
+    let collar_owner: Vec<Option<usize>> = collars
+        .iter()
+        .map(|(_, cpoly)| {
+            let cc = poly_center(cpoly);
+            pits.iter()
+                .enumerate()
+                .filter_map(|(pi, (_, ppoly))| {
+                    let dist = Euclidean.distance(ppoly, cpoly);
+                    (dist <= 0.5).then(|| {
+                        let cdist = cc.zip(poly_center(ppoly)).map_or(f64::INFINITY, |(a, b)| gx::dist(a, b));
+                        (dist, cdist, pi)
+                    })
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)))
+                .map(|(_, _, pi)| pi)
+        })
+        .collect();
     for t in s.map.trees.iter().filter(|t| !t.filled_by.is_empty()) {
         let p = pt(t.p);
         let Some(cell) = s.grid.at(p) else { continue };
@@ -92,8 +131,112 @@ fn tree_pits(s: &Scene, d: &Def) -> Check {
             continue;
         }
         k.tested += 1;
-        if !s.map.props.iter().any(|q| matches(Some(&q.kind), &o.pits) && gx::dist(pt(q.p), p) <= c.touch) {
-            k.failed.push(format!("tree ({}) at {} on paving with no pit", t.filled_by, at(p)));
+        let gp = geo::Point(p);
+        let matched = pits.iter().enumerate().find(|(_, (_, poly))| poly.contains(&gp) || Euclidean.distance(&gp, poly) <= c.touch);
+        match matched {
+            None => k.failed.push(format!("tree ({}) at {} on paving with no {} surface", t.filled_by, at(p), o.pits)),
+            Some((pi, (pit, _))) if pit.filled_by == "fill/complete" => {
+                for (ci, (col, _)) in collars.iter().enumerate() {
+                    if collar_owner[ci] == Some(pi) && (col.kind != "concrete" || col.material != "concrete" || col.lift < pit.lift + 0.04) {
+                        k.failed.push(format!("tree_pit collar at {} violates concrete/lift contract (kind={}, material={}, lift={:.3})", at(p), col.kind, col.material, col.lift));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    k
+}
+
+fn parked_cars(s: &Scene, d: &Def) -> Check {
+    let mut k = Check::new(
+        "parked cars clear crossings, hydrants, sidewalks and other cars",
+        "hard: filled car props must have valid size, no footprint overlap, and respect kerbside clearances".into(),
+    );
+    let cars: Vec<(usize, &map::schema::Prop)> = s
+        .map
+        .props
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.kind == "car" && !p.filled_by.is_empty() && s.inside(pt(p.p)))
+        .collect();
+    if cars.is_empty() {
+        return k;
+    }
+    let offstreet = gx::union_all(
+        &s.map
+            .surfaces
+            .iter()
+            .filter(|f| matches(Some(&f.kind), "driveway|parking_bay|parking_lane|apron"))
+            .map(|f| gx::poly_of(&f.rings))
+            .collect::<Vec<_>>(),
+    );
+    let crossings: Vec<Vec<P>> = s
+        .map
+        .markings
+        .iter()
+        .filter(|m| matches(Some(&m.kind), &d.streets.crossings) && m.line.len() >= 2)
+        .map(|m| pts(&m.line))
+        .collect();
+    let hydrants: Vec<P> = s.map.props.iter().filter(|p| p.kind == "fire_hydrant").map(|p| pt(p.p)).collect();
+    let bus_stops: Vec<P> = s.map.props.iter().filter(|p| p.kind == "bus_stop" || p.bus_shelter()).map(|p| pt(p.p)).collect();
+    let street_lines: Vec<Vec<P>> = s.map.streets.iter().map(|st| pts(&st.line)).collect();
+
+    for (idx, (_, car)) in cars.iter().enumerate() {
+        k.tested += 1;
+        let p = pt(car.p);
+        let gp = geo::Point(p);
+        let parse_attr = |key: &str| car.attrs.get(key).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+        let len_ok = parse_attr("length").is_some_and(|v| (3.0..=7.0).contains(&v));
+        let wid_ok = parse_attr("width").is_some_and(|v| (1.3..=2.8).contains(&v));
+        if !len_ok || !wid_ok || !(1.0..=3.0).contains(&car.height) || !car.yaw.is_finite() {
+            k.failed.push(format!("car at {} has invalid dims (attrs={:?}, h={:.2})", at(p), car.attrs, car.height));
+            continue;
+        }
+        if s.blds.contains(&gp) {
+            k.failed.push(format!("car at {} inside building", at(p)));
+        }
+        if s.grid.at(p).is_some_and(|cell| s.grid.has(cell, WATER)) {
+            k.failed.push(format!("car at {} in water", at(p)));
+        }
+        let fp = car.car_footprint();
+        if crossings.iter().any(|l| gx::line_dist(p, l) < 2.0) {
+            k.failed.push(format!("car at {} overlaps crosswalk", at(p)));
+        }
+        if hydrants.iter().any(|&h| fp.overlaps(gx::Footprint::new([h.x, h.y], [1.0, 0.0], 0.3, 0.3), 0.5)) {
+            k.failed.push(format!("car at {} blocks fire_hydrant", at(p)));
+        }
+        for (_, other) in &cars[idx + 1..] {
+            if fp.overlaps(other.car_footprint(), 0.0) {
+                k.failed.push(format!("car at {} overlaps car at {}", at(p), at(pt(other.p))));
+                break;
+            }
+        }
+        if !offstreet.contains(&gp) {
+            if bus_stops.iter().any(|&bs| gx::dist(p, bs) < 3.5) {
+                k.failed.push(format!("kerbside car at {} blocks bus stop/shelter", at(p)));
+            }
+            if s.grid.at(p).is_some_and(|cell| s.grid.has(cell, SIDEWALK)) {
+                let near_st = s
+                    .map
+                    .streets
+                    .iter()
+                    .zip(&street_lines)
+                    .filter(|(st, l)| !st.context && !st.bridge && l.len() >= 2)
+                    .map(|(st, l)| {
+                        let (q, _, seg) = gx::line_closest(p, l);
+                        (gx::dist(p, q), st, l, q, seg)
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                let kerb_ok = near_st.is_some_and(|(_, st, l, q, seg)| {
+                    let dir = gx::sub(l[(seg + 1).min(l.len() - 1)], l[seg]);
+                    let side = if gx::cross(dir, gx::sub(p, q)) > 0.0 { 0 } else { 1 };
+                    matches!(st.parking[side].position.as_str(), "on_kerb" | "half_on_kerb")
+                });
+                if !kerb_ok {
+                    k.failed.push(format!("kerbside car at {} parked on sidewalk without on_kerb permission", at(p)));
+                }
+            }
         }
     }
     k
@@ -203,4 +346,188 @@ fn spacing(s: &Scene, d: &Def, all: &[Inlet]) -> Check {
         }
     }
     k
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::schema::{Map, Marking, Prop, SideParking, Street, Surface, Tree};
+
+    fn load_def() -> Def {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        map::defs::load("coherence").unwrap()
+    }
+
+    fn car_prop(x: f64, y: f64, yaw: f64) -> Prop {
+        let mut attrs = BTreeMap::new();
+        attrs.insert("length".into(), "4.50".into());
+        attrs.insert("width".into(), "1.85".into());
+        Prop {
+            kind: "car".into(),
+            p: [x, y],
+            yaw,
+            height: 1.5,
+            text: String::new(),
+            source: "fill".into(),
+            inferred: false,
+            attrs,
+            filled_by: "place".into(),
+        }
+    }
+
+    #[test]
+    fn tree_pits_asserts_surface_and_collar_contract() {
+        let d = load_def();
+        let mut map = Map::default();
+        map.meta.half_size = 30.0;
+        map.surfaces.push(Surface {
+            kind: "paving".into(),
+            rings: vec![vec![[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0], [-10.0, -10.0]]],
+            lift: 0.15,
+            ..Default::default()
+        });
+        map.trees.push(Tree {
+            p: [0.0, 0.0],
+            height: 6.0,
+            crown: 3.0,
+            crown_base: 2.0,
+            leaf: "broadleaf".into(),
+            species: String::new(),
+            genus: String::new(),
+            leaf_cycle: String::new(),
+            trunk: 0.25,
+            form: String::new(),
+            form_from: String::new(),
+            profile: vec![],
+            source: "fill".into(),
+            inferred: true,
+            filled_by: "fill/complete".into(),
+        });
+
+        let s_missing = Scene::new(&map, None, &d);
+        assert_eq!(tree_pits(&s_missing, &d).failed.len(), 1);
+
+        map.surfaces.push(Surface {
+            kind: "tree_pit".into(),
+            rings: vec![vec![[-0.8, -1.5], [0.8, -1.5], [0.8, 1.5], [-0.8, 1.5], [-0.8, -1.5]]],
+            lift: 0.15,
+            source: "tree".into(),
+            inferred: true,
+            filled_by: "fill/complete".into(),
+            ..Default::default()
+        });
+        map.surfaces.push(Surface {
+            kind: "concrete".into(),
+            rings: vec![vec![[-0.94, -1.64], [0.94, -1.64], [0.94, 1.64], [-0.94, 1.64], [-0.94, -1.64]]],
+            lift: 0.22,
+            area_use: "tree_pit_collar".into(),
+            material: "concrete".into(),
+            source: "tree".into(),
+            inferred: true,
+            filled_by: "fill/complete".into(),
+            ..Default::default()
+        });
+        let s_ok = Scene::new(&map, None, &d);
+        let res = tree_pits(&s_ok, &d);
+        assert!(res.failed.is_empty(), "expected tree_pit surface+collar to pass: {:?}", res.failed);
+
+        map.surfaces.last_mut().unwrap().lift = 0.15;
+        let s_bad_collar = Scene::new(&map, None, &d);
+        assert_eq!(tree_pits(&s_bad_collar, &d).failed.len(), 1);
+
+        map.surfaces.last_mut().unwrap().lift = 0.22;
+        map.trees.push(Tree {
+            p: [2.0, 0.0],
+            height: 6.0,
+            crown: 3.0,
+            crown_base: 2.0,
+            leaf: "broadleaf".into(),
+            species: String::new(),
+            genus: String::new(),
+            leaf_cycle: String::new(),
+            trunk: 0.25,
+            form: String::new(),
+            form_from: String::new(),
+            profile: vec![],
+            source: "fill".into(),
+            inferred: true,
+            filled_by: "fill/complete".into(),
+        });
+        map.surfaces.push(Surface {
+            kind: "tree_pit".into(),
+            rings: vec![vec![[1.2, -1.5], [2.8, -1.5], [2.8, 1.5], [1.2, 1.5], [1.2, -1.5]]],
+            lift: 0.0,
+            source: "tree".into(),
+            inferred: true,
+            filled_by: "fill/complete".into(),
+            ..Default::default()
+        });
+        map.surfaces.push(Surface {
+            kind: "concrete".into(),
+            rings: vec![vec![[1.06, -1.64], [2.94, -1.64], [2.94, 1.64], [1.06, 1.64], [1.06, -1.64]]],
+            lift: 0.07,
+            area_use: "tree_pit_collar".into(),
+            material: "concrete".into(),
+            source: "tree".into(),
+            inferred: true,
+            filled_by: "fill/complete".into(),
+            ..Default::default()
+        });
+        let s_neighbor = Scene::new(&map, None, &d);
+        let res_neighbor = tree_pits(&s_neighbor, &d);
+        assert!(res_neighbor.failed.is_empty(), "neighbor collar with lift=0.07 must not fail adjacent raised pit: {:?}", res_neighbor.failed);
+    }
+
+    #[test]
+    fn parked_cars_validates_clearances_and_on_kerb_sidewalks() {
+        let d = load_def();
+        let mut map = Map::default();
+        map.meta.half_size = 40.0;
+        map.streets.push(Street {
+            id: 1,
+            name: "Oak".into(),
+            class: "residential".into(),
+            line: vec![[0.0, -30.0], [0.0, 30.0]],
+            half: [3.5, 3.5],
+            lanes: 2,
+            sidewalk: [2.0, 2.0],
+            parking: [
+                SideParking { position: "on_kerb".into(), orientation: "parallel".into(), depth: 2.0 },
+                SideParking::default(),
+            ],
+            ..Default::default()
+        });
+        map.markings.push(Marking {
+            kind: "crosswalk".into(),
+            line: vec![[-3.5, 0.0], [3.5, 0.0]],
+            width: 3.0,
+            ..Default::default()
+        });
+        map.props.push(Prop {
+            kind: "fire_hydrant".into(),
+            p: [3.6, -15.0],
+            yaw: 0.0,
+            height: 0.8,
+            text: String::new(),
+            source: "obs".into(),
+            inferred: false,
+            attrs: BTreeMap::new(),
+            filled_by: String::new(),
+        });
+
+        map.props.push(car_prop(-4.4, 15.0, 0.0));
+        map.props.push(car_prop(2.4, 15.0, 0.0));
+        let s_ok = Scene::new(&map, None, &d);
+        let res_ok = parked_cars(&s_ok, &d);
+        assert!(res_ok.failed.is_empty(), "valid on_kerb and carriageway cars should pass: {:?}", res_ok.failed);
+
+        map.props.push(car_prop(4.4, 15.0, 0.0));
+        map.props.push(car_prop(2.4, 0.5, 0.0));
+        map.props.push(car_prop(2.4, -15.0, 0.0));
+        map.props.push(car_prop(2.4, 15.5, 0.0));
+        let s_bad = Scene::new(&map, None, &d);
+        let res_bad = parked_cars(&s_bad, &d);
+        assert_eq!(res_bad.failed.len(), 4, "expected 4 clearance failures, got: {:?}", res_bad.failed);
+    }
 }

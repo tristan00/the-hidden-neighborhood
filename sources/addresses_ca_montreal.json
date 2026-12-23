@@ -1,0 +1,45 @@
+{
+ "id": "addresses_ca_montreal",
+ "name": "Ville de Montreal Adresses Ponctuelles",
+ "license": "CC BY 4.0 (Ville de Montreal)",
+ "role": "facts",
+ "adapter": "csv_points",
+ "priority": 60,
+ "coverage": [
+  [
+   45.4,
+   -73.98,
+   45.71,
+   -73.47
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  45.53792,
+  -73.63864
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://donnees.montreal.ca/dataset/63317d72-426e-41fa-bfef-b0f28bb06ce1/resource/fed5fd02-5535-458e-b13f-66e7a31a6d78/download/adresses.csv",
+  "lat_field": "LATITUDE",
+  "lon_field": "LONGITUDE",
+  "id_field": "ID_ADRESSE"
+ },
+ "rules": [
+  {
+   "match": {
+    "ADDR_DE": "*",
+    "SPECIFIQUE": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "ADDR_DE",
+    "street": "SPECIFIQUE",
+    "register_id": "ID_ADRESSE"
+   }
+  }
+ ]
+}

@@ -1,0 +1,63 @@
+{
+ "id": "land_cover_esa_worldcover",
+ "name": "ESA WorldCover 2021 v200 (global 10 m land cover, AWS S3 COG)",
+ "license": "CC BY 4.0 (ESA WorldCover Consortium)",
+ "role": "raster",
+ "adapter": "stac_cog",
+ "priority": -1,
+ "provides": "land_cover",
+ "coverage": "global",
+ "sample": [
+  1.352,
+  103.82
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "layers": [
+   {
+    "items": {
+     "kind": "grid",
+     "crs": 4326,
+     "size": 3.0,
+     "url": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{ns}{lat02}{ew}{lon03}_Map.tif"
+    },
+    "bands": [
+     "raw_class"
+    ],
+    "resampling": "nearest",
+    "nodata": 0.0,
+    "max_files": 4
+   }
+  ],
+  "pixel_m": 10.0,
+  "max_px": 1000,
+  "max_nodata_share": 0.5,
+  "legend": {
+   "codes": [
+    [10, "mixed_trees"],
+    [20, "shrub"],
+    [30, "grass"],
+    [40, "crop"],
+    [50, "paved"],
+    [60, "bare"],
+    [70, "snow"],
+    [80, "water"],
+    [90, "wetland"],
+    [95, "wetland"],
+    [100, "shrub"]
+   ]
+  },
+  "script": "tools/cog_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "rasterio",
+    "rasterio"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ]
+ }
+}

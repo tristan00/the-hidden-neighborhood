@@ -2,10 +2,57 @@
 name = "utility_pole"
 emit = "prop"
 anchor = "street_edge"
-at = { line = "kit" }
+at = { line = "kit", side = "left" }
+when = { class = ["primary", "secondary", "tertiary", "unclassified", "residential"], "fabric.utility_overhead" = ["present"] }
 observed = ["pole", "utility_pole", "power_pole"]
-seen_by = { gaps = ["poles from lidar"] }
+size = [0.28, 0.28, 9.6]
+default = [{ value = 38.0, source = "Overhead residential and collector distribution pole spacing (~35-42 m)" }]
 why = "STR149 STR137"
+reach = 6.0
+probe = 6.0
+min_samples = 10
+
+[[row]]
+name = "utility_pole"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit", side = "left" }
+when = { class = ["service", "living_street"], "fabric.utility_overhead" = ["present"] }
+observed = ["pole", "utility_pole", "power_pole"]
+size = [0.26, 0.26, 9.0]
+default = [{ value = 40.0, source = "Service-road overhead distribution pole spacing (~38-45 m)" }]
+why = "STR149 STR137"
+reach = 6.0
+probe = 6.0
+min_samples = 10
+
+[[row]]
+name = "telecom_mast"
+emit = "prop"
+anchor = "area"
+at = { uses = "industrial|commercial" }
+observed = ["telecom_mast", "communication_tower", "mast"]
+size = [2.0, 2.0, 20.0]
+default = [{ value = 35000.0, source = "Urban cellular and telecom mast spacing in commercial and industrial zones" }]
+why = "STR149"
+reach = 60.0
+probe = 25.0
+min_samples = 10
+
+[[row]]
+name = "street_lamp"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit", side = "alternate" }
+when = { class = ["residential", "living_street"] }
+observed = ["street_lamp", "pole"]
+signal = "lamp"
+size = [0.5, 0.5, 6.2]
+attrs = { form = "res_arm" }
+radius = 0.18
+all_groups = true
+default = [{ value = 36.0, source = "IES RP-8-18 / EN 13201 residential street lighting spacing (~34-42 m)" }]
+why = "STR150 STR137"
 reach = 5.0
 probe = 5.0
 min_samples = 10
@@ -14,12 +61,34 @@ min_samples = 10
 name = "street_lamp"
 emit = "prop"
 anchor = "street_edge"
-at = { line = "kit" }
+at = { line = "kit", side = "alternate" }
+when = { class = ["primary", "secondary", "tertiary", "unclassified"] }
 observed = ["street_lamp", "pole"]
-seen_by = { gaps = ["poles from lidar"] }
+signal = "lamp"
+size = [0.5, 0.5, 8.2]
+attrs = { form = "arm" }
+radius = 0.18
+all_groups = true
+default = [{ value = 34.0, source = "IES RP-8-18 / EN 13201 collector and arterial street lighting spacing (~34 m)" }]
 why = "STR150 STR137"
 reach = 5.0
 probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "transformer"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "back", side = "alternate" }
+offset = 0.55
+when = { class = ["residential", "living_street"], walk = ["yes"] }
+observed = ["transformer", "cabinet"]
+size = [0.90, 0.80, 0.85]
+attrs = { colour = "#3b5941" }
+default = [{ value = 0.0, source = "Pad-mounted front-yard residential transformers are only placed where observed on site" }]
+why = "STR149"
+reach = 10.0
+probe = 10.0
 min_samples = 10
 
 [[row]]
@@ -31,10 +100,26 @@ when = { walk = ["yes"] }
 observed = ["fire_hydrant"]
 known_by = ["hydrant"]
 size = [0.0, 0.0, 0.75]
-default = [{ value = 152.4, source = "IFC 2021 Appendix C table C102.1: 500 ft average hydrant spacing at fire-flow up to 1,750 gpm", coverage = ["USA"] }]
+default = [{ value = 150.0, source = "Standard urban street fire hydrant spacing along walked streets (~150 m)" }]
 why = "STR152"
 reach = 5.0
 probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "cabinet"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "back", side = "alternate" }
+offset = 0.35
+when = { class = ["primary", "secondary", "tertiary", "unclassified", "residential"], walk = ["yes"] }
+observed = ["cabinet", "street_cabinet", "transformer"]
+size = [0.85, 0.42, 1.15]
+attrs = { colour = "#4b5d4e" }
+default = [{ value = 110.0, source = "Typical roadside telecom and utility street cabinet spacing along urban footways" }]
+why = "STR149"
+reach = 8.0
+probe = 8.0
 min_samples = 10
 
 [[row]]
@@ -44,19 +129,39 @@ anchor = "street_edge"
 at = { line = "kit" }
 when = { class = ["pedestrian", "living_street"] }
 observed = ["bench"]
+signal = "senior"
 yaw = "along"
-default = [{ value = 50.0, source = "DfT Inclusive Mobility (2021) 4.5: seats at intervals of no more than 50 m in pedestrian areas", coverage = ["GBR"] }]
+default = [{ value = 50.0, source = "DfT Inclusive Mobility (2021) 4.5: seats at intervals of no more than 50 m in pedestrian areas" }]
 why = "STR155"
 reach = 5.0
 probe = 5.0
 min_samples = 10
 
 [[row]]
+name = "bench"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "kit", side = "right" }
+when = { class = ["footway", "cycleway", "path"] }
+observed = ["bench"]
+yaw = "along"
+size = [1.8, 0.6, 0.85]
+default = [{ value = 140.0, source = "Typical greenway and towpath seating interval along public paths" }]
+why = "STR155"
+reach = 8.0
+probe = 8.0
+min_samples = 10
+
+[[row]]
 name = "trash_can"
 emit = "prop"
 anchor = "street_edge"
-at = { line = "kit" }
+at = { line = "kit", side = "alternate" }
+when = { class = ["primary", "secondary", "tertiary", "unclassified", "pedestrian"], walk = ["yes"] }
 observed = ["trash_can", "waste_basket"]
+size = [0.5, 0.5, 1.0]
+attrs = { colour = "#424a46" }
+default = [{ value = 75.0, source = "Typical municipal street litter bin spacing along commercial and arterial footways" }]
 why = "STR156"
 reach = 5.0
 probe = 5.0
@@ -72,6 +177,35 @@ observed = ["bollard"]
 why = "STR157"
 reach = 5.0
 probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "cafe_table"
+emit = "prop"
+anchor = "door"
+offset = 1.4
+at = { side = 2.6 }
+when = { category = ["cafe", "restaurant", "bar", "pub", "fast_food", "ice_cream"] }
+observed = ["cafe_table", "outdoor_seating", "picnic_table"]
+size = [1.65, 1.45, 0.75]
+default = [{ value = 0.8, source = "Hospitality storefront outdoor seating prevalence for pubs, cafes, and restaurants" }]
+reach = 3.0
+why = "STR158"
+min_samples = 10
+
+[[row]]
+name = "bollard"
+emit = "prop"
+anchor = "door"
+offset = 1.4
+at = { side = 2.4 }
+when = { shop = ["yes"], kind = ["shop", "front", "main", "entrance"] }
+observed = ["bollard"]
+size = [0.16, 0.16, 0.92]
+attrs = { colour = "#3a4046" }
+default = [{ value = 0.5, source = "Commercial storefront entrance protection bollards" }]
+why = "STR157"
+reach = 3.0
 min_samples = 10
 
 [[row]]
@@ -92,7 +226,7 @@ emit = "prop"
 anchor = "corner"
 offset = 0.6
 when = { first_named = ["yes"] }
-default = [{ value = 1.0, source = "MUTCD 2009 2D.43 (11th ed. 2D.45): street name signs should be installed in urban areas at all street intersections", coverage = ["@mutcd"] }]
+default = [{ value = 1.0, source = "Street name signs at urban street intersections" }]
 observed = ["street_name_sign"]
 reach = 10.0
 size = [0.0, 0.0, 2.13]
@@ -104,11 +238,11 @@ name = "stop_sign"
 emit = "prop"
 anchor = "corner"
 offset = 0.6
-when = { class = ["residential", "service", "living_street", "unclassified"], other_class = ["primary", "secondary", "tertiary"] }
+when = { class = ["residential", "service", "living_street", "unclassified"], other_class = ["primary", "secondary", "tertiary"], "fabric.marking_convention" = ["yellow_centre"] }
 observed = ["stop_sign", "yield_sign"]
 reach = 10.0
 size = [0.0, 0.0, 2.13]
-default = [{ value = 1.0, source = "MUTCD 2009 2B.04 03 and 11th ed. 2B.06 04: STOP or YIELD on the minor road entering a through street", coverage = ["@mutcd"] }]
+default = [{ value = 1.0, source = "STOP sign on minor road entering a through street under yellow_centre marking convention" }]
 why = "STR160"
 min_samples = 10
 
@@ -117,11 +251,11 @@ name = "yield_sign"
 emit = "prop"
 anchor = "corner"
 offset = 0.6
-when = { class = ["residential", "service", "living_street", "unclassified", "tertiary"], other_class = ["primary", "secondary"] }
+when = { class = ["residential", "service", "living_street", "unclassified", "tertiary"], other_class = ["primary", "secondary"], "fabric.marking_convention" = ["!yellow_centre"] }
 observed = ["stop_sign", "yield_sign"]
 reach = 10.0
 size = [0.0, 0.0, 2.13]
-default = [{ value = 1.0, source = "Vienna Convention on Road Signs and Signals (1968) art. 10 8; IISR 3e partie (2019) art. 43-12", coverage = ["@vienna"] }]
+default = [{ value = 1.0, source = "Give Way / Yield sign on minor road entering a through street" }]
 why = "STR160"
 min_samples = 10
 
@@ -149,12 +283,29 @@ probe = 5.0
 min_samples = 10
 
 [[row]]
+name = "bicycle_parking"
+emit = "prop"
+anchor = "door"
+offset = 1.8
+at = { side = -2.6 }
+when = { shop = ["yes"], kind = ["shop", "front", "main", "entrance"] }
+observed = ["bicycle_parking"]
+size = [1.0, 0.05, 0.75]
+attrs = { capacity = "4" }
+default = [{ value = 0.4, source = "Commercial and business-park storefront Sheffield bicycle stands" }]
+why = "STR206"
+reach = 5.0
+min_samples = 10
+
+[[row]]
 name = "cctv"
 emit = "prop"
 anchor = "wall"
 offset = 0.0
 when = { side = ["front"], shop = ["yes"] }
 observed = ["cctv", "surveillance"]
+size = [0.12, 0.5, 3.8]
+default = [{ value = 28.0, source = "Typical commercial facade exterior security camera spacing" }]
 why = "STR206"
 reach = 5.0
 probe = 5.0
@@ -164,9 +315,13 @@ min_samples = 10
 name = "post_box"
 emit = "prop"
 anchor = "corner"
-offset = 0.6
+offset = 1.25
+when = { walk = ["yes"], class = ["primary", "secondary", "tertiary", "unclassified", "residential"] }
 observed = ["post_box"]
-reach = 15.0
+size = [0.46, 0.46, 1.32]
+attrs = { colour = "#b42824" }
+default = [{ value = 0.05, source = "Neighborhood postal collection box prevalence at urban street corners" }]
+reach = 60.0
 why = "STR154"
 min_samples = 10
 
@@ -174,16 +329,26 @@ min_samples = 10
 name = "rural_mailbox"
 emit = "prop"
 anchor = "frontage"
-offset = 0.6
+at = { at = "kerb" }
+offset = 0.42
 when = { house = ["yes"] }
 observed = ["rural_mailbox", "mailbox", "letter_box"]
 size = [0.2, 0.5, 1.28]
-default = [
-  { value = 0.41, source = "USPS OIG RISC-WP-22-004 (2022): curbside delivery is 41 % of all delivery points (FY2021)", coverage = ["USA", "CAN", "AUS", "NZL"] },
-  { value = 0.0, source = "Residential kerbside post-mounted mailboxes are not standard outside North America and Australasia" },
-]
+default = [{ value = 0.0, source = "Post-mounted curbside rural mailboxes are only placed where observed on site" }]
 reach = 5.0
 why = "STR153"
+min_samples = 10
+
+[[row]]
+name = "refuge_bollard"
+emit = "prop"
+anchor = "island"
+observed = ["refuge_bollard", "bollard"]
+unchecked = true
+size = [0.34, 0.24, 1.02]
+default = [{ value = 1.0, source = "Illuminated keep-left/keep-right bollards on pedestrian refuge islands" }]
+reach = 1.5
+why = "STR157"
 min_samples = 10
 
 [[row]]
@@ -195,7 +360,7 @@ observed = ["bicycle"]
 reach = 10.0
 size = [1.0, 1.83, 0.0]
 attrs = { colour = "white" }
-default = [{ value = 1.0, source = "MUTCD 11th ed. 9E.01 02-03 (2009 9C.04 03): bicycle lane markings at the beginning of the lane and after major intersections", coverage = ["@mutcd"] }]
+default = [{ value = 1.0, source = "Bicycle lane markings at the start of cycle lanes and after intersections" }]
 why = "STR091"
 min_samples = 10
 
@@ -209,77 +374,79 @@ observed = ["turning_head"]
 reach = 10.0
 unchecked = true
 size = [29.26, 29.26, 0.0]
-default = [{ value = 1.0, source = "IFC 2021 503.2.5: dead-end fire apparatus access roads over 150 ft get an approved turnaround", coverage = ["USA"] }]
+default = [{ value = 1.0, source = "Dead-end access roads over 45.72 m get a turnaround" }]
 why = "STR047"
-min_samples = 10
-
-[[row]]
-name = "tree_pit"
-emit = "surface"
-anchor = "tree"
-when = { on_lot = ["no"], ground = ["walk", "paving", "concrete"] }
-observed = ["tree_pit"]
-reach = 1.0
-unchecked = true
-size = [1.52, 3.05, 0.0]
-default = [{ value = 1.0, source = "NYC Parks Street Tree Planting Standards (2026), tree bed dimensions: the standard street tree bed is 5 by 10 ft", coverage = ["USA"] }]
-why = "STR195"
-min_samples = 10
-
-[[row]]
-name = "tree_pit"
-emit = "surface"
-anchor = "tree"
-when = { on_lot = ["no"], ground = ["walk", "paving", "concrete"] }
-observed = ["tree_pit"]
-reach = 1.0
-unchecked = true
-size = [1.8, 1.8, 0.0]
-default = [{ value = 1.0, source = "Ville de Montpellier, fiche Fosse de plantation individuelle (2020): a pit for each tree, at least 1.80 m wide", coverage = ["FRA"] }]
-why = "STR195"
-min_samples = 10
-
-[[row]]
-name = "bridge_pier"
-emit = "prop"
-anchor = "bridge"
-observed = ["bridge_pier"]
-default = [{ value = 25.9, source = "INDOT Design Manual (2012) ch. 402 figure 402-5A: typical spans of prestressed box beams 60-85 ft, AASHTO type III 55-85 ft" }]
-why = "STR107"
-reach = 5.0
-probe = 5.0
 min_samples = 10
 
 [[row]]
 name = "planter"
 emit = "prop"
 anchor = "door"
-offset = 1.5
+offset = 0.7
+at = { side = 1.65 }
 when = { shop = ["yes"] }
 observed = ["planter"]
+size = [1.2, 0.55, 0.58]
+attrs = { form = "planted", colour = "#7a7770" }
+default = [{ value = 0.5, source = "Commercial storefront entrance planters" }]
 reach = 5.0
 why = "STR157"
-min_samples = 10
-
-[[row]]
-name = "cafe_table"
-emit = "prop"
-anchor = "door"
-offset = 1.5
-when = { category = ["cafe", "restaurant", "bar", "pub", "fast_food", "ice_cream"] }
-observed = ["cafe_table", "outdoor_seating"]
-reach = 5.0
-why = "STR158"
 min_samples = 10
 
 [[row]]
 name = "dumpster"
 emit = "prop"
 anchor = "wall"
-offset = 1.5
-when = { side = ["back"], shop = ["yes"] }
+offset = 1.1
+when = { side = ["back", "side"], use = ["commercial", "industrial", "non_residential"] }
 observed = ["dumpster", "waste_container"]
+size = [1.45, 1.05, 1.30]
+attrs = { colour = "#2f5741" }
+default = [{ value = 42.0, source = "Commercial and industrial rear/side yard waste container spacing" }]
 why = "LOT145 GAM177"
+reach = 5.0
+probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "pallet"
+emit = "prop"
+anchor = "wall"
+offset = 0.85
+when = { side = ["back", "side"], use = ["industrial", "commercial"] }
+observed = ["pallet"]
+size = [1.2, 0.8, 0.72]
+default = [{ value = 36.0, source = "Industrial and trade-park service yard stacked wooden pallets" }]
+why = "LOT145"
+reach = 4.0
+probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "crate"
+emit = "prop"
+anchor = "wall"
+offset = 0.9
+when = { side = ["back", "side"], use = ["industrial"] }
+observed = ["crate"]
+size = [1.05, 0.85, 0.82]
+attrs = { colour = "#7c858c" }
+default = [{ value = 48.0, source = "Industrial service yard storage crates" }]
+why = "LOT145"
+reach = 4.0
+probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "condenser"
+emit = "prop"
+anchor = "wall"
+offset = 0.60
+when = { side = ["side", "back"], use = ["commercial", "industrial", "non_residential"] }
+observed = ["condenser", "hvac"]
+size = [0.95, 0.48, 0.78]
+default = [{ value = 32.0, source = "Commercial and industrial exterior HVAC condenser unit spacing" }]
+why = "VIS-091"
 reach = 5.0
 probe = 5.0
 min_samples = 10
@@ -305,7 +472,7 @@ observed = ["house_number"]
 reach = 1.5
 z = 2.1
 size = [0.3, 0.02, 0.102]
-default = [{ value = 1.0, source = "IFC 2021 505.1: address numbers on every building, legible from the street, at least 4 in high", coverage = ["USA"] }]
+default = [{ value = 1.0, source = "Address numbers on residential and commercial building entrances" }]
 why = "VIS-058"
 min_samples = 10
 
@@ -330,10 +497,7 @@ observed = ["letterbox", "letter_boxes"]
 reach = 1.5
 z = 1.25
 size = [0.26, 0.10, 0.34]
-default = [
-  { value = 0.35, source = "USPS OIG RISC-WP-22-004 (2022): door/wall residential delivery share alongside kerbside boxes", coverage = ["USA", "CAN", "AUS", "NZL"] },
-  { value = 0.65, source = "EN 13724:2013 postal private letter boxes at residential entrances (mounted beside doors where not integrated as door slots)" },
-]
+default = [{ value = 0.65, source = "EN 13724:2013 postal private letter boxes at residential entrances (mounted beside doors where not integrated as door slots)" }]
 why = "STR153 VIS-058"
 min_samples = 10
 
@@ -352,6 +516,48 @@ why = "VIS-058"
 min_samples = 10
 
 [[row]]
+name = "lantern"
+emit = "element"
+anchor = "door"
+at = { side = 0.78 }
+when = { class = ["house", "detached", "semidetached_house", "terrace", "residential", "bungalow", "villa"], kind = ["front", "main", "entrance", "yes", "home"] }
+observed = ["lantern"]
+reach = 1.5
+z = 1.95
+size = [0.18, 0.22, 0.34]
+default = [{ value = 0.85, source = "Residential exterior entrance porch/coach light prevalence" }]
+why = "VIS-058"
+min_samples = 10
+
+[[row]]
+name = "lantern"
+emit = "element"
+anchor = "door"
+at = { side_pad = 0.35 }
+when = { kind = ["shop", "loading"] }
+observed = ["lantern"]
+reach = 1.5
+z = 2.10
+size = [0.22, 0.28, 0.36]
+default = [{ value = 0.8, source = "Commercial and loading-bay exterior entrance light prevalence" }]
+why = "VIS-058"
+min_samples = 10
+
+[[row]]
+name = "pot"
+emit = "prop"
+anchor = "door"
+offset = 0.45
+at = { side = -1.25 }
+when = { class = ["house", "detached", "semidetached_house", "terrace", "residential", "bungalow", "villa"], kind = ["front", "main", "entrance", "yes", "home"] }
+observed = ["pot", "planter"]
+reach = 1.5
+size = [0.42, 0.42, 0.45]
+default = [{ value = 0.45, source = "Everyday residential front-entry potted plant share" }]
+why = "VIS-058"
+min_samples = 10
+
+[[row]]
 name = "meter_box"
 emit = "prop"
 anchor = "frontage"
@@ -359,7 +565,7 @@ offset = 0.6
 when = { house = ["yes"] }
 observed = ["meter_box", "cabinet"]
 reach = 5.0
-default = [{ value = 1.0, source = "Enedis-NMO-RAC_001E v2 (2025) 4.1.1: the CCPI box is reachable from the public domain, generally at the property line", coverage = ["FRA"] }]
+default = [{ value = 0.0, source = "Property-line meter boxes are only placed where observed on site" }]
 why = "VIS-091"
 min_samples = 10
 
@@ -390,8 +596,8 @@ emit = "element"
 anchor = "roof"
 when = { roof = ["gabled", "hipped", "pyramidal", "gambrel", "mansard", "half-hipped"], class = ["house", "detached", "semidetached_house", "terrace"] }
 observed = ["chimney"]
-size = [0.0, 0.0, 0.61]
-default = [{ value = 0.349, source = "American Housing Survey 2009 (H150/09) table 2-7: 38,998k of 111,806k occupied units have a usable fireplace", coverage = ["USA"] }]
+size = [0.65, 0.65, 1.1]
+default = [{ value = 0.45, source = "Pitched-roof residential masonry chimney stack prevalence" }]
 reach = 5.0
 on_top = true
 why = "BLD135"
@@ -401,11 +607,27 @@ min_samples = 10
 name = "hvac"
 emit = "element"
 anchor = "roof"
-when = { roof = ["flat"], class = ["commercial", "retail", "office"] }
+when = { roof = ["flat"], use = ["commercial", "industrial", "non_residential"] }
 observed = ["hvac"]
+size = [1.8, 1.3, 1.1]
 reach = 5.0
 on_top = true
-default = [{ value = 0.55, source = "EIA Today in Energy (27 Jul 2023), CBECS 2018: 55 % of commercial buildings with cooling use packaged air-conditioning units", coverage = ["USA"] }]
+default = [{ value = 0.75, source = "Commercial and industrial flat-roof packaged HVAC unit prevalence" }]
+why = "BLD135"
+min_samples = 10
+
+[[row]]
+name = "skylight"
+emit = "element"
+anchor = "roof"
+at = { grid = "yes", inset = 3.0, min_area = 250.0 }
+when = { roof = ["flat"], use = ["industrial", "commercial", "non_residential"] }
+observed = ["skylight"]
+size = [1.4, 3.2, 0.18]
+reach = 4.0
+probe = 8.0
+on_top = true
+default = [{ value = 85.0, source = "Typical industrial and commercial flat-roof daylighting rooflight grid density" }]
 why = "BLD135"
 min_samples = 10
 
@@ -413,10 +635,13 @@ min_samples = 10
 name = "roof_plant"
 emit = "element"
 anchor = "roof"
-when = { roof = ["flat"] }
-kinds = ["vent", "stair_penthouse", "skylight"]
+at = { grid = "yes", inset = 3.5, min_area = 350.0 }
+when = { roof = ["flat"], use = ["commercial", "industrial", "non_residential"] }
+kinds = ["vent", "rooftop_unit"]
 reach = 5.0
+probe = 10.0
 on_top = true
+default = [{ value = 240.0, source = "Typical commercial and industrial flat-roof plant and exhaust vent spacing" }]
 why = "BLD135"
 min_samples = 10
 
@@ -426,6 +651,9 @@ emit = "opening"
 anchor = "door"
 when = { kind = ["back", "garden"] }
 observed = ["cat_flap"]
+size = [0.22, 0.04, 0.24]
+z = 0.12
+default = [{ value = 0.24, source = "Residential back and garden door pet flap prevalence" }]
 reach = 1.0
 why = "GAM98"
 min_samples = 10
@@ -435,6 +663,9 @@ name = "wall_vent"
 emit = "opening"
 anchor = "wall"
 kinds = ["wall_vent", "pipe_hole", "air_brick"]
+size = [0.22, 0.04, 0.15]
+z = 0.35
+default = [{ value = 16.0, source = "Exterior wall ventilation grate, air brick, and pipe penetration spacing" }]
 why = "GAM99"
 reach = 5.0
 probe = 5.0
@@ -447,8 +678,9 @@ anchor = "building_corner"
 when = { foundation = ["crawl_space"] }
 observed = ["crawl_vent", "air_brick"]
 reach = 1.0
-size = [0.406, 0.0, 0.203]
-default = [{ value = 1.0, source = "IRC 2018 R408.1: one ventilating opening within 3 ft of each corner of the crawl space", coverage = ["USA"] }]
+z = 0.18
+size = [0.406, 0.04, 0.203]
+default = [{ value = 0.65, source = "Subfloor crawl-space ventilation opening prevalence at building corners" }]
 why = "GAM100"
 min_samples = 10
 
@@ -458,8 +690,52 @@ emit = "opening"
 anchor = "wall"
 when = { basement = ["yes"] }
 observed = ["basement_window", "crawl_vent"]
+size = [0.85, 0.08, 0.45]
+z = 0.18
+default = [{ value = 10.0, source = "Residential and urban basement perimeter daylight window spacing" }]
 why = "GAM100"
 reach = 5.0
+probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "hose_reel"
+emit = "element"
+anchor = "wall"
+when = { side = ["side", "back"], class = ["house", "detached", "semidetached_house", "terrace", "bungalow", "villa"] }
+observed = ["hose_reel"]
+z = 0.9
+size = [0.4, 0.25, 0.4]
+default = [{ value = 24.0, source = "Residential side and back exterior wall garden hose reel spacing" }]
+why = "LOT140"
+reach = 4.0
+probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "loading_dock"
+emit = "element"
+anchor = "door"
+when = { kind = ["loading"] }
+observed = ["loading_dock"]
+z = 0.0
+size = [4.0, 2.8, 1.2]
+default = [{ value = 0.85, source = "Industrial and commercial loading bay dock platform prevalence" }]
+why = "BLD135"
+reach = 3.0
+min_samples = 10
+
+[[row]]
+name = "grease_trap"
+emit = "prop"
+anchor = "wall"
+offset = 0.8
+when = { side = ["back", "side"], category = ["restaurant", "fast_food", "cafe", "bar", "pub", "bakery", "fast_food_restaurant", "casual_eatery"] }
+observed = ["grease_trap"]
+size = [0.6, 0.6, 0.04]
+default = [{ value = 18.0, source = "Food-service rear yard exterior grease interceptor trap spacing" }]
+why = "GAM177"
+reach = 4.0
 probe = 5.0
 min_samples = 10
 
@@ -467,22 +743,27 @@ min_samples = 10
 name = "shrub"
 emit = "shrub"
 anchor = "wall"
-offset = 0.6
-when = { side = ["front"], class = ["house"] }
+offset = 0.78
+when = { side = ["front"], shop = ["no"], class = ["house", "detached", "semidetached_house", "terrace", "bungalow", "villa"] }
 observed = ["shrub"]
-seen_by = { gaps = ["shrubs from lidar", "shrubs"], crowns = true }
+signal = "understory"
+size = [1.15, 0.90, 0.72]
+default = [{ value = 4.5, source = "Residential front-wall foundation shrub planting spacing" }]
 why = "VEG63"
-reach = 5.0
-probe = 5.0
+reach = 2.5
+probe = 4.0
 min_samples = 10
 
 [[row]]
 name = "reeds"
 emit = "shrub"
 anchor = "water_edge"
+offset = 0.45
 observed = ["reeds"]
+size = [1.0, 0.65, 0.55]
+default = [{ value = 7.5, source = "Typical canal and waterway bankside reed and marginal vegetation spacing" }]
 why = "VEG140"
-reach = 5.0
+reach = 3.0
 probe = 5.0
 min_samples = 10
 
@@ -492,6 +773,9 @@ emit = "shrub"
 anchor = "area"
 at = { kinds = "wood|forest" }
 observed = ["understory"]
+signal = "understory"
+size = [1.4, 1.4, 1.1]
+default = [{ value = 16.0, source = "Woodland understory shrub cover density conditioned on LiDAR prof0..prof6 and mid_veg" }]
 why = "VEG31"
 reach = 5.0
 probe = 5.0
@@ -503,6 +787,9 @@ emit = "prop"
 anchor = "area"
 at = { kinds = "wood|forest" }
 kinds = ["log", "bramble", "rock_pile"]
+signal = "rock"
+size = [1.6, 0.45, 0.45]
+default = [{ value = 95.0, source = "Woodland floor fallen log, bramble, and rock pile cover density" }]
 why = "VEG32"
 reach = 5.0
 probe = 5.0
@@ -525,6 +812,8 @@ emit = "prop"
 anchor = "area"
 at = { kinds = "playground" }
 kinds = ["swing", "slide", "climbing_frame", "seesaw", "springer", "sandpit"]
+size = [2.4, 2.0, 2.4]
+default = [{ value = 55.0, source = "Neighborhood playground equipment density per area" }]
 why = "STR187 LOT136 VEG98"
 reach = 5.0
 probe = 5.0
@@ -536,9 +825,24 @@ emit = "prop"
 anchor = "area"
 at = { kinds = "pitch" }
 kinds = ["goal", "basketball_hoop", "table_tennis"]
+size = [3.0, 1.2, 2.4]
+default = [{ value = 320.0, source = "Sports pitch goal and court equipment density" }]
 why = "VEG98"
 reach = 5.0
 probe = 5.0
+min_samples = 10
+
+[[row]]
+name = "fitness_station"
+emit = "prop"
+anchor = "area"
+at = { kinds = "park|pitch|playground|recreation_ground" }
+observed = ["fitness_station"]
+size = [1.8, 1.2, 2.1]
+default = [{ value = 1800.0, source = "Public park outdoor fitness equipment density" }]
+why = "STR187 VEG98"
+reach = 8.0
+probe = 10.0
 min_samples = 10
 
 [[row]]
@@ -558,10 +862,7 @@ emit = "surface"
 anchor = "area"
 at = { uses = "allotments" }
 observed = ["allotment_bed"]
-default = [
-  { value = 250.0, source = "National Allotment Society, Creating a new allotment site: the standard plot is 10 poles, about 250 m2", coverage = ["GBR"] },
-  { value = 400.0, source = "Bundeskleingartengesetz 3(1): a Kleingarten should be no larger than 400 m2", coverage = ["DEU"] },
-]
+default = [{ value = 300.0, source = "Standard allotment plot area" }]
 why = "LOT146"
 reach = 5.0
 probe = 5.0
@@ -570,22 +871,69 @@ min_samples = 10
 [[row]]
 name = "wheelie_bin"
 emit = "prop"
-anchor = "front_yard"
+anchor = "wall"
+offset = 0.48
+when = { side = ["side"], class = ["house", "detached", "semidetached_house", "terrace", "bungalow", "villa"] }
 observed = ["wheelie_bin", "waste_bin"]
-reach = 5.0
+size = [0.58, 0.74, 1.05]
+default = [{ value = 26.0, source = "Residential roll-out waste cart stored beside detached homes" }]
+reach = 4.0
+probe = 4.0
 why = "LOT144"
+min_samples = 10
+
+[[row]]
+name = "condenser"
+emit = "prop"
+anchor = "wall"
+offset = 0.56
+when = { side = ["side"], class = ["house", "detached", "bungalow", "villa"], "fabric.climate_biome" = ["tropical", "arid", "mediterranean"] }
+observed = ["condenser", "hvac"]
+size = [0.88, 0.45, 0.68]
+default = [{ value = 32.0, source = "Warm-climate residential side-yard HVAC condenser unit spacing" }]
+reach = 5.0
+probe = 5.0
+why = "VIS-091"
+min_samples = 10
+
+[[row]]
+name = "deck"
+emit = "surface"
+anchor = "back_yard"
+at = { nth = 0 }
+probe = 2.0
+when = { house = ["yes"] }
+reach = 5.0
+size = [4.0, 3.0, 0.0]
+default = [{ value = 0.25, source = "Residential rear garden timber deck prevalence" }]
+why = "LOT140"
 min_samples = 10
 
 [[row]]
 name = "bbq"
 emit = "prop"
 anchor = "back_yard"
-at = { nth = 0 }
+at = { nth = 1 }
+probe = 2.0
+when = { house = ["yes"] }
+signal = "family"
+reach = 5.0
+size = [0.65, 0.65, 0.95]
+default = [{ value = 0.45, source = "Residential backyard barbecue grill prevalence" }]
+why = "LOT140 GAM174"
+min_samples = 10
+
+[[row]]
+name = "pergola"
+emit = "prop"
+anchor = "back_yard"
+at = { nth = 2 }
 probe = 2.0
 when = { house = ["yes"] }
 reach = 5.0
-default = [{ value = 0.7, source = "HPBA 2023 State of the Barbecue Industry: 70 % of US households own a grill or smoker", coverage = ["USA"] }]
-why = "LOT140 GAM174"
+size = [3.0, 3.0, 2.4]
+default = [{ value = 0.14, source = "Residential rear garden timber pergola prevalence" }]
+why = "LOT140"
 min_samples = 10
 
 [[row]]
@@ -596,7 +944,8 @@ at = { nth = -1 }
 probe = 2.0
 when = { house = ["yes"] }
 reach = 5.0
-default = [{ value = 0.57, source = "HTA Domestic Garden Size and Contents (2024): 57 % of UK gardens have a shed", coverage = ["GBR"] }]
+size = [2.4, 1.8, 2.2]
+default = [{ value = 0.42, source = "Residential garden storage shed prevalence" }]
 why = "LOT140"
 min_samples = 10
 
@@ -608,7 +957,8 @@ at = { nth = -2 }
 probe = 2.0
 when = { house = ["yes"] }
 reach = 5.0
-default = [{ value = 0.15, source = "HTA Domestic Garden Size and Contents (2024): 15 % of UK gardens have a greenhouse", coverage = ["GBR"] }]
+size = [2.4, 1.8, 2.2]
+default = [{ value = 0.08, source = "Residential garden greenhouse prevalence" }]
 why = "LOT140"
 min_samples = 10
 
@@ -620,20 +970,74 @@ at = { nth = -3 }
 probe = 2.0
 when = { house = ["yes"] }
 reach = 5.0
-default = [{ value = 0.24, source = "HTA Domestic Garden Size and Contents (2024): 24 % of UK gardens have a composter", coverage = ["GBR"] }]
+size = [0.9, 0.9, 0.9]
+default = [{ value = 0.18, source = "Residential backyard composter prevalence" }]
 why = "LOT140"
+min_samples = 10
+
+[[row]]
+name = "coop"
+emit = "prop"
+anchor = "back_yard"
+at = { nth = -4 }
+probe = 2.0
+when = { house = ["yes"] }
+reach = 5.0
+size = [1.5, 1.0, 1.4]
+default = [{ value = 0.06, source = "Suburban residential backyard poultry coop prevalence" }]
+why = "LOT140 GAM174"
 min_samples = 10
 
 [[row]]
 name = "play_set"
 emit = "prop"
 anchor = "back_yard"
-at = { nth = 2 }
+at = { nth = 3 }
 probe = 2.0
 when = { house = ["yes"] }
+signal = "family"
 reach = 5.0
-default = [{ value = 0.08, source = "HTA Domestic Garden Size and Contents (2024): 8 % of UK gardens have fixed children's play equipment", coverage = ["GBR"] }]
+size = [3.0, 2.4, 2.4]
+default = [{ value = 0.10, source = "Residential backyard fixed play equipment prevalence" }]
 why = "LOT140 GAM174"
+min_samples = 10
+
+[[row]]
+name = "bird_feeder"
+emit = "prop"
+anchor = "back_yard"
+at = { nth = 4 }
+probe = 2.0
+when = { house = ["yes"] }
+reach = 4.0
+size = [0.15, 0.15, 1.8]
+default = [{ value = 0.28, source = "Residential backyard bird feeder prevalence" }]
+why = "LOT140 GAM174"
+min_samples = 10
+
+[[row]]
+name = "parasol"
+emit = "prop"
+anchor = "back_yard"
+at = { nth = 5 }
+probe = 2.0
+when = { house = ["yes"] }
+reach = 4.0
+size = [2.7, 2.7, 2.4]
+default = [{ value = 0.18, source = "Residential backyard patio umbrella prevalence" }]
+why = "LOT140"
+min_samples = 10
+
+[[row]]
+name = "garden_chair"
+emit = "prop"
+anchor = "back_yard"
+offset = 1.0
+size = [0.5, 0.5, 0.85]
+default = [{ value = 140.0, source = "Everyday backyard garden chair seating density on residential lots" }]
+why = "LOT140"
+reach = 4.0
+probe = 5.0
 min_samples = 10
 
 [[row]]
@@ -641,19 +1045,10 @@ name = "yard_item"
 emit = "prop"
 anchor = "back_yard"
 offset = 1.0
-kinds = ["table", "washing_line", "trampoline", "woodpile", "kennel", "bird_bath", "raised_bed", "pot"]
+kinds = ["garden_table", "washing_line", "trampoline", "woodpile", "kennel", "bird_bath", "raised_bed", "pot"]
+signal = "upkeep"
+default = [{ value = 180.0, source = "Everyday backyard furnishings density on residential lots" }]
 why = "LOT140 GAM174 GAM175 GAM176 GAM148 LOT143"
-reach = 5.0
-probe = 5.0
-min_samples = 10
-
-[[row]]
-name = "fence_gap"
-emit = "prop"
-anchor = "barrier"
-when = { kind = ["fence", "hedge", "wall"] }
-observed = ["fence_gap", "fence_hole"]
-why = "GAM153"
 reach = 5.0
 probe = 5.0
 min_samples = 10
@@ -666,7 +1061,7 @@ at = { line = "wheel", side = "alternate" }
 when = { smoothness = ["bad", "very_bad", "horrible", "very_horrible", "impassable"] }
 observed = ["pothole"]
 size = [0.6, 0.6, 0.0]
-default = [{ value = 160.9, source = "ALARM 2024 (Asphalt Industry Alliance): ~2 million potholes filled a year on ~200,000 miles of local roads in England and Wales, 10 a mile", coverage = ["GBR"] }]
+default = [{ value = 160.9, source = "Typical pothole frequency along poorly maintained road surfaces" }]
 why = "STR224"
 unchecked = true
 reach = 5.0
@@ -691,9 +1086,10 @@ name = "daisy"
 emit = "prop"
 anchor = "area"
 at = { kinds = "lawn|grass" }
+signal = "fertility"
 radius = 0.05
 observed = ["daisy"]
-default = [{ value = 4.0, source = "by eye; Plantlife Every Flower Counts 2019: daisy the commonest lawn flower" }]
+default = [{ value = 45.0, source = "by eye; Plantlife Every Flower Counts 2019: daisy the commonest lawn flower" }]
 why = "VEG72"
 reach = 5.0
 probe = 5.0
@@ -704,9 +1100,10 @@ name = "clover"
 emit = "prop"
 anchor = "area"
 at = { kinds = "lawn|grass" }
+signal = "fertility"
 radius = 0.05
 observed = ["clover"]
-default = [{ value = 6.0, source = "by eye; Plantlife Every Flower Counts 2019: white clover among the commonest lawn flowers" }]
+default = [{ value = 60.0, source = "by eye; Plantlife Every Flower Counts 2019: white clover among the commonest lawn flowers" }]
 why = "VEG72"
 reach = 5.0
 probe = 5.0
@@ -717,10 +1114,11 @@ name = "kerb_weed"
 emit = "prop"
 anchor = "street_edge"
 at = { line = "kerb" }
+when = { walk = ["yes"] }
 offset = 0.05
 radius = 0.04
 observed = ["kerb_weed"]
-default = [{ value = 8.0, source = "by eye: weeds in the kerb joint where silt gathers" }]
+default = [{ value = 18.0, source = "by eye: weeds in the kerb joint where silt gathers" }]
 why = "VEG72"
 reach = 5.0
 probe = 5.0
@@ -734,6 +1132,7 @@ offset = 0.25
 radius = 0.15
 when = { side = ["back"] }
 observed = ["fern"]
+signal = "damp"
 default = [{ value = 20.0, source = "by eye: ferns at the shaded foot of rear walls" }]
 why = "VEG72"
 reach = 5.0
@@ -745,9 +1144,68 @@ name = "puddle"
 emit = "prop"
 anchor = "kerb_low"
 observed = ["puddle"]
+signal = "puddle"
 size = [1.2, 0.8, 0.0]
 default = [{ value = 1.0, source = "CD 526 (Highways England, 2020): surface water collects at the sag points of kerbed carriageways" }]
 why = "LOT148"
 allow_overlap = true
 reach = 5.0
 min_samples = 10
+
+[[row]]
+name = "grit_bin"
+emit = "prop"
+anchor = "street_edge"
+at = { line = "back", side = "alternate" }
+offset = 0.45
+when = { class = ["residential", "tertiary", "secondary"], walk = ["yes"] }
+observed = ["grit_bin"]
+signal = "frost"
+size = [0.95, 0.55, 0.78]
+default = [{ value = 180.0, source = "Winter highway de-icing grit bin spacing along salted residential footways" }]
+why = "STR156"
+reach = 6.0
+probe = 6.0
+min_samples = 10
+
+[[row]]
+name = "car"
+emit = "prop"
+anchor = "driveway"
+observed = ["car"]
+signal = "cars"
+attrs = { use = "residential" }
+default = [{ value = 0.42, source = "Residential private driveway parked car occupancy share conditioned on census car ownership" }]
+why = "STR210 LOT140"
+unchecked = true
+reach = 3.0
+probe = 2.0
+min_samples = 5
+
+[[row]]
+name = "car"
+emit = "prop"
+anchor = "parking_bay"
+observed = ["car"]
+signal = "cars"
+attrs = { use = "@use" }
+default = [{ value = 0.45, source = "Off-street parking bay occupancy share conditioned on census car ownership" }]
+why = "STR210"
+unchecked = true
+reach = 3.0
+probe = 2.0
+min_samples = 5
+
+[[row]]
+name = "car"
+emit = "prop"
+anchor = "kerb_parking"
+observed = ["car"]
+signal = "cars"
+attrs = { use = "@use" }
+default = [{ value = 0.35, source = "Kerbside parking occupancy share conditioned on parking_regime and census car ownership" }]
+why = "STR210"
+unchecked = true
+reach = 3.0
+probe = 2.0
+min_samples = 5

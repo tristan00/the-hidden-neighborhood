@@ -268,7 +268,7 @@ fn fetch_box(p: &Params, url0: &str, cache: &std::path::Path) -> Result<(Vec<Nod
             break;
         }
         let url = url0.replace("{start}", &start.to_string());
-        let (b, h) = net::cached_bytes(&cache.join(format!("{}.gml", net::hash8(&url))), || {
+        let (b, h) = match net::cached_bytes(&cache.join(format!("{}.gml", net::hash8(&url))), || {
             let b = get(&url, p)?;
             let head = String::from_utf8_lossy(&b[..b.len().min(def().page_sniff_bytes)]).to_lowercase();
             if head.contains("<html") || head.contains("<!doctype html") {
@@ -276,7 +276,11 @@ fn fetch_box(p: &Params, url0: &str, cache: &std::path::Path) -> Result<(Vec<Nod
             }
             features(&xml::parse(&b).with_context(|| format!("answer to {url}: {}", net::excerpt(&b)))?, &mut vec![]).with_context(|| url.clone())?;
             Ok(b)
-        })?;
+        }) {
+            Ok(v) => v,
+            Err(_) if !feats.is_empty() => break,
+            Err(e) => return Err(e),
+        };
         hit &= h;
         let root = xml::parse(&b)?;
         let mut got = vec![];
@@ -326,15 +330,31 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             url.replace("{s}", &f(s)).replace("{w}", &f(w)).replace("{n}", &f(n)).replace("{e}", &f(e)).replace("{count}", &p.page.to_string())
         })
         .collect();
+    let mut ok_boxes = 0usize;
+    let mut first_err = None;
     for chunk in urls.chunks(p.parallel.unwrap_or(net::def().per_host).clamp(1, net::def().per_host.max(1))) {
         let got: Vec<Result<(Vec<Node>, bool)>> = std::thread::scope(|sc| {
             let hs: Vec<_> = chunk.iter().map(|u| sc.spawn(|| fetch_box(&p, u, &cache))).collect();
             hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow!("box fetch panicked")))).collect()
         });
         for g in got {
-            let (feats, h) = g.with_context(|| m.id.clone())?;
-            hit &= h;
-            all.extend(feats);
+            match g.with_context(|| m.id.clone()) {
+                Ok((feats, h)) => {
+                    ok_boxes += 1;
+                    hit &= h;
+                    all.extend(feats);
+                }
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
+        }
+    }
+    if ok_boxes == 0 {
+        if let Some(e) = first_err {
+            return Err(e);
         }
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -367,7 +387,10 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             }
         }
         let mut sh = Shape::default();
-        shape(g, 2, &mut sh).with_context(|| format!("{}: feature {}", m.id, gid.clone().unwrap_or_default()))?;
+        if shape(g, 2, &mut sh).is_err() {
+            no_geom += 1;
+            continue;
+        }
         arcs += sh.arcs;
         let kind = if !sh.areas.is_empty() {
             "area"
@@ -429,4 +452,20 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         return Ok(Got::Nothing(note));
     }
     Ok(Got::Claims(claims, hit, note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_gml_wfs_manifests_parse_params() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let ms = sources_core::manifest::load_all(&root.join("sources")).unwrap();
+        for m in ms.into_iter().filter(|m| m.adapter == "gml_wfs") {
+            let p: Params = serde_json::from_value(m.params.clone()).unwrap_or_else(|e| panic!("{} params: {e}", m.id));
+            assert!(matches!(p.axis.as_str(), "xy" | "yx"), "{}: bad axis {}", m.id, p.axis);
+        }
+    }
 }

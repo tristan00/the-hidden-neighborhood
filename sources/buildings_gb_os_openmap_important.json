@@ -1,0 +1,94 @@
+{
+ "id": "buildings_gb_os_openmap_important",
+ "name": "OS OpenMap Local Important Buildings (Great Britain, Ordnance Survey ArcGIS)",
+ "license": "Open Government Licence v3 (Crown copyright and database right, Ordnance Survey)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 46,
+ "coverage": [
+  [
+   49.7,
+   -8.7,
+   61.0,
+   2.0
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  51.59533,
+  -0.03358
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.arcgis.com/qHLhLQrcvEnxjtPr/arcgis/rest/services/OS_OpenMap_Local_Buildings/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ID,DISTNAME,BUILDGTHEM,CLASSIFICA&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ID": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "register_id": "ID",
+    "name": "DISTNAME",
+    "type": "CLASSIFICA|BUILDGTHEM"
+   },
+   "codes": {
+    "type": [
+     [
+      "Place Of Worship|Religious*",
+      "church"
+     ],
+     [
+      "Higher Or University Education|Higher or University Education",
+      "university"
+     ],
+     [
+      "*Education*|*School*|*College*",
+      "school"
+     ],
+     [
+      "*Hospital*|*Hospice*|Medical Care*",
+      "hospital"
+     ],
+     [
+      "*Fire Station*",
+      "fire_station"
+     ],
+     [
+      "*Railway Station*",
+      "train_station"
+     ],
+     [
+      "*Sports*|*Leisure*|*Swimming*",
+      "sports_centre"
+     ],
+     [
+      "*Museum*|*Art Gallery*",
+      "museum"
+     ],
+     [
+      "*Library*",
+      "library"
+     ],
+     [
+      "*Theatre*|*Cinema*|*Concert*",
+      "theatre"
+     ],
+     [
+      "*",
+      "public"
+     ]
+    ]
+   }
+  }
+ ]
+}

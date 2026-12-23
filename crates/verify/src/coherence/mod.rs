@@ -66,6 +66,7 @@ pub fn check_all(map: &Map, game: Option<&GameLayer>) -> Result<Vec<Check>> {
     let d: Def = defs::load("coherence")?;
     let mut out = run_checks(map, game, &d);
     out.extend(crate::fill::check_map(map)?);
+    out.extend(crate::stage3::check_map(map, game)?);
     Ok(out)
 }
 
@@ -94,8 +95,22 @@ pub fn run(dir: &Path) -> Result<()> {
         Ok(b) => Some(serde_json::from_slice(&b).with_context(|| format!("reading {}", gpath.display()))?),
         Err(_) => None,
     };
+    let lpath = dir.join("ledger.json");
+    let ledger_json: Option<Value> = match std::fs::read(&lpath) {
+        Ok(b) => match serde_json::from_slice(&b) {
+            Ok(v) => Some(v),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    };
     let t = std::time::Instant::now();
-    let checks = check_all(&map, game.as_ref())?;
+    let mut checks = check_all(&map, game.as_ref())?;
+    let l_input = ledger_json.as_ref().map(crate::fill::LedgerInput::Json);
+    checks.push(crate::fill::provenance_check(&map, l_input));
+    let l_input = ledger_json.as_ref().map(crate::fill::LedgerInput::Json);
+    checks.push(crate::fill::timing_checks(l_input));
+    let l_input = ledger_json.as_ref().map(crate::fill::LedgerInput::Json);
+    let prov = crate::fill::write_provenance(dir, &map, l_input)?;
     let mut out = serde_json::Map::new();
     let (mut failing, mut flagging) = (0, 0);
     for c in &checks {
@@ -105,6 +120,8 @@ pub fn run(dir: &Path) -> Result<()> {
         flagging += (!c.flagged.is_empty()) as usize;
         out.insert(c.name.into(), json!({"tested": c.tested, "failed": c.failed.len(), "flagged": c.flagged.len(), "bounds": c.bounds, "info": c.info, "failures": c.failed, "flags": c.flagged}));
     }
+    out.insert("fill_provenance".into(), serde_json::to_value(&prov)?);
+    out.insert("fill_stages_ms".into(), serde_json::to_value(&prov.fill_stages_ms)?);
     out.insert("game_layer".into(), Value::from(game.is_some()));
     out.insert("seconds".into(), Value::from(t.elapsed().as_secs_f64()));
     std::fs::write(dir.join("check.json"), serde_json::to_vec_pretty(&Value::Object(out))?)?;

@@ -1,0 +1,62 @@
+{
+ "id": "street_lamps_ie_south_dublin",
+ "name": "South Dublin County Council public lighting",
+ "license": "CC BY 4.0 (South Dublin County Council)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   53.22,
+   -6.53,
+   53.37,
+   -6.26
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "sample": [
+  53.329,
+  -6.358
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/PxbTDTskGHCe4sv6/arcgis/rest/services/Public_Lighting_SDCC/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,Unit_Number,LAMPNAME&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "lamp_type": "LAMPNAME",
+    "ref": "Unit_Number"
+   },
+   "codes": {
+    "lamp_type": [
+     [
+      "LED|LED-FLOOD",
+      "led"
+     ],
+     [
+      "SON|SOND|SONUD|SOX|SOXE",
+      "sodium"
+     ],
+     [
+      "CDO-T|COSMO",
+      "metal_halide"
+     ],
+     [
+      "MBFU",
+      "mercury"
+     ]
+    ]
+   }
+  }
+ ]
+}

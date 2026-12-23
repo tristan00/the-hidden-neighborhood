@@ -1,0 +1,111 @@
+{
+ "id": "transit_pt_direct",
+ "name": "Portugal Direct Metro GTFS Transit Feeds (STCP Porto)",
+ "license": "CC BY 4.0 (STCP / Porto Open Data)",
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   41.0,
+   -8.75,
+   41.3,
+   -8.45
+  ],
+  [
+   38.55,
+   -9.5,
+   38.95,
+   -8.95
+  ]
+ ],
+ "countries": [
+  "PRT"
+ ],
+ "sample": [
+  41.18574,
+  -8.64983
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "pt_porto_stcp",
+    "provider": "STCP Porto",
+    "url": "https://dadosabertos.cm-porto.pt/dataset/71490e40-9e19-11f1-84ed-6abdb6d5cf34/resource/267240a6-59c0-4f0e-84d9-048304f4b596/download/gtfs-stcp.zip",
+    "bbox": [
+     41.0,
+     -8.75,
+     41.3,
+     -8.45
+    ],
+    "countries": [
+     "PT"
+    ]
+   },
+   {
+    "id": "pt_lisboa_carris",
+    "provider": "Carris Lisboa",
+    "url": "https://gateway.carris.pt/gateway/gtfs/api/v2.11/GTFS",
+    "bbox": [
+     38.55,
+     -9.5,
+     38.95,
+     -8.95
+    ],
+    "countries": [
+     "PT"
+    ]
+   }
+  ],
+  "max_span_deg": 8.0,
+  "max_feeds": 2,
+  "max_feed_bytes": 314572800,
+  "max_table_bytes": 629145600,
+  "pad_m": 60.0
+ },
+ "rules": [
+  {
+   "match": {
+    "stop_id": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "stop_name",
+    "stop_id": "stop_id",
+    "routes": "routes",
+    "mode": "route_type",
+    "departures_per_day": "departures",
+    "headway_s": "headway_s",
+    "service_date": "service_date",
+    "feed": "feed",
+    "operator": "provider"
+   },
+   "codes": {
+    "mode": [
+     [
+      "0|9*",
+      "tram"
+     ],
+     [
+      "1|4*",
+      "subway"
+     ],
+     [
+      "2|1*",
+      "rail"
+     ],
+     [
+      "3|7*|11|8*",
+      "bus"
+     ],
+     [
+      "4",
+      "ferry"
+     ]
+    ]
+   }
+  }
+ ]
+}

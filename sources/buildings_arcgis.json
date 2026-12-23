@@ -42,7 +42,15 @@
    "proposed",
    "planned",
    "demolished",
-   "historic"
+   "historic",
+   "solar",
+   "rooftop",
+   "roofsize",
+   "payback",
+   "wetland",
+   "marsh",
+   "embassy",
+   "condemnation"
   ],
   "fields": {
    "levels": [

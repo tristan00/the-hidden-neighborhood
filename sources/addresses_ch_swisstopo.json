@@ -1,0 +1,47 @@
+{
+ "id": "addresses_ch_swisstopo",
+ "name": "swisstopo Official Directory of Building Addresses (Switzerland)",
+ "license": "swisstopo Open Government Data (attribution: swisstopo)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   45.8,
+   5.9,
+   47.85,
+   10.5
+  ]
+ ],
+ "countries": [
+  "CHE"
+ ],
+ "sample": [
+  47.38088,
+  8.5179
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://api3.geo.admin.ch/rest/services/api/MapServer/identify?geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&layers=all:ch.swisstopo.amtliches-gebaeudeadressverzeichnis&sr=4326&tolerance=0&returnGeometry=true&geometryFormat=geojson&limit={count}&offset={start}",
+  "page": 200,
+  "max_pages": 20,
+  "axis": "lonlat",
+  "features": "/results"
+ },
+ "rules": [
+  {
+   "match": {
+    "adr_number": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "adr_number",
+    "street": "stn_label",
+    "postcode": "zip_label",
+    "register_id": "adr_egaid"
+   }
+  }
+ ]
+}

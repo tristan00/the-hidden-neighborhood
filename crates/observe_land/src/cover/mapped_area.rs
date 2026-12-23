@@ -77,7 +77,7 @@ pub fn run(w: &mut World) -> Result<()> {
             taken_parts.push((bb, a.clone()));
         }
         *n.entry(surf.clone()).or_default() += 1;
-        super::surface_of_use(w, &surf, &a, None, false, "mapped area", &area_use);
+        super::surface_of_use(w, &surf, &a, None, &source, &area_use);
     }
     for (s, k) in n {
         w.ledger.observe(&format!("mapped areas drawn as {s}"), k);

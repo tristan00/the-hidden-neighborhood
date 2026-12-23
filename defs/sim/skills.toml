@@ -1,0 +1,393 @@
+[growth]
+base_rate = 1.0
+diminish_power = 1.35
+min_factor = 0.08
+milestone_step = 10.0
+
+[effects]
+run_speed_max_bonus = 0.30
+jump_max_bonus = 0.25
+stamina_drain_max_reduction = 0.35
+carry_max_bonus = 0.60
+climb_speed_max_bonus = 0.45
+stealth_detect_max_reduction = 0.45
+forage_kcal_max_bonus = 0.35
+scent_range_max_bonus = 0.40
+den_heal_max_bonus = 0.40
+larder_max_bonus = 0.50
+combat_damage_max_bonus = 0.50
+combat_nerve_max_bonus = 0.40
+
+[aliases]
+fox = "red_fox"
+opossum = "virginia_opossum"
+skunk = "striped_skunk"
+badger = "eurasian_badger"
+marten = "stone_marten"
+hedgehog = "european_hedgehog"
+rat = "brown_rat"
+squirrel = "grey_squirrel"
+possum = "brushtail_possum"
+pigeon = "feral_pigeon"
+sparrow = "house_sparrow"
+crow = "carrion_crow"
+
+[species.default.start]
+athletics = 20.0
+strength = 20.0
+climbing = 20.0
+stealth = 20.0
+foraging = 20.0
+construction = 20.0
+combat = 20.0
+
+[species.default.cap]
+athletics = 80.0
+strength = 80.0
+climbing = 80.0
+stealth = 80.0
+foraging = 80.0
+construction = 80.0
+combat = 80.0
+
+[species.red_fox.start]
+athletics = 38.0
+strength = 22.0
+climbing = 12.0
+stealth = 36.0
+foraging = 28.0
+construction = 22.0
+combat = 32.0
+
+[species.red_fox.cap]
+athletics = 96.0
+strength = 64.0
+climbing = 42.0
+stealth = 94.0
+foraging = 82.0
+construction = 68.0
+combat = 88.0
+
+[species.raccoon.start]
+athletics = 24.0
+strength = 28.0
+climbing = 34.0
+stealth = 26.0
+foraging = 40.0
+construction = 32.0
+combat = 24.0
+
+[species.raccoon.cap]
+athletics = 72.0
+strength = 82.0
+climbing = 92.0
+stealth = 78.0
+foraging = 98.0
+construction = 90.0
+combat = 76.0
+
+[species.eurasian_badger.start]
+athletics = 22.0
+strength = 44.0
+climbing = 8.0
+stealth = 18.0
+foraging = 30.0
+construction = 42.0
+combat = 40.0
+
+[species.eurasian_badger.cap]
+athletics = 66.0
+strength = 100.0
+climbing = 30.0
+stealth = 60.0
+foraging = 82.0
+construction = 98.0
+combat = 96.0
+
+[species.grey_squirrel.start]
+athletics = 36.0
+strength = 8.0
+climbing = 45.0
+stealth = 26.0
+foraging = 34.0
+construction = 24.0
+combat = 8.0
+
+[species.grey_squirrel.cap]
+athletics = 92.0
+strength = 34.0
+climbing = 100.0
+stealth = 80.0
+foraging = 90.0
+construction = 74.0
+combat = 36.0
+
+[species.red_squirrel.start]
+athletics = 38.0
+strength = 6.0
+climbing = 45.0
+stealth = 28.0
+foraging = 34.0
+construction = 26.0
+combat = 6.0
+
+[species.red_squirrel.cap]
+athletics = 94.0
+strength = 30.0
+climbing = 100.0
+stealth = 84.0
+foraging = 90.0
+construction = 76.0
+combat = 32.0
+
+[species.fox_squirrel.start]
+athletics = 34.0
+strength = 12.0
+climbing = 42.0
+stealth = 24.0
+foraging = 36.0
+construction = 24.0
+combat = 12.0
+
+[species.fox_squirrel.cap]
+athletics = 90.0
+strength = 42.0
+climbing = 98.0
+stealth = 76.0
+foraging = 92.0
+construction = 74.0
+combat = 42.0
+
+[species.striped_skunk.start]
+athletics = 16.0
+strength = 18.0
+climbing = 10.0
+stealth = 30.0
+foraging = 34.0
+construction = 30.0
+combat = 20.0
+
+[species.striped_skunk.cap]
+athletics = 54.0
+strength = 60.0
+climbing = 36.0
+stealth = 84.0
+foraging = 90.0
+construction = 86.0
+combat = 68.0
+
+[species.virginia_opossum.start]
+athletics = 14.0
+strength = 18.0
+climbing = 30.0
+stealth = 28.0
+foraging = 34.0
+construction = 20.0
+combat = 16.0
+
+[species.virginia_opossum.cap]
+athletics = 48.0
+strength = 58.0
+climbing = 84.0
+stealth = 82.0
+foraging = 90.0
+construction = 66.0
+combat = 56.0
+
+[species.brushtail_possum.start]
+athletics = 22.0
+strength = 20.0
+climbing = 40.0
+stealth = 28.0
+foraging = 32.0
+construction = 22.0
+combat = 22.0
+
+[species.brushtail_possum.cap]
+athletics = 68.0
+strength = 62.0
+climbing = 96.0
+stealth = 82.0
+foraging = 88.0
+construction = 70.0
+combat = 68.0
+
+[species.ringtail_possum.start]
+athletics = 24.0
+strength = 10.0
+climbing = 42.0
+stealth = 34.0
+foraging = 30.0
+construction = 28.0
+combat = 10.0
+
+[species.ringtail_possum.cap]
+athletics = 72.0
+strength = 38.0
+climbing = 98.0
+stealth = 88.0
+foraging = 86.0
+construction = 82.0
+combat = 40.0
+
+[species.stone_marten.start]
+athletics = 36.0
+strength = 20.0
+climbing = 40.0
+stealth = 38.0
+foraging = 28.0
+construction = 20.0
+combat = 36.0
+
+[species.stone_marten.cap]
+athletics = 94.0
+strength = 62.0
+climbing = 96.0
+stealth = 96.0
+foraging = 82.0
+construction = 64.0
+combat = 92.0
+
+[species.european_hedgehog.start]
+athletics = 10.0
+strength = 10.0
+climbing = 6.0
+stealth = 32.0
+foraging = 36.0
+construction = 24.0
+combat = 14.0
+
+[species.european_hedgehog.cap]
+athletics = 38.0
+strength = 40.0
+climbing = 28.0
+stealth = 86.0
+foraging = 92.0
+construction = 74.0
+combat = 52.0
+
+[species.brown_rat.start]
+athletics = 24.0
+strength = 8.0
+climbing = 34.0
+stealth = 40.0
+foraging = 38.0
+construction = 34.0
+combat = 16.0
+
+[species.brown_rat.cap]
+athletics = 72.0
+strength = 32.0
+climbing = 90.0
+stealth = 98.0
+foraging = 96.0
+construction = 92.0
+combat = 56.0
+
+[species.cat.start]
+athletics = 40.0
+strength = 18.0
+climbing = 36.0
+stealth = 42.0
+foraging = 20.0
+construction = 8.0
+combat = 36.0
+
+[species.cat.cap]
+athletics = 96.0
+strength = 58.0
+climbing = 92.0
+stealth = 98.0
+foraging = 68.0
+construction = 36.0
+combat = 92.0
+
+[species.dog.start]
+athletics = 34.0
+strength = 38.0
+climbing = 6.0
+stealth = 16.0
+foraging = 24.0
+construction = 14.0
+combat = 38.0
+
+[species.dog.cap]
+athletics = 92.0
+strength = 96.0
+climbing = 28.0
+stealth = 56.0
+foraging = 74.0
+construction = 52.0
+combat = 94.0
+
+[species.person.start]
+athletics = 22.0
+strength = 28.0
+climbing = 16.0
+stealth = 18.0
+foraging = 14.0
+construction = 36.0
+combat = 20.0
+
+[species.person.cap]
+athletics = 84.0
+strength = 90.0
+climbing = 74.0
+stealth = 76.0
+foraging = 70.0
+construction = 100.0
+combat = 84.0
+
+[species.feral_pigeon.start]
+athletics = 38.0
+strength = 6.0
+climbing = 20.0
+stealth = 24.0
+foraging = 34.0
+construction = 18.0
+combat = 8.0
+
+[species.feral_pigeon.cap]
+athletics = 96.0
+strength = 26.0
+climbing = 64.0
+stealth = 74.0
+foraging = 90.0
+construction = 60.0
+combat = 34.0
+
+[species.house_sparrow.start]
+athletics = 40.0
+strength = 4.0
+climbing = 24.0
+stealth = 30.0
+foraging = 32.0
+construction = 22.0
+combat = 6.0
+
+[species.house_sparrow.cap]
+athletics = 98.0
+strength = 20.0
+climbing = 72.0
+stealth = 84.0
+foraging = 88.0
+construction = 66.0
+combat = 24.0
+
+[species.carrion_crow.start]
+athletics = 36.0
+strength = 12.0
+climbing = 22.0
+stealth = 26.0
+foraging = 42.0
+construction = 24.0
+combat = 22.0
+
+[species.carrion_crow.cap]
+athletics = 94.0
+strength = 42.0
+climbing = 68.0
+stealth = 82.0
+foraging = 98.0
+construction = 72.0
+combat = 68.0

@@ -1,0 +1,53 @@
+{
+ "id": "traffic_au_qld",
+ "name": "Queensland State Road Traffic Census AADT 2020 (TMR / QSpatial)",
+ "license": "CC BY 4.0 (State of Queensland, Department of Transport and Main Roads)",
+ "notes": [
+  "QSpatial Transportation/StateRoadInformation/MapServer/46 Average annual daily traffic 2020 point stations."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   -29.2,
+   137.9,
+   -9.0,
+   153.6
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -27.60703,
+  152.77104
+ ],
+ "tile_zoom": 0,
+ "radius_m": 1500.0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Transportation/StateRoadInformation/MapServer/46/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=site_id,aadt,percent_hv,road_name&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "aadt": "*"
+   },
+   "kind": "traffic_count",
+   "geom": "point",
+   "attrs": {
+    "station": "site_id",
+    "aadt": "aadt",
+    "road": "road_name",
+    "hgv": "percent_hv"
+   },
+   "set": {
+    "year": 2020
+   }
+  }
+ ]
+}

@@ -1,0 +1,44 @@
+{
+ "id": "buildings_au_nsw_foi",
+ "name": "NSW Features of Interest BuildingComplexPoint (Spatial Services NSW)",
+ "license": "CC BY 4.0 (Spatial Services, NSW Department of Customer Service)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 52,
+ "coverage": [
+  [
+   -37.6,
+   140.9,
+   -28.1,
+   153.7
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -33.8451,
+  151.0837
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Features_of_Interest_Category/MapServer/3/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,topoid,generalname,operationalstatus&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "operationalstatus": "1"
+   },
+   "kind": "building",
+   "geom": "point",
+   "attrs": {
+    "name": "generalname",
+    "register_id": "topoid"
+   }
+  }
+ ]
+}

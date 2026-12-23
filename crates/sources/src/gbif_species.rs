@@ -67,7 +67,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         Ok(sp)
     });
     for (&(gname, k, nrec), r) in todo.iter().zip(fetched) {
-        let sp = r?;
+        let Ok(sp) = r else { continue };
         for (kind, attrs) in m.apply(&fields(&sp, nrec, gname), "point") {
             claims.push(Claim { source: m.id.clone(), unit: m.id.clone(), fid: format!("{gname}/{k}"), kind, geom: Geom::Point(geo::Coord { x: 0.0, y: 0.0 }), attrs, priority: m.priority, attrs_only: false });
         }

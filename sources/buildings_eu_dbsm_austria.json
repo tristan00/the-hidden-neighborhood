@@ -57,7 +57,8 @@
    },
    "set": {
     "estimated": [
-     "eave_height"
+     "eave_height",
+     "use"
     ]
    },
    "codes": {

@@ -1,0 +1,83 @@
+{
+ "id": "zoning_nz_dunedin",
+ "name": "Dunedin District Plan Zones (New Zealand)",
+ "license": "CC BY 4.0 (Dunedin City Council)",
+ "notes": [
+  "Dunedin City Council Public/DP_Zone/MapServer/0 zoning polygons."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -46.05,
+   170.15,
+   -45.55,
+   170.75
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -45.87355,
+  170.51757
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://apps.dunedin.govt.nz/arcgis/rest/services/Public/DP_Zone/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,DP_ZONE,NAME&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "DP_ZONE": "*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "use": "DP_ZONE",
+    "zoning_name": "NAME"
+   },
+   "codes": {
+    "use": [
+     [
+      "RESIDENTIAL|RURAL RESIDENTIAL",
+      "residential"
+     ],
+     [
+      "INDUSTRIAL|PORT",
+      "industrial"
+     ],
+     [
+      "COMMERCIAL|HARBOURSIDE|MAJOR FACILITIES",
+      "commercial"
+     ],
+     [
+      "CAMPUS",
+      "university"
+     ],
+     [
+      "RURAL",
+      "farmland"
+     ],
+     [
+      "STADIUM",
+      "recreation_ground"
+     ],
+     [
+      "AIRPORT",
+      "aerodrome"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

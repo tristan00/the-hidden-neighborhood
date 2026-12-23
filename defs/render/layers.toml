@@ -1,1 +1,10 @@
-layer_step = 0.0006
+layer_step = 0.004
+
+[aliases]
+verge = "grass"
+pitch = "turf"
+fine_gravel = "gravel"
+paved = "asphalt"
+paving_stones = "paving"
+apron = "driveway"
+pool_deck = "patio"

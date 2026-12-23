@@ -11,6 +11,10 @@ cache/
 *.jpg
 *.jpeg
 *.webp
+!assets/textures/**
+!assets/ui/**
+!assets/menu/**
+!tools/assets/coats/*.png
 *.tif
 *.tiff
 *.vrt
@@ -34,3 +38,4 @@ cache/
 *.ckpt
 *.safetensors
 out/models/
+!assets/models/**

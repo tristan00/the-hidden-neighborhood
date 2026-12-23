@@ -10,8 +10,11 @@
  ],
  "role": "raster",
  "adapter": "stac_cog",
- "priority": 0,
+ "priority": 8,
  "provides": "dem",
+ "unless": [
+  "lidar"
+ ],
  "coverage": [
   [
    41.6,

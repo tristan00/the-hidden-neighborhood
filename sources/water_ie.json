@@ -1,0 +1,47 @@
+{
+ "id": "water_ie",
+ "name": "Tailte Éireann Prime2 Water (Ireland), High Value Dataset",
+ "license": "CC BY 4.0 (© Tailte Éireann; attribution required)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   51.35,
+   -10.7,
+   55.45,
+   -5.95
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "sample": [
+  53.331,
+  -6.36
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Water/FeatureServer/6/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,GUID&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "GUID": "*"
+   },
+   "kind": "water",
+   "geom": "area",
+   "group": "water",
+   "set": {
+    "type": "water"
+   },
+   "attrs": {
+    "register_id": "GUID"
+   }
+  }
+ ]
+}

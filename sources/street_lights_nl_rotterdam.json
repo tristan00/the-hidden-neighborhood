@@ -1,0 +1,58 @@
+{
+ "id": "street_lights_nl_rotterdam",
+ "name": "Gemeente Rotterdam street lights (LICHTPUNTEN)",
+ "license": "Gemeente Rotterdam open data (public keyless ArcGIS services; the catalogue row says public domain, terms not re-read)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   51.84,
+   4.0,
+   52.0,
+   4.62
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://diensten.rotterdam.nl/arcgis/rest/services/SB_Infra/LICHTPUNTEN/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "LICHTPUNTTYPE": "Straatverlichting|Overspanningsverlichting"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "height": "MONTAGEHOOGTE"
+   },
+   "group": "l"
+  },
+  {
+   "match": {
+    "LICHTPUNTTYPE": "Wandarmatuur"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "height": "MONTAGEHOOGTE"
+   },
+   "set": {
+    "lamp_mount": "wall"
+   },
+   "group": "l"
+  }
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  51.87609,
+  4.49769
+ ]
+}

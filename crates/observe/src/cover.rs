@@ -34,6 +34,15 @@ impl Cover {
     pub fn id(&self, name: &str) -> Option<u8> {
         self.names.iter().position(|n| n == name).map(|k| k as u8)
     }
+    pub fn has_any(&self, classes: &[&str]) -> bool {
+        let mut lut = [false; 256];
+        for c in classes {
+            if let Some(id) = self.id(c) {
+                lut[id as usize] = true;
+            }
+        }
+        self.class.iter().any(|&c| lut[c as usize])
+    }
     pub fn shares(&self, m: &MultiPolygon) -> (BTreeMap<String, f64>, usize) {
         let mut n = vec![0usize; self.names.len()];
         let mut tot = 0;

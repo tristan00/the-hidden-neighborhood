@@ -49,7 +49,7 @@ pub(crate) fn partition(d: &Def, all: &[MultiPolygon], truth: &[MultiPolygon], p
     r
 }
 
-pub(crate) fn compare(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Result<Value> {
+pub(crate) fn compare(d: &Def, h: &Holdout, withheld: &[Claim], w: &World, filled: Option<&map::schema::Map>) -> Result<Value> {
     let (tol, edge, [amin, amax]) = (need(h.tolerance, h, "tolerance")?, need(h.edge, h, "edge")?, need(h.area, h, "area")?);
     let win = w.half - edge;
     let ok = |m: &MultiPolygon| {
@@ -67,12 +67,33 @@ pub(crate) fn compare(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Re
         .collect();
     let all: Vec<MultiPolygon> = all.into_iter().zip(stacked).filter(|(_, s)| !s).map(|(m, _)| m).collect();
     let truth: Vec<MultiPolygon> = all.iter().filter(|m| ok(m)).cloned().collect();
-    let lots: Vec<MultiPolygon> = w.lots.iter().map(|l| l.poly.clone()).collect();
-    let houses: Vec<P> = w.lots.iter().filter_map(|l| l.house).filter_map(|b| w.bld.get(b)?.poly.interior_point().map(|p| p.0)).collect();
-    let mut by_source: BTreeMap<String, usize> = BTreeMap::new();
-    for l in w.lots.iter().filter(|l| ok(&l.poly)) {
-        *by_source.entry(l.rec.source.clone()).or_default() += 1;
-    }
+    let (lots, houses, by_source) = match filled {
+        Some(m) => {
+            let lots: Vec<MultiPolygon> = m.lots.iter().map(|l| gx::poly_of(&l.rings)).collect();
+            let houses: Vec<P> = m
+                .lots
+                .iter()
+                .filter(|l| !l.buildings.is_empty())
+                .filter_map(|l| l.buildings.first().and_then(|&b| m.buildings.get(b)).and_then(|b| gx::poly_of(&b.rings).interior_point().map(|p| p.0)))
+                .collect();
+            let mut by_source: BTreeMap<String, usize> = BTreeMap::new();
+            for (l, poly) in m.lots.iter().zip(&lots) {
+                if ok(poly) {
+                    *by_source.entry(l.source.clone()).or_default() += 1;
+                }
+            }
+            (lots, houses, by_source)
+        }
+        None => {
+            let lots: Vec<MultiPolygon> = w.lots.iter().map(|l| l.poly.clone()).collect();
+            let houses: Vec<P> = w.lots.iter().filter(|l| !l.rec.buildings.is_empty()).filter_map(|l| l.rec.buildings.first().and_then(|&b| w.bld.get(b)?.poly.interior_point().map(|p| p.0))).collect();
+            let mut by_source: BTreeMap<String, usize> = BTreeMap::new();
+            for l in w.lots.iter().filter(|l| ok(&l.poly)) {
+                *by_source.entry(l.rec.source.clone()).or_default() += 1;
+            }
+            (lots, houses, by_source)
+        }
+    };
     let mut m = partition(d, &all, &truth, &lots, &ok, tol, win, &houses);
     m["lots_by_source"] = json!(by_source);
     let blocks: Vec<MultiPolygon> = w.blocks.0.iter().map(|p| gx::mp(p.clone())).collect();
@@ -83,4 +104,51 @@ pub(crate) fn compare(d: &Def, h: &Holdout, withheld: &[Claim], w: &World) -> Re
         "map": m,
         "baseline": {"what": "each block one lot", "scores": base},
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::area::{ObservedArea, ObservedBuilding};
+    use map::claims::{ByKind, Geom};
+    use map::ledger::Ledger;
+    use observe::world::Place;
+
+    #[test]
+    fn parcels_holdout_evaluates_fill_voronoi_lots() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let d: Def = map::defs::load("verify").unwrap();
+        let h = d.holdout.iter().find(|h| h.name == "parcels").unwrap();
+        assert_eq!(h.stage, "fill");
+        assert_eq!(h.also_withhold, "cama_*");
+
+        let mut area = ObservedArea::default();
+        area.meta.lat = 52.0;
+        area.meta.lon = 5.0;
+        area.meta.half_size = 60.0;
+        area.blocks = gx::rings_of(&gx::mp(gx::rect_poly(-50.0, -50.0, 50.0, 50.0)));
+        let b0 = gx::mp(gx::rect_poly(-30.0, -10.0, -15.0, 10.0));
+        let b1 = gx::mp(gx::rect_poly(15.0, -10.0, 30.0, 10.0));
+        area.buildings.push(ObservedBuilding { id: 0, class: Some("house".into()), rings: gx::rings_of(&b0), ..Default::default() });
+        area.buildings.push(ObservedBuilding { id: 1, class: Some("house".into()), rings: gx::rings_of(&b1), ..Default::default() });
+
+        let mut filled = area.to_unfilled_map();
+        let mut ledger = Ledger::default();
+        let mut ctx = fill::Ctx { map: &mut filled, area: Some(&area), ledger: &mut ledger, country: Some("NLD".into()) };
+        fill::complete::run(&mut ctx).unwrap();
+        assert_eq!(filled.lots.len(), 2);
+
+        let w = World::new(Place { lat: 52.0, lon: 5.0, half: 60.0, label: "t".into() }, ByKind::default(), vec![], Ledger::default());
+        let p0 = Claim { kind: "parcel".into(), source: "parcels_nl_brk".into(), unit: String::new(), fid: "0".into(), priority: 1, attrs_only: false, geom: Geom::Area(gx::mp(gx::rect_poly(-50.0, -50.0, 0.0, 50.0))), attrs: Default::default() };
+        let p1 = Claim { kind: "parcel".into(), source: "parcels_nl_brk".into(), unit: String::new(), fid: "1".into(), priority: 1, attrs_only: false, geom: Geom::Area(gx::mp(gx::rect_poly(0.0, -50.0, 50.0, 50.0))), attrs: Default::default() };
+
+        let res_stage1 = compare(&d, h, &[p0.clone(), p1.clone()], &w, None).unwrap();
+        assert_eq!(res_stage1["map"]["panoptic_quality"], json!(0.0));
+
+        let res_fill = compare(&d, h, &[p0, p1], &w, Some(&filled)).unwrap();
+        let pq = res_fill["map"]["panoptic_quality"].as_f64().unwrap();
+        assert!(pq > 0.9, "expected Voronoi fill PQ > 0.9, got {pq}");
+        assert_eq!(res_fill["map"]["lots_by_source"]["derived"], json!(2));
+    }
 }

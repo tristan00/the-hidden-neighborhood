@@ -1,0 +1,91 @@
+{
+ "id": "businesses_gb_fhrs",
+ "name": "Food Standards Agency Food Hygiene Rating Scheme establishments (United Kingdom)",
+ "license": "Open Government Licence v3.0 (Food Standards Agency)",
+ "role": "facts",
+ "adapter": "json_records",
+ "priority": 42,
+ "coverage": [
+  [
+   49.8,
+   -8.7,
+   60.9,
+   1.8
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  52.28384,
+  -0.59005
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://api.ratings.food.gov.uk/Establishments?longitude={lon}&latitude={lat}&maxDistanceLimit=1&pageSize=500&pageNumber={page}",
+  "records": "/establishments",
+  "per_page": 500,
+  "max_pages": 4,
+  "lat_field": "geocode.latitude",
+  "lon_field": "geocode.longitude",
+  "in_box": true,
+  "headers": {
+   "x-api-version": "2",
+   "Accept": "application/json"
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "BusinessType": "Restaurant/Cafe/Canteen|Takeaway/sandwich shop|Pub/bar/nightclub|Retailers - supermarkets/hypermarkets|Retailers - other|Hotel/bed & breakfast/guest house"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "name": "BusinessName",
+    "type": "BusinessType"
+   },
+   "codes": {
+    "type": [
+     [
+      "Restaurant/Cafe/Canteen",
+      "restaurant"
+     ],
+     [
+      "Takeaway/sandwich shop",
+      "fast_food"
+     ],
+     [
+      "Pub/bar/nightclub",
+      "pub"
+     ],
+     [
+      "Retailers - supermarkets/hypermarkets",
+      "supermarket"
+     ],
+     [
+      "Retailers - other",
+      "convenience"
+     ],
+     [
+      "Hotel/bed & breakfast/guest house",
+      "hotel"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "BusinessType": "School/college/university"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "attrs": {
+    "name": "BusinessName"
+   },
+   "set": {
+    "type": "school"
+   }
+  }
+ ]
+}

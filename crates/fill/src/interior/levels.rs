@@ -41,13 +41,31 @@ struct Volume {
     base: f64,
     eave: f64,
     ridge: f64,
+    roof: String,
+    roof_dir: [f64; 2],
 }
 
 fn volumes(b: &Building) -> Vec<Volume> {
+    let foot = gx::poly_of(&b.rings);
     if b.parts.is_empty() {
-        return vec![Volume { poly: gx::poly_of(&b.rings), base: b.base, eave: b.eave, ridge: b.ridge.max(b.eave) }];
+        return vec![Volume {
+            poly: foot,
+            base: b.base,
+            eave: b.eave,
+            ridge: b.ridge.max(b.eave),
+            roof: b.roof.clone(),
+            roof_dir: b.roof_dir,
+        }];
     }
-    b.parts.iter().map(|p| Volume { poly: gx::poly_of(&p.rings), base: p.base, eave: p.eave, ridge: p.ridge.max(p.eave) }).collect()
+    b.parts
+        .iter()
+        .filter_map(|p| {
+            let poly = gx::clean(gx::inter(&gx::poly_of(&p.rings), &foot));
+            let roof = if p.roof.is_empty() { b.roof.clone() } else { p.roof.clone() };
+            let roof_dir = if p.roof_dir == [0.0, 0.0] { b.roof_dir } else { p.roof_dir };
+            (!poly.0.is_empty()).then_some(Volume { poly, base: p.base, eave: p.eave, ridge: p.ridge.max(p.eave), roof, roof_dir })
+        })
+        .collect()
 }
 
 pub fn storeys(walls: f64, stated: f64, d: &Def) -> (usize, f64) {
@@ -77,21 +95,96 @@ fn basement_shares(c: &mut Ctx, d: &Def) -> BTreeMap<String, f64> {
     out
 }
 
-fn floor(vs: &[Volume], lo: f64, hi: f64, top: impl Fn(&Volume) -> f64, wall: f64, d: &Def) -> MultiPolygon {
-    let reach: Vec<MultiPolygon> = vs.iter().filter(|v| v.base <= lo && top(v) >= hi).map(|v| v.poly.clone()).collect();
+fn roof_envelope(v: &Volume, z_env: f64, d: &Def) -> MultiPolygon {
+    if z_env <= v.eave || v.ridge <= v.eave + 0.05 || v.roof == "flat" {
+        return v.poly.clone();
+    }
+    let t = ((z_env - v.eave) / (v.ridge - v.eave)).clamp(0.0, 1.0);
+    if t >= 0.92 {
+        return MultiPolygon(vec![]);
+    }
+    let rings = gx::rings_of(&v.poly);
+    let Some((center, u, _, half_short)) = gx::obb(&v.poly) else {
+        return v.poly.clone();
+    };
+    let _ = rings;
+    if half_short <= 0.1 {
+        return MultiPolygon(vec![]);
+    }
+    if matches!(v.roof.as_str(), "gabled" | "gambrel" | "saltbox" | "half-hipped") {
+        let dl = v.roof_dir[0].hypot(v.roof_dir[1]);
+        let rdir = if dl > 1e-6 { gx::P { x: v.roof_dir[0] / dl, y: v.roof_dir[1] / dl } } else { u };
+        let across = gx::perp(rdir);
+        let pts: Vec<gx::P> = v.poly.0.iter().flat_map(|p| p.exterior().0.iter().copied()).collect();
+        let (mut alo, mut ahi) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut slo, mut shi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for q in &pts {
+            let dp = gx::sub(*q, center);
+            let a = gx::dot(dp, across);
+            let s = gx::dot(dp, rdir);
+            alo = alo.min(a);
+            ahi = ahi.max(a);
+            slo = slo.min(s);
+            shi = shi.max(s);
+        }
+        let amid = 0.5 * (alo + ahi);
+        let ahalf = 0.5 * (ahi - alo) * (1.0 - t);
+        if ahalf <= 0.1 {
+            return MultiPolygon(vec![]);
+        }
+        let strip = gx::strip(&[
+            gx::add(center, gx::add(gx::mul(across, amid), gx::mul(rdir, slo - 1.0))),
+            gx::add(center, gx::add(gx::mul(across, amid), gx::mul(rdir, shi + 1.0))),
+        ], ahalf, ahalf);
+        return gx::clean(gx::inter(&v.poly, &strip));
+    }
+    offset(&v.poly, -t * half_short, d)
+}
+
+fn floor(vs: &[Volume], lo: f64, hi: f64, top: impl Fn(&Volume) -> f64, roof_z: Option<f64>, wall: f64, d: &Def, doors: &[map::schema::Pt]) -> MultiPolygon {
+    let reach: Vec<MultiPolygon> = vs
+        .iter()
+        .filter(|v| v.base <= lo && top(v) >= hi)
+        .filter_map(|v| {
+            let poly = match roof_z {
+                Some(rz) => roof_envelope(v, rz, d),
+                None => v.poly.clone(),
+            };
+            (!poly.0.is_empty()).then_some(poly)
+        })
+        .collect();
     let all = gx::union_all(&reach);
     if all.0.is_empty() {
         return all;
     }
     let inner = offset(&all, -wall, d);
     let opened = offset(&offset(&inner, -d.min_width / 2.0, d), d.min_width / 2.0, d);
-    let clean_opened = gx::clean(gx::inter(&opened, &inner));
+    let mut clean_opened = gx::clean(gx::inter(&opened, &inner));
     if clean_opened.0.len() > inner.0.len() || (clean_opened.0.is_empty() && !inner.0.is_empty()) {
-        let half_corr = (d.min_width * 0.25).max(wall);
+        let half_corr = (d.min_width * 0.3).max(0.35);
         let soft = offset(&offset(&inner, -half_corr, d), half_corr, d);
         let clean_soft = gx::clean(gx::inter(&soft, &inner));
         if !clean_soft.0.is_empty() && clean_soft.0.len() <= clean_opened.0.len() {
-            return clean_soft;
+            clean_opened = clean_soft;
+        }
+    }
+    if !doors.is_empty() && !inner.0.is_empty() {
+        use geo::{Distance, Euclidean};
+        let mut keep = vec![];
+        for &dp in doors {
+            let gp = geo::Point(gx::P { x: dp[0], y: dp[1] });
+            if clean_opened.0.is_empty() || Euclidean.distance(&gp, &clean_opened) > 0.49 {
+                for poly in &inner.0 {
+                    let mp = gx::mp(poly.clone());
+                    if Euclidean.distance(&gp, &mp) <= 0.49 {
+                        keep.push(mp);
+                    }
+                }
+            }
+        }
+        if !keep.is_empty() {
+            keep.push(clean_opened);
+            clean_opened = gx::clean(gx::union_all(&keep));
         }
     }
     clean_opened
@@ -130,7 +223,9 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let wall = d.wall_of(&b.wall_material);
             let ground = b.floor.unwrap_or_else(|| plinth(&b.class));
             let want = b.levels.round().max(1.0);
-            let eave = b.eave.max((b.base + ground + want * (d.min_clear + d.slab)).min(b.ridge));
+            let max_eave = vs.iter().map(|v| v.eave).fold(b.eave, f64::max);
+            let max_ridge = vs.iter().map(|v| v.ridge).fold(b.ridge, f64::max);
+            let eave = max_eave.max((b.base + ground + want * (d.min_clear + d.slab)).min(max_ridge));
             let (n, h) = storeys(eave - b.base - ground, b.levels, &d);
             if h <= d.slab {
                 return (None, 0, 0, 0, 0, 1);
@@ -138,7 +233,8 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             let (mut basements, mut crawls, mut attics, mut roof_storeys) = (0, 0, 0, 0);
             let mut levels: Vec<Level> = vec![];
             let level = |kind: &str, z: f64, height: f64, outline: &MultiPolygon| Level { kind: kind.into(), z, height, outline: gx::rings_of(outline), filled_by: NAME.into(), ..Default::default() };
-            let whole = floor(&vs, f64::INFINITY, f64::NEG_INFINITY, |v| v.eave, wall, &d);
+            let door_pts: Vec<map::schema::Pt> = b.doors.iter().map(|dr| dr.p).collect();
+            let whole = floor(&vs, f64::INFINITY, f64::NEG_INFINITY, |v| v.eave, None, wall, &d, &door_pts);
             let underground = b.levels_underground.map(|u| u.round() as usize).unwrap_or_else(|| {
                 let share = shares.get(&b.class).copied().unwrap_or(if d.basement_default_for.contains(&b.class) { default_share } else { 0.0 });
                 (crate::interior::draw(b, "basement") < share) as usize
@@ -152,9 +248,13 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 levels.push(level("crawlspace", 0.0, ground - d.slab, &whole));
                 crawls += 1;
             }
+            let shell_top = b.ridge - b.base;
             for i in 0..n {
                 let z = ground + i as f64 * h;
-                let f = floor(&vs, b.base + z, b.base + z + h / 2.0, |v| v.eave.max(eave.min(v.ridge)), wall, &d);
+                if z > shell_top {
+                    continue;
+                }
+                let f = floor(&vs, b.base + z, b.base + z + h / 2.0, |v| v.eave.max(eave.min(v.ridge)), Some(b.base + z + 0.55), wall, &d, if i == 0 { &door_pts } else { &[] });
                 if !f.0.is_empty() {
                     levels.push(level("storey", z, h - d.slab, &f));
                 }
@@ -166,14 +266,17 @@ pub fn run(c: &mut Ctx) -> Result<()> {
                 let rh = rise / rl as f64;
                 for i in 0..rl {
                     let z = top + i as f64 * rh;
-                    let f = floor(&vs, b.base + z, b.base + z + d.attic_min, |v| v.ridge, wall, &d);
+                    if z > shell_top {
+                        continue;
+                    }
+                    let f = floor(&vs, b.base + z, b.base + z + d.attic_min, |v| v.ridge, Some(b.base + z + d.attic_min.min(0.65)), wall, &d, &[]);
                     if !f.0.is_empty() && rh - d.slab >= d.attic_min {
                         levels.push(level("storey", z, rh - d.slab, &f));
                         roof_storeys += 1;
                     }
                 }
-            } else if rise - d.slab >= d.attic_min {
-                let f = floor(&vs, b.base + top, b.base + top + d.attic_min, |v| v.ridge, wall, &d);
+            } else if rise - d.slab >= d.attic_min && top <= shell_top {
+                let f = floor(&vs, b.base + top, b.base + top + d.attic_min, |v| v.ridge, Some(b.base + top + d.attic_min.min(0.65)), wall, &d, &[]);
                 if !f.0.is_empty() {
                     levels.push(level("attic", top, rise - d.slab, &f));
                     attics += 1;
@@ -207,4 +310,43 @@ pub fn run(c: &mut Ctx) -> Result<()> {
     }
     c.map.interiors = out;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::ledger::Ledger;
+    use map::schema::{Map, Meta};
+
+    #[test]
+    fn top_storey_inside_sloped_roof_insets_within_roof_envelope() {
+        map::defs::init(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let mut map = Map {
+            meta: Meta { half_size: 50.0, ..Meta::default() },
+            buildings: vec![Building {
+                id: 1,
+                class: "house".into(),
+                rings: vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]],
+                eave: 3.2,
+                ridge: 8.0,
+                levels: 2.0,
+                roof: "gabled".into(),
+                roof_dir: [1.0, 0.0],
+                wall_material: "brick".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut ledger = Ledger::default();
+        let mut ctx = Ctx { map: &mut map, area: None, ledger: &mut ledger, country: None };
+        run(&mut ctx).unwrap();
+        let lvls = &map.interiors[0].levels;
+        let top = lvls.iter().filter(|l| l.kind == "storey").max_by(|a, b| a.z.total_cmp(&b.z)).unwrap();
+        assert!(top.z > 2.0);
+        for pt in top.outline.iter().flatten() {
+            let y_dist = (pt[1] - 5.0).abs();
+            let roof_z = 8.0 - (8.0 - 3.2) * (y_dist / 5.0);
+            assert!(roof_z >= top.z + 0.45, "outline pt {:?} roof_z={roof_z} below top.z={}", pt, top.z);
+        }
+    }
 }

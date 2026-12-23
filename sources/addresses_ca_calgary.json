@@ -1,0 +1,45 @@
+{
+ "id": "addresses_ca_calgary",
+ "name": "City of Calgary Parcel Addresses",
+ "license": "Open Government Licence - City of Calgary",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.84,
+   -114.32,
+   51.21,
+   -113.86
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  50.97798,
+  -114.05137
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.calgary.ca/resource/9zvu-p8uz.geojson?$where=intersects(point,'POLYGON(({w}%20{s},{e}%20{s},{e}%20{n},{w}%20{n},{w}%20{s}))')&$order=:id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "house_number": "*",
+    "street_name": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "house_number",
+    "street": "street_name"
+   }
+  }
+ ]
+}

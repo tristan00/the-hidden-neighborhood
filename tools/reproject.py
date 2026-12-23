@@ -1,5 +1,9 @@
-import sys, json, math
+import os, sys, json, math
+import pyproj
 from pyproj import Transformer
+
+if os.environ.get("MAPMAKER_OFFLINE") != "1":
+    pyproj.network.set_network_enabled(True)
 
 cache = {}
 for line in sys.stdin:

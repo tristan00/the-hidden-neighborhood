@@ -4,30 +4,29 @@ pitch = { measure = "median", kind = "building", attr = "roof_angle", valid = [1
 level_height = 2.5
 min_storey_eave = 2.134
 min_rise = 0.25
-max_pitched_width = 20.0
+max_pitched_width = 28.0
 width_step = 0.5
 width_cells = 4000
-flat = "flat"
-slope_materials = "tile|slate"
 generic = "sloped|slanted|pitched"
 compass = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
 across = "across"
 learn_min = 10
 learn_share = 0.5
-default = { shape = "flat", material = "asphalt" }
+default = { shape = "flat" }
 
 [class]
-house = { shape = { measure = "mode", kind = "building", attr = "roof_shape", where = { type = "house|detached" }, min_samples = 10, default = "gabled" }, material = { measure = "mode", kind = "building", attr = "roof_material", where = { type = "house|detached|semidetached_house|terrace|residential|apartments" }, min_samples = 10, default = "unknown" } }
-outbuilding = { shape = "gabled", material = { measure = "mode", kind = "building", attr = "roof_material", where = { type = "house|detached|semidetached_house|terrace|residential|apartments" }, min_samples = 10, default = "unknown" } }
-apartments = { shape = { measure = "mode", kind = "building", attr = "roof_shape", where = { type = "apartments" }, min_samples = 10, default = "flat" }, material = { measure = "mode", kind = "building", attr = "roof_material", where = { type = "house|detached|semidetached_house|terrace|residential|apartments" }, min_samples = 10, default = "unknown" } }
-commercial = { shape = "flat", material = "asphalt" }
-industrial = { shape = "flat", material = "metal" }
-civic = { shape = "flat", material = "asphalt" }
+house = { shape = { measure = "mode", kind = "building", attr = "roof_shape", where = { type = "house|detached" }, min_samples = 10, default = "gabled" } }
+outbuilding = { shape = "gabled" }
+apartments = { shape = { measure = "mode", kind = "building", attr = "roof_shape", where = { type = "apartments" }, min_samples = 10, default = "flat" } }
+commercial = { shape = "flat" }
+industrial = { shape = "flat" }
+civic = { shape = "flat" }
 
 [aerial]
 image = "ortho"
 inset = 0.5
-min_ratio = 1.5
+min_ratio = 2.0
 min_pixels = 20
-min_checked = 20
+min_diff = 5.0
+max_pixel_m = 0.35
 ridged = "gabled|hipped|half-hipped|gambrel|mansard|saltbox"

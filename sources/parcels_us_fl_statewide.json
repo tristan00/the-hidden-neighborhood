@@ -1,0 +1,45 @@
+{
+ "id": "parcels_us_fl_statewide",
+ "name": "Florida Statewide Cadastral Parcels (FDOR / FGIO)",
+ "license": "Public Records (Florida Department of Revenue / Florida Geographic Information Office)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   24.5,
+   -87.64,
+   31.01,
+   -80.03
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  25.74969,
+  -80.26612
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://ca.dep.state.fl.us/arcgis/rest/services/Map_Direct/Boundaries/MapServer/16/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=PARCELNO,PARCEL_ID,STATE_PAR_ID,PHY_ADDR1,PHY_CITY,PHY_ZIPCD&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "PARCELNO|PARCEL_ID|STATE_PAR_ID",
+    "address": "PHY_ADDR1"
+   }
+  }
+ ],
+ "complete": [
+  "parcel"
+ ]
+}

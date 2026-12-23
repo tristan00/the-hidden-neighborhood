@@ -122,14 +122,51 @@ pub fn back_share(spec: &Spec, map: &Map) -> f64 {
     if with == 0 { 0.0 } else { back as f64 / with as f64 }
 }
 
-pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back_share: f64, ground_area: f64) -> Vec<Door> {
+pub fn added(spec: &Spec, map: &Map, index: &Index, bi: usize, g: &Ground, doors: &[Door], back_share: f64, ground_area: f64) -> Vec<Door> {
     let b = &map.buildings[bi];
     let mut out: Vec<Door> = vec![];
     let target = door_target(map, bi);
+    let is_shop_b = b.shop || !b.business.is_empty() || spec.shopfront.front_only.contains(&b.class) || matches!(b.kind.as_str(), "retail" | "commercial" | "shop" | "supermarket" | "kiosk");
+    let commercial_strip = is_shop_b && !matches!(b.class.as_str(), "house" | "apartments") && b.use_ != "residential";
+    let main_size = if is_shop_b && b.class != "house" {
+        spec.added_door.get("commercial").or_else(|| spec.added_door.get(&b.class)).unwrap_or(&spec.added_door["default"])
+    } else {
+        spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"])
+    };
     if doors.is_empty() {
-        let size = spec.added_door.get(&b.class).unwrap_or(&spec.added_door["default"]);
-        if let Some(d) = target.and_then(|t| g.facing(spec, t, size, 1.0)) {
+        if let Some(d) = target.and_then(|t| g.facing(spec, t, main_size, 1.0)) {
             out.push(d);
+        }
+    }
+    if commercial_strip {
+        if let Some(t) = target {
+            let existing: Vec<Door> = doors.iter().chain(out.iter()).cloned().collect();
+            for (k, run) in g.runs.iter().enumerate() {
+                if !g.fits(k, main_size.width, spec) || !g.inside_map[k] {
+                    continue;
+                }
+                let (mid, _, o, _, _) = run.at(run.len() * 0.5);
+                if dot(o, unit(sub(t, mid))) <= 0.25 {
+                    continue;
+                }
+                let (lo, hi) = run.straight_span(run.len() * 0.5, spec.shopfront.fascia_depth * 0.5);
+                let span = hi - lo;
+                if span < 12.0 {
+                    continue;
+                }
+                let n_bays = ((span / 8.0).floor() as usize).clamp(2, 4);
+                for qi in 0..n_bays {
+                    let s = lo + (qi as f64 + 0.5) * span / n_bays as f64;
+                    if s < main_size.width * 0.5 + spec.pier || s > run.len() - main_size.width * 0.5 - spec.pier {
+                        continue;
+                    }
+                    let cand = g.door(k, s, main_size);
+                    if existing.iter().chain(out.iter()).any(|d| len(sub(d.p, cand.p)) < 4.0) {
+                        continue;
+                    }
+                    out.push(cand);
+                }
+            }
         }
     }
     if g.outer_rings.len() > 1 {
@@ -187,16 +224,91 @@ pub fn added(spec: &Spec, map: &Map, bi: usize, g: &Ground, doors: &[Door], back
     }
     let ind = &spec.industrial;
     if ind.classes.contains(&b.class) && !all(&out).iter().any(|d| d.kind == ind.door.kind) {
-        let want = (ground_area / ind.dock_area).floor();
-        if let Some(k) = (0..g.runs.len()).filter(|&k| g.fits(k, ind.door.width, spec)).max_by(|&x, &y| g.runs[x].len().total_cmp(&g.runs[y].len())) {
-            let l = g.runs[k].len();
-            let fit = ((l - ind.door.width - 2.0 * spec.pier) / ind.dock_spacing).floor() + 1.0;
-            let n = want.min(fit);
-            for q in 0..n as usize {
-                let s = l / 2.0 + (q as f64 - (n - 1.0) / 2.0) * ind.dock_spacing;
-                out.push(g.door(k, s, &ind.door));
+        let want = (ground_area / ind.dock_area).floor() as usize;
+        let existing = all(&out);
+        let mut best = Vec::new();
+        let mut best_score = 0.0;
+        for (k, run) in g.runs.iter().enumerate().filter(|(k, _)| g.fits(*k, ind.door.width, spec)) {
+            let count = ((run.len() - ind.door.width - 2.0 * spec.pier) / ind.dock_spacing).floor() as usize + 1;
+            let mut candidates = Vec::new();
+            for q in 0..count {
+                let s = run.len() * 0.5 + (q as f64 - (count - 1) as f64 * 0.5) * ind.dock_spacing;
+                let door = g.door(k, s, &ind.door);
+                if existing.iter().any(|d| len(sub(d.p, door.p)) < 0.5 * (d.width + door.width) + spec.pier) {
+                    continue;
+                }
+                if let Some(score) = apron(map, index, &door) {
+                    candidates.push((score, (s - run.len() * 0.5).abs(), door));
+                }
+            }
+            candidates.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+            candidates.truncate(want);
+            let score: f64 = candidates.iter().map(|x| x.0).sum();
+            if score > best_score {
+                best_score = score;
+                best = candidates;
+            }
+        }
+        out.extend(best.into_iter().map(|x| x.2));
+    }
+    out
+}
+
+fn apron(map: &Map, index: &Index, door: &Door) -> Option<f64> {
+    let axis = [-door.dir[1], door.dir[0]];
+    let end = add(door.p, mul(door.dir, 8.0));
+    if map.meta.half_size > 0.0 && end[0].abs().max(end[1].abs()) > map.meta.half_size {
+        return None;
+    }
+    if map.trees.iter().any(|tree| len(sub(tree.p, walls::closest(tree.p, door.p, end).0)) < door.width * 0.5 + 0.25) {
+        return None;
+    }
+    for off in [-0.5, 0.0, 0.5] {
+        let delta = mul(axis, off * door.width);
+        let start = add(add(door.p, delta), mul(door.dir, 0.15));
+        let stop = add(end, delta);
+        if index.hit_any(start, stop, 0.0, door.height).is_some() || hits_barrier(map, start, stop) {
+            return None;
+        }
+        if map.rails.iter().any(|r| r.line.windows(2).any(|w| walls::crossing(start, stop, w[0], w[1]).is_some())) {
+            return None;
+        }
+        if let Some(t) = &map.terrain {
+            let z = t.at(start);
+            if [0.35, 0.7, 1.0].iter().any(|f| (t.at(add(start, mul(sub(stop, start), *f))) - z).abs() > 0.35 + f * 0.8) {
+                return None;
             }
         }
     }
-    out
+    let mut score = 1.0;
+    for d in [2.0, 4.0, 6.0, 8.0] {
+        let p = add(door.p, mul(door.dir, d));
+        if map.shrubs.iter().any(|sh| walls::inside(&sh.rings, p)) {
+            return None;
+        }
+        if map.surfaces.iter().any(|s| matches!(s.kind.as_str(), "asphalt" | "concrete" | "driveway" | "parking" | "gravel" | "paved") && walls::inside(&s.rings, p)) {
+            score += 0.5;
+        }
+    }
+    Some(score)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_apron_cannot_cross_a_fence_or_rail_line() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let mut m = Map::default();
+        let index = Index::new(&m.buildings);
+        let door = Door { p: [0., 0.], dir: [0., 1.], width: 2.74, height: 3.05, kind: "loading".into(), inferred: true, filled_by: FILLED_BY.into() };
+        assert!(apron(&m, &index, &door).is_some());
+        let line = vec![[-4., 6.], [4., 6.]];
+        m.barriers.push(map::schema::Barrier { line: line.clone(), ..Default::default() });
+        assert!(apron(&m, &index, &door).is_none());
+        m.barriers.clear();
+        m.rails.push(map::schema::Rail { kind: "rail".into(), line, gauge: 1.435, in_street: false, inferred: false });
+        assert!(apron(&m, &index, &door).is_none());
+    }
 }

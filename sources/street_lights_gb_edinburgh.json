@@ -1,0 +1,45 @@
+{
+ "id": "street_lights_gb_edinburgh",
+ "name": "City of Edinburgh Street Lighting Columns (UK)",
+ "license": "Open Government Licence v3 (City of Edinburgh Council)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.84,
+   -3.46,
+   56.04,
+   -3.0
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  55.948,
+  -3.2
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://edinburghcouncilmaps.info/arcgis/rest/services/Atlas/Atlas/MapServer/103/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,asset_id,lantern_mo,support_ma&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "register_id": "asset_id|OBJECTID",
+    "lamp_type": "lantern_mo",
+    "material": "support_ma"
+   }
+  }
+ ]
+}

@@ -1,0 +1,32 @@
+{
+ "id": "buildings_jp_gsi_kumamoto",
+ "name": "GSI building footprints 2023 (43熊本県), CGISJ ArcGIS rehost",
+ "license": "CC BY 4.0 compatible (Conservation GIS Consortium Japan; source: GSI)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   32.1,
+   129.9,
+   33.2,
+   131.4
+  ]
+ ],
+ "countries": [
+  "JPN"
+ ],
+ "sample": [
+  32.46067,
+  130.19472
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/vtIFKqGmW1wohBxY/arcgis/rest/services/%E5%BB%BA%E7%AF%89%E7%89%A92023_43%E7%86%8A%E6%9C%AC%E7%9C%8C/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules_from": "buildings_jp_gsi_tokyo"
+}

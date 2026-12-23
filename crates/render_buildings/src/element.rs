@@ -4,86 +4,169 @@ use anyhow::{anyhow, Result};
 use map::schema::Building;
 use render_kit::parts::{Kit, Thing};
 use render_kit::plane::inside;
-use render_kit::{Builder, Paint, Pt};
-use std::collections::BTreeMap;
+use render_kit::Builder;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+fn glb_arch_kinds() -> &'static BTreeSet<String> {
+    static SET: OnceLock<BTreeSet<String>> = OnceLock::new();
+    SET.get_or_init(|| {
+        let mut out = BTreeSet::new();
+        let dir = map::defs::root().join("assets/models/arch");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("glb") {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        out.insert(stem.to_string());
+                    }
+                }
+            }
+        }
+        out
+    })
+}
+
+pub fn has_glb_arch(kind: &str) -> bool {
+    matches!(
+        kind,
+        "chimney"
+            | "condenser"
+            | "rooftop_unit"
+            | "hvac"
+            | "vent"
+            | "skylight"
+            | "solar_panel"
+            | "awning"
+            | "canopy"
+            | "balcony"
+            | "porch"
+            | "stoop"
+            | "fire_escape"
+            | "lantern"
+            | "hose_reel"
+            | "doormat"
+            | "letterbox"
+            | "bay_window"
+            | "dormer"
+            | "cat_flap"
+            | "blade_sign"
+            | "bollard"
+            | "loading_dock"
+            | "meter_box"
+    ) || glb_arch_kinds().contains(kind)
+}
 
 pub fn load() -> Result<&'static Kit> {
     Kit::shared(|| {
         let table = map::defs::load("render/parts").map_err(|e| format!("{e:#}"))?;
-        let font = map::defs::load("render/font").map_err(|e| format!("{e:#}"))?;
+        let font = render_kit::text::Font::from_root(map::defs::root())?;
         Kit::new(table, font).map_err(|e| format!("defs/render/{e}"))
     })
     .map_err(|e| anyhow!(e))
 }
 
-fn draw_solar_panel(b: &mut Builder, bl: &Building, e: &map::layers::Element) {
-    let w = if e.size[0] > 0.0 { e.size[0] } else { 3.4 };
-    let d = if e.size[1] > 0.0 { e.size[1] } else { 2.0 };
-    let len = e.dir[0].hypot(e.dir[1]);
-    let ax = if len > 1e-6 { [e.dir[0] / len, e.dir[1] / len] } else { [1.0, 0.0] };
-    let perp = [-ax[1], ax[0]];
-    let z = e.z;
-    let margin = 0.45f64;
-    let inside_roof = |pt: Pt| -> bool {
-        if bl.rings.is_empty() {
-            return true;
-        }
-        inside(&bl.rings, pt)
-            && inside(&bl.rings, [pt[0] + margin, pt[1]])
-            && inside(&bl.rings, [pt[0] - margin, pt[1]])
-            && inside(&bl.rings, [pt[0], pt[1] + margin])
-            && inside(&bl.rings, [pt[0], pt[1] - margin])
-    };
-    let frame_paint = Paint::new("frame", [168, 172, 178]);
-    let cell_paint = Paint::new("window", [22, 32, 54]);
-    let rail_paint = Paint::new("rail", [122, 126, 132]);
-    let row_pitch = 2.40f64;
-    let row_d = 1.72f64;
-    let bank_w = 3.80f64;
-    let bank_gap = 0.20f64;
-    let n_rows = ((d / row_pitch).floor() as usize).max(1);
-    let n_cols = ((w / (bank_w + bank_gap)).floor() as usize).max(1);
-    let actual_d = if n_rows == 1 { d.min(row_d) } else { row_d };
-    let actual_w = if n_cols == 1 { w.min(bank_w) } else { (w - (n_cols.saturating_sub(1)) as f64 * bank_gap) / n_cols as f64 };
-    let row_step = if n_rows == 1 { 0.0 } else { (d - actual_d) / (n_rows - 1) as f64 };
-    let col_step = if n_cols == 1 { 0.0 } else { (w - actual_w) / (n_cols - 1) as f64 };
-    for r in 0..n_rows {
-        let v_off = if n_rows == 1 { 0.0 } else { -d * 0.5 + actual_d * 0.5 + r as f64 * row_step };
-        for c in 0..n_cols {
-            let u_off = if n_cols == 1 { 0.0 } else { -w * 0.5 + actual_w * 0.5 + c as f64 * col_step };
-            let cx = e.p[0] + ax[0] * u_off + perp[0] * v_off;
-            let cy = e.p[1] + ax[1] * u_off + perp[1] * v_off;
-            let hw = actual_w * 0.5;
-            let hd = actual_d * 0.5;
-            let corners = [
-                [cx - ax[0] * hw - perp[0] * hd, cy - ax[1] * hw - perp[1] * hd],
-                [cx + ax[0] * hw - perp[0] * hd, cy + ax[1] * hw - perp[1] * hd],
-                [cx + ax[0] * hw + perp[0] * hd, cy + ax[1] * hw + perp[1] * hd],
-                [cx - ax[0] * hw + perp[0] * hd, cy - ax[1] * hw + perp[1] * hd],
-            ];
-            if !corners.iter().all(|&q| inside_roof(q)) {
-                continue;
+pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit: &Kit, unknown: &mut BTreeMap<String, usize>) -> Result<()> {
+    let door_spots: Vec<([f64; 2], f64)> = bl
+        .openings
+        .iter()
+        .filter(|o| matches!(o.kind.as_str(), "door" | "open"))
+        .filter_map(|o| {
+            let (rings, base, eave) = match o.part {
+                Some(k) => bl.parts.get(k).map(|p| (&p.rings, p.base, p.eave))?,
+                None => (&bl.rings, bl.base, bl.eave),
+            };
+            if base + o.sill >= eave - 0.15 {
+                return None;
             }
-            let z_lo = z + 0.08;
-            let z_hi = z + 0.08 + actual_d * 0.16;
-            b.boxy([cx, cy], ax, actual_w * 0.92, actual_d * 0.80, z, z_lo, &rail_paint);
-            let p0 = [corners[0][0], corners[0][1], z_lo];
-            let p1 = [corners[1][0], corners[1][1], z_lo];
-            let p2 = [corners[2][0], corners[2][1], z_hi];
-            let p3 = [corners[3][0], corners[3][1], z_hi];
-            b.quad(p0, p1, p2, p3, &cell_paint);
-            b.quad([p0[0], p0[1], z_lo - 0.03], [p1[0], p1[1], z_lo - 0.03], p1, p0, &frame_paint);
-            b.quad([p1[0], p1[1], z_lo - 0.03], [p2[0], p2[1], z_hi - 0.03], p2, p1, &frame_paint);
-            b.quad([p2[0], p2[1], z_hi - 0.03], [p3[0], p3[1], z_hi - 0.03], p3, p2, &frame_paint);
-            b.quad([p3[0], p3[1], z_hi - 0.03], [p0[0], p0[1], z_lo - 0.03], p0, p3, &frame_paint);
+            let r = render_kit::plane::open_ring(rings.get(o.ring)?);
+            if o.edge >= r.len() {
+                return None;
+            }
+            let (a, c) = (r[o.edge], r[(o.edge + 1) % r.len()]);
+            let l = (c[0] - a[0]).hypot(c[1] - a[1]);
+            if l <= 0.0 {
+                return None;
+            }
+            Some(([a[0] + (c[0] - a[0]) * (o.along / l), a[1] + (c[1] - a[1]) * (o.along / l)], base + o.sill))
+        })
+        .collect();
+    let mut best_sign: BTreeMap<String, (usize, f64)> = BTreeMap::new();
+    let mut seen_elements: BTreeSet<(String, [i64; 3], [i64; 2], [i64; 3])> = BTreeSet::new();
+    for (ei, e) in bl.elements.iter().enumerate() {
+        if e.kind != "sign" {
+            continue;
+        }
+        let key = e.text.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        let wall_dist = bl.rings.iter().flat_map(|r| (0..r.len()).map(|i| render_kit::plane::seg_dist(e.p, r[i], r[(i + 1) % r.len()]))).fold(f64::INFINITY, f64::min);
+        if wall_dist > 1.25 {
+            continue;
+        }
+        let eave_h = under.and_then(|u| u.eave_at(e.p)).unwrap_or(bl.eave - bl.base);
+        if e.z + 0.15 >= eave_h {
+            continue;
+        }
+        let d_door = door_spots
+            .iter()
+            .map(|(dp, _)| (dp[0] - e.p[0]).hypot(dp[1] - e.p[1]))
+            .fold(f64::INFINITY, f64::min);
+        match best_sign.get(&key) {
+            Some(&(_, best_d)) if d_door >= best_d => {}
+            _ => {
+                best_sign.insert(key, (ei, d_door));
+            }
         }
     }
-}
-
-pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit: &Kit, unknown: &mut BTreeMap<String, usize>) -> Result<()> {
-    for e in &bl.elements {
-        if e.kind == "solar_panel" {
-            draw_solar_panel(b, bl, e);
+    let has_named_fascia = bl
+        .elements
+        .iter()
+        .any(|e| e.kind == "sign" && e.attrs.get("form").is_some_and(|f| f == "fascia") && !e.text.trim().is_empty());
+    let op_spans: Vec<([f64; 2], [f64; 2], f64, f64)> = bl
+        .openings
+        .iter()
+        .filter(|o| matches!(o.kind.as_str(), "door" | "shopfront" | "window" | "open"))
+        .filter_map(|o| {
+            let (rings, base, eave) = match o.part {
+                Some(k) => bl.parts.get(k).map(|p| (&p.rings, p.base, p.eave))?,
+                None => (&bl.rings, bl.base, bl.eave),
+            };
+            let max_top = eave - 0.15;
+            if base + o.sill >= max_top {
+                return None;
+            }
+            let r = render_kit::plane::open_ring(rings.get(o.ring)?);
+            if o.edge >= r.len() {
+                return None;
+            }
+            let (a, c) = (r[o.edge], r[(o.edge + 1) % r.len()]);
+            let l = (c[0] - a[0]).hypot(c[1] - a[1]);
+            if l <= 1e-4 {
+                return None;
+            }
+            let ax = [(c[0] - a[0]) / l, (c[1] - a[1]) / l];
+            let p = [a[0] + ax[0] * o.along, a[1] + ax[1] * o.along];
+            let top = (base + o.sill + o.height).min(max_top) - bl.base;
+            Some((p, ax, o.width * 0.5, top))
+        })
+        .collect();
+    for (ei, e) in bl.elements.iter().enumerate() {
+        if has_glb_arch(&e.kind) {
+            continue;
+        }
+        if e.kind == "sign" {
+            let is_fascia = e.attrs.get("form").is_some_and(|form| form == "fascia");
+            let key = e.text.trim().to_ascii_lowercase();
+            if is_fascia && key.is_empty() && has_named_fascia {
+                continue;
+            }
+            if !key.is_empty() && best_sign.get(&key).is_some_and(|&(best_i, _)| best_i != ei) {
+                continue;
+            }
+        }
+        if e.kind == "steps" && !door_spots.iter().any(|(dp, dz)| (dp[0] - e.p[0]).hypot(dp[1] - e.p[1]) <= 0.65 && (*dz - (e.z + e.size[2])).abs() <= 0.45) {
             continue;
         }
         let on_wall = format!("wall/{}", e.kind);
@@ -99,40 +182,95 @@ pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit
         if let Some(f) = bl.floor {
             nums.insert("floor_h".into(), f);
         }
+        let mut pos = e.p;
         let mut z = e.z;
         let mut size = e.size;
-        if e.kind == "doormat" {
-            let landing = bl.elements.iter().find_map(|o| {
-                let d2 = (o.p[0] - e.p[0]).powi(2) + (o.p[1] - e.p[1]).powi(2);
-                if d2 > 0.95 * 0.95 {
-                    return None;
-                }
-                match o.kind.as_str() {
-                    "steps" | "stoop" => Some(o.z + o.size[2]),
-                    "porch" => Some(bl.floor.unwrap_or(0.6)),
-                    _ => None,
-                }
-            });
-            if let Some(lz) = landing {
-                z = lz + 0.004;
-            } else if let (Some(g), Some(bg)) = (b.ground(), bl.ground) {
-                z = (g.at(e.p) - bg) + 0.008;
+        let dir_len = e.dir[0].hypot(e.dir[1]);
+        let out_dir = if dir_len > 1e-6 { [e.dir[0] / dir_len, e.dir[1] / dir_len] } else { [0.0, 1.0] };
+        if e.kind == "gutter" && !bl.rings.is_empty() && size[0] > 0.2 {
+            let tan = [-out_dir[1], out_dir[0]];
+            let mut s0 = -size[0] * 0.5;
+            let mut s1 = size[0] * 0.5;
+            let probe = |s: f64| [pos[0] + tan[0] * s - out_dir[0] * 0.35, pos[1] + tan[1] * s - out_dir[1] * 0.35];
+            while s0 < s1 - 0.15 && !inside(&bl.rings, probe(s0)) {
+                s0 += 0.15;
+            }
+            while s1 > s0 + 0.15 && !inside(&bl.rings, probe(s1)) {
+                s1 -= 0.15;
+            }
+            let clipped = s1 - s0;
+            if clipped < 0.35 {
+                continue;
+            }
+            let shift = 0.5 * (s0 + s1);
+            pos = [pos[0] + tan[0] * shift, pos[1] + tan[1] * shift];
+            size[0] = clipped;
+        }
+        if matches!(e.kind.as_str(), "rafter_tail" | "bracket" | "viga" | "balcony" | "awning" | "canopy" | "blade_sign" | "sign" | "gutter") {
+            let near_wall = |p, limit| {
+                bl.rings.iter().any(|r| (0..r.len()).any(|i| render_kit::plane::seg_dist(p, r[i], r[(i + 1) % r.len()]) <= limit))
+            };
+            if !near_wall(pos, 1.25) {
+                continue;
+            }
+            if e.kind == "sign" && e.attrs.get("form").is_some_and(|form| form == "fascia")
+                && [-0.5, -0.25, 0.25, 0.5].iter().any(|s| {
+                    let offset = size[0] * s;
+                    !near_wall([pos[0] - out_dir[1] * offset, pos[1] + out_dir[0] * offset], 0.25)
+                })
+            {
+                continue;
             }
         }
-        if e.kind == "chimney" && bl.eave < 12.0 {
-            if size[0] > 0.0 {
-                size[0] = size[0].min(1.1);
+        if matches!(e.kind.as_str(), "rafter_tail" | "bracket" | "viga") {
+            let eave_h = under.and_then(|u| u.eave_at(pos)).unwrap_or(bl.eave - bl.base);
+            if z > eave_h + 0.15 || eave_h - z > 1.5 {
+                continue;
             }
-            if size[1] > 0.0 {
-                size[1] = size[1].min(0.9);
+            if z + size[2] > eave_h {
+                z = (eave_h - size[2]).max(0.0);
             }
-            if size[2] > 0.0 {
-                size[2] = size[2].min(1.5);
+        } else if matches!(e.kind.as_str(), "balcony" | "awning" | "canopy" | "blade_sign" | "sign") {
+            let eave_h = under.and_then(|u| u.eave_at(pos)).unwrap_or(bl.eave - bl.base);
+            if z + 0.15 >= eave_h {
+                continue;
+            }
+            if e.kind == "sign" && e.attrs.get("form").is_some_and(|form| form == "fascia") {
+                let tan = [-out_dir[1], out_dir[0]];
+                let mut max_op_top: Option<f64> = None;
+                for &(op, oax, ohw, otop) in &op_spans {
+                    let dx = op[0] - pos[0];
+                    let dy = op[1] - pos[1];
+                    let perp_d = (dx * out_dir[0] + dy * out_dir[1]).abs();
+                    let align = (oax[0] * tan[0] + oax[1] * tan[1]).abs();
+                    if perp_d > 0.65 || align < 0.7 {
+                        continue;
+                    }
+                    let along_d = (dx * tan[0] + dy * tan[1]).abs();
+                    if along_d <= size[0] * 0.5 + ohw + 0.15 && otop > z {
+                        max_op_top = Some(max_op_top.map_or(otop, |m| m.max(otop)));
+                    }
+                }
+                if let Some(op_top) = max_op_top {
+                    let lifted = op_top + 0.04;
+                    if lifted + size[2] > eave_h + 0.02 {
+                        continue;
+                    }
+                    z = lifted;
+                }
             }
         }
         if let Some(u) = under {
             if e.kind == "gutter" {
-                if let Some(rz) = u.eave_at(e.p) {
+                let tan = [-out_dir[1], out_dir[0]];
+                let half = size[0] * 0.45;
+                let pa = [pos[0] - tan[0] * half, pos[1] - tan[1] * half];
+                let pb = [pos[0] + tan[0] * half, pos[1] + tan[1] * half];
+                if let (Some(rz), Some(ra), Some(rb)) = (u.eave_at(pos), u.eave_at(pa), u.eave_at(pb)) {
+                    let lo = ra.min(rb);
+                    if (ra - rb).abs() > 0.30 || (rz - lo).abs() > 0.25 {
+                        continue;
+                    }
                     let target = (rz - d.roofs.thickness * 0.55 - size[2] * 0.5).max(0.0);
                     if (target - z).abs() > 1.2 {
                         continue;
@@ -140,7 +278,7 @@ pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit
                     z = target;
                 }
             } else if e.kind == "downpipe" {
-                if let Some(rz) = u.eave_at(e.p) {
+                if let Some(rz) = u.eave_at(pos) {
                     let top = rz - d.roofs.thickness * 0.45;
                     if z + size[2] > top {
                         size[2] = (top - z).max(0.5);
@@ -148,19 +286,29 @@ pub fn draw(b: &mut Builder, bl: &Building, d: &Defs, under: Option<&Under>, kit
                 }
             }
         }
-        if z <= 0.05 {
+        if z <= 0.05 || e.kind == "steps" {
             if let (Some(g), Some(bg)) = (b.ground(), bl.ground) {
-                let drop = kit.footprint_drop(g, &kind, e.p, e.dir, size, false, bg + z);
+                let drop = kit.footprint_drop(g, &kind, pos, e.dir, size, false, bg + z);
                 if drop > 0.0 {
                     nums.insert("drop".into(), drop);
                 }
             }
         }
+        let q = |v: f64| (v * 100.0).round() as i64;
+        let qd = |v: f64| (v * 1000.0).round() as i64;
+        if !seen_elements.insert((
+            kind.clone(),
+            [q(pos[0]), q(pos[1]), q(z)],
+            [qd(out_dir[0]), qd(out_dir[1])],
+            [q(size[0]), q(size[1]), q(size[2])],
+        )) {
+            continue;
+        }
         let colour = match e.colour.as_slice() {
             [r, g, bb] => Some([*r, *g, *bb]),
             _ => None,
         };
-        let t = Thing { p: e.p, out: e.dir, z, size, nums, attrs: &e.attrs, colour, text: &e.text };
+        let t = Thing { p: pos, out: e.dir, z, size, nums, attrs: &e.attrs, colour, text: &e.text };
         if !kit.draw(b, &kind, &t).map_err(|err| anyhow!("defs/render/parts.toml {err}"))? {
             *unknown.entry(kind).or_default() += 1;
         }
@@ -173,26 +321,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn solar_panel_aligns_long_axis_with_dir_and_clips_inside_roof() {
-        let bl = Building {
-            rings: vec![vec![[0.0, 0.0], [6.0, 0.0], [6.0, 20.0], [0.0, 20.0], [0.0, 0.0]]],
-            eave: 8.0,
-            ..Default::default()
-        };
-        let e = map::layers::Element {
-            kind: "solar_panel".into(),
-            p: [3.0, 10.0],
-            dir: [0.0, 1.0],
-            z: 8.0,
-            size: [18.0, 5.0, 0.0],
-            ..Default::default()
-        };
-        let mut b = Builder::new(None);
-        draw_solar_panel(&mut b, &bl, &e);
-        let pieces = b.finish();
-        let glass = pieces.iter().find(|p| p.material == "window").expect("solar panel glass");
-        for p in &glass.mesh.positions {
-            assert!(p[0] >= 0.0 && p[0] <= 6.0 && p[1] >= 0.0 && p[1] <= 20.0, "solar vertex outside roof: {p:?}");
+    fn skips_arch_glb_kinds_without_blocking_signs_and_gutters() {
+        map::defs::init(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        for k in ["chimney", "condenser", "solar_panel", "awning", "balcony", "dormer", "bay_window", "doormat", "letterbox"] {
+            assert!(has_glb_arch(k), "{k} should be skipped for GLB instancing");
         }
+        assert!(!has_glb_arch("gutter"));
+        assert!(!has_glb_arch("downpipe"));
+        assert!(!has_glb_arch("shop_sign"));
     }
 }

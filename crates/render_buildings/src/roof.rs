@@ -2,6 +2,7 @@ use crate::forms::RoofForm;
 use render_kit::plane::{clip as clip2, hull, open_ring};
 use render_kit::Pt;
 
+#[derive(Clone)]
 pub struct Planes {
     planes: Vec<[f64; 3]>,
     holes: Vec<Vec<[f64; 3]>>,
@@ -115,6 +116,33 @@ impl Planes {
             v = v.min(self.lines.iter().map(|[a, k]| a + k * far / self.ws).fold(f64::INFINITY, f64::min));
         }
         self.floor.map_or(v, |f| v.max(f))
+    }
+    pub fn slope(&self, p: Pt) -> [f64; 2] {
+        let mut best_v = f64::INFINITY;
+        let mut best_s = [0.0, 0.0];
+        for c in &self.planes {
+            let v = ev(*c, p);
+            if v < best_v {
+                best_v = v;
+                best_s = [c[1], c[2]];
+            }
+        }
+        for h in &self.holes {
+            if let Some((far, dh)) = h.iter().map(|c| (ev(*c, p), c)).max_by(|a, b| a.0.total_cmp(&b.0)) {
+                for [a, k] in &self.lines {
+                    let v = a + k * far / self.ws;
+                    if v < best_v {
+                        best_v = v;
+                        best_s = [k * dh[1] / self.ws, k * dh[2] / self.ws];
+                    }
+                }
+            }
+        }
+        if self.floor.is_some_and(|f| f >= best_v) {
+            [0.0, 0.0]
+        } else {
+            best_s
+        }
     }
     fn cells(&self, poly: Vec<Pt>) -> Vec<(Vec<Pt>, Vec<[f64; 3]>)> {
         let mut cells = vec![(poly, self.planes.clone())];

@@ -1,0 +1,45 @@
+{
+ "id": "trees_ch_basel",
+ "name": "Basel-Stadt Baumkataster (Switzerland)",
+ "license": "CC0 / Open Data Basel-Stadt",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   47.52,
+   7.54,
+   47.6,
+   7.68
+  ]
+ ],
+ "countries": [
+  "CHE"
+ ],
+ "sample": [
+  47.55897,
+  7.59259
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/7UfENZBXuJctnlgV/arcgis/rest/services/Baumkataster_BS/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=FID,OBJID,BAUMNR,ART,PFLANZDATU&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "FID": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "ART",
+    "start_date": "PFLANZDATU",
+    "register_id": "BAUMNR|OBJID"
+   }
+  }
+ ]
+}

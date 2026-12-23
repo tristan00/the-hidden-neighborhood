@@ -1,0 +1,51 @@
+{
+ "id": "furniture_au_logan",
+ "name": "Logan City Bus Shelters (Queensland, Australia)",
+ "license": "CC BY 4.0 (Logan City Council)",
+ "notes": [
+  "Logan City Council Bus_Shelters/FeatureServer/0 street furniture point locations in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -27.95,
+   152.85,
+   -27.55,
+   153.35
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -27.62171,
+  153.12731
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services5.arcgis.com/ZUCWDRj8F77Xo351/arcgis/rest/services/Bus_Shelters/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,Asset_ID,Owner,MarkerName&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "shelter"
+   },
+   "attrs": {
+    "name": "MarkerName",
+    "operator": "Owner",
+    "register_id": "Asset_ID"
+   }
+  }
+ ]
+}

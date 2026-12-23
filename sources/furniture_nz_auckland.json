@@ -1,0 +1,83 @@
+{
+ "id": "furniture_nz_auckland",
+ "name": "Auckland Council Park Fixtures and Furniture (New Zealand)",
+ "license": "CC BY 4.0 (Auckland Council)",
+ "notes": [
+  "Auckland Council Park_Fixture_Furniture/FeatureServer/0 mapping rubbish bins, bike stands, drinking fountains, tables, BBQs, and fitness stations in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -37.3,
+   174.1,
+   -35.85,
+   175.55
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -36.86887,
+  174.75532
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/n4yPwebTjJCmXB6W/arcgis/rest/services/Park_Fixture_Furniture/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,AssetGroup,SAPID&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "AssetGroup",
+    "register_id": "SAPID"
+   },
+   "codes": {
+    "type": [
+     [
+      "Rubbish Bin",
+      "waste_basket"
+     ],
+     [
+      "Bike Stand",
+      "bicycle_parking"
+     ],
+     [
+      "Drinking Fountain",
+      "drinking_water"
+     ],
+     [
+      "Table",
+      "picnic_table"
+     ],
+     [
+      "BBQ",
+      "bbq"
+     ],
+     [
+      "Fitness Station",
+      "fitness_station"
+     ],
+     [
+      "Beach Shower|Shower",
+      "shower"
+     ],
+     [
+      "*",
+      "furniture"
+     ]
+    ]
+   }
+  }
+ ]
+}

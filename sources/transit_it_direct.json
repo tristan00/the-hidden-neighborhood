@@ -1,0 +1,91 @@
+{
+ "id": "transit_it_direct",
+ "name": "Italy Direct GTFS Transit Feed (Roma Mobilita / ATAC Rome)",
+ "license": "CC BY 4.0 (Roma Servizi per la Mobilita)",
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   41.65,
+   12.2,
+   42.15,
+   12.85
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "sample": [
+  41.88059,
+  12.5679
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "it_roma_atac",
+    "provider": "Roma Mobilita / ATAC",
+    "url": "https://romamobilita.it/sites/default/files/rome_static_gtfs.zip",
+    "bbox": [
+     41.65,
+     12.2,
+     42.15,
+     12.85
+    ],
+    "countries": [
+     "IT"
+    ]
+   }
+  ],
+  "max_span_deg": 8.0,
+  "max_feeds": 2,
+  "max_feed_bytes": 314572800,
+  "max_table_bytes": 629145600,
+  "pad_m": 60.0
+ },
+ "rules": [
+  {
+   "match": {
+    "stop_id": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "stop_name",
+    "stop_id": "stop_id",
+    "routes": "routes",
+    "mode": "route_type",
+    "departures_per_day": "departures",
+    "headway_s": "headway_s",
+    "service_date": "service_date",
+    "feed": "feed",
+    "operator": "provider"
+   },
+   "codes": {
+    "mode": [
+     [
+      "0|9*",
+      "tram"
+     ],
+     [
+      "1|4*",
+      "subway"
+     ],
+     [
+      "2|1*",
+      "rail"
+     ],
+     [
+      "3|7*|11|8*",
+      "bus"
+     ],
+     [
+      "4",
+      "ferry"
+     ]
+    ]
+   }
+  }
+ ]
+}

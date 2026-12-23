@@ -5,12 +5,12 @@
  "notes": [
   "SRC39: listed 2026-12-14 from the public bucket https://satellogic-earthview.s3.us-west-2.amazonaws.com/ (S3 ListObjectsV2, no key): data/tif/zone=<UTM zone, two digits><N|S>/region=<easting>_<northing>/date=<YYYY-MM-DD>/<capture>_<zone>_<easting>_<northing>_<TOA|VISUAL>.tif; regions are 384 m cells (neighbouring names step by 384 m), captures July-December 2022, some regions revisited. The STAC catalogue (stac/catalog.json) is ordered by date, not place, so the bucket is listed by easting bins of 100 m instead.",
   "VISUAL: the 8-bit RGB rendering (TOA holds the 4-band reflectances); 1 m ground sample distance (the catalogue's description).",
-  "Priority -1: low value (scattered, one season of one year), so any other ortho over the place is kept over it (sources/lib.rs keeps the higher priority); it serves only where no national or catalogued ortho reaches.",
+  "Priority -10: low value (scattered, 1 m/px, one season of one year), so any sub-meter survey including ortho_us_naip (-5) and ortho (-1) is kept over it.",
   "max_files 40: a 620 m square reaches about 9 regions of 384 m, each with up to a few captures."
  ],
  "role": "raster",
  "adapter": "stac_cog",
- "priority": -1,
+ "priority": -10,
  "provides": "ortho",
  "coverage": "global",
  "sample": [

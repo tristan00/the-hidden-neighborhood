@@ -763,7 +763,10 @@
   ],
   "kind": "parcel",
   "fields": {
-   "building_start_date": "EFFECTIVE_YEAR_BUILT"
+   "use": "LAND_USE_DESC",
+   "building_start_date": "ACTUAL_YEAR_BUILT",
+   "building_units": "NUMBER_RESIDENTIAL_UNITS",
+   "_living_area_sqft": "LIVING_AREA"
   }
  },
  {

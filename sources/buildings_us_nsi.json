@@ -72,21 +72,43 @@
     "units": "resunits",
     "start_date": "med_yr_blt",
     "levels_underground": "found_type",
-    "structure": "bldgtype",
+    "frame": "bldgtype",
     "type": "occtype"
+   },
+   "derive": {
+    "floor_area": [
+     "*",
+     "sqft",
+     0.09290304
+    ]
    },
    "set": {
     "estimated": [
      "levels",
      "start_date",
      "units",
-     "structure",
+     "frame",
+     "floor_area",
      "levels_underground"
     ]
    },
    "words": {
     "levels": "@count",
     "start_date": "@count",
+    "floor_area": [
+     [
+      null,
+      [
+       "<=0"
+      ]
+     ],
+     [
+      "<number>",
+      [
+       ">0"
+      ]
+     ]
+    ],
     "units": [
      [
       null,
@@ -120,7 +142,7 @@
       ]
      ]
     ],
-    "structure": [
+    "frame": [
      [
       "wood_frame",
       [

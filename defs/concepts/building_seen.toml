@@ -35,7 +35,7 @@ off_ground = ["tunnel"]
 [rail]
 kind = "rail"
 clear = 4.0
-off_ground = ["bridge", "tunnel"]
+off_ground = ["tunnel"]
 
 [rect]
 min_fill = 0.72

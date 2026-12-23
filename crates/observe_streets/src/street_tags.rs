@@ -15,6 +15,13 @@ pub struct Register {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Traffic {
+    pub kind: String,
+    pub reach: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Bends {
     pub max_offset: f64,
     pub step_deg: f64,
@@ -85,6 +92,84 @@ pub fn register(roads: &mut [Claim], evidence: &[Claim], r: &Register) -> usize 
         }
     }
     lent_roads.into_iter().filter(|x| *x).count()
+}
+
+fn road_token(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+fn road_refs(c: &Claim) -> Vec<String> {
+    c.s("ref")
+        .map(|r| r.split([';', ',']).map(road_token).filter(|t| !t.is_empty()).collect())
+        .unwrap_or_default()
+}
+
+fn road_matches(c: &Claim, label: &str) -> bool {
+    let want = road_token(label);
+    if want.len() <= 1 {
+        return false;
+    }
+    if road_refs(c).iter().any(|t| *t == want) {
+        return true;
+    }
+    c.s("name").is_some_and(|n| {
+        let tn = road_token(n);
+        !tn.is_empty() && (tn == want || tn.contains(&want) || want.contains(&tn))
+    })
+}
+
+fn minor_class(c: &Claim) -> bool {
+    matches!(c.s("class"), Some("service" | "alley" | "parking_aisle" | "driveway" | "pedestrian" | "living_street"))
+}
+
+pub fn traffic_counts(roads: &mut [Claim], counts: &[Claim], t: &Traffic) -> usize {
+    const EXTRA: &[&str] = &["hgv", "buses", "pedal_cycles", "am_peak_hour", "pm_peak_hour"];
+    let mut updated = vec![false; roads.len()];
+    for c in counts {
+        let (Some(p), Some(aadt)) = (c.point(), c.f("aadt").filter(|x| x.is_finite() && *x > 0.0)) else { continue };
+        let label = c.s("road").unwrap_or("");
+        let best = roads
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                let l = r.line()?;
+                let dd = gx::line_dist(p, l);
+                (dd <= t.reach).then(|| (i, road_matches(r, label), minor_class(r), dd))
+            })
+            .min_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)).then(a.3.total_cmp(&b.3)));
+        let Some((bi, _, _, _)) = best else { continue };
+        let val = serde_json::json!(aadt);
+        let extras: Vec<(&str, serde_json::Value)> = EXTRA
+            .iter()
+            .filter_map(|&k| c.attrs.get(k).filter(|v| !v.is_null()).map(|v| (k, v.clone())))
+            .collect();
+        let refs = road_refs(&roads[bi]);
+        let name = roads[bi].s("name").unwrap_or("").to_string();
+        let class = roads[bi].s("class").unwrap_or("").to_string();
+        if !roads[bi].attrs.contains_key("aadt") {
+            roads[bi].attrs.insert("aadt".into(), val.clone());
+            updated[bi] = true;
+        }
+        for (ek, ev) in &extras {
+            roads[bi].attrs.entry((*ek).into()).or_insert_with(|| ev.clone());
+        }
+        if !refs.is_empty() || !name.is_empty() {
+            for (ri, r) in roads.iter_mut().enumerate() {
+                let same_ref = !refs.is_empty() && road_refs(r).iter().any(|x| refs.contains(x));
+                let same_name = !name.is_empty() && r.s("name") == Some(name.as_str()) && r.s("class") == Some(class.as_str());
+                if same_ref || same_name {
+                    if !r.attrs.contains_key("aadt") {
+                        r.attrs.insert("aadt".into(), val.clone());
+                        updated[ri] = true;
+                    }
+                    for (ek, ev) in &extras {
+                        r.attrs.entry((*ek).into()).or_insert_with(|| ev.clone());
+                    }
+                }
+            }
+        }
+    }
+    updated.into_iter().filter(|x| *x).count()
 }
 
 pub fn attrs_of(c: &Claim, keys: &[String]) -> BTreeMap<String, String> {
@@ -306,5 +391,69 @@ mod tests {
         let reg = Register { kind: "road".into(), attrs: vec!["maxspeed".into()], share: 0.5, reach: 1.5, sample: 2.0 };
         assert_eq!(register(&mut roads, &ev, &reg), 1);
         assert_eq!(roads[0].attrs["maxspeed"], json!(30));
+    }
+
+    #[test]
+    fn traffic_counts_matches_ref_over_closer_side_street_and_propagates() {
+        let mut roads = vec![
+            Claim {
+                source: "osm".into(),
+                unit: String::new(),
+                fid: "side".into(),
+                kind: "road".into(),
+                geom: Geom::Line(vec![P { x: 0.0, y: 0.0 }, P { x: 0.0, y: 40.0 }]),
+                attrs: [("class".into(), json!("residential")), ("name".into(), json!("Park Road"))].into(),
+                priority: 50,
+                attrs_only: false,
+            },
+            Claim {
+                source: "osm".into(),
+                unit: String::new(),
+                fid: "main1".into(),
+                kind: "road".into(),
+                geom: Geom::Line(vec![P { x: -50.0, y: 5.0 }, P { x: 50.0, y: 5.0 }]),
+                attrs: [("class".into(), json!("primary")), ("name".into(), json!("High Street South")), ("ref".into(), json!("A5028"))].into(),
+                priority: 50,
+                attrs_only: false,
+            },
+            Claim {
+                source: "osm".into(),
+                unit: String::new(),
+                fid: "main2".into(),
+                kind: "road".into(),
+                geom: Geom::Line(vec![P { x: 50.0, y: 5.0 }, P { x: 150.0, y: 5.0 }]),
+                attrs: [("class".into(), json!("primary")), ("name".into(), json!("Bedford Road")), ("ref".into(), json!("A5028"))].into(),
+                priority: 50,
+                attrs_only: false,
+            },
+        ];
+        let counts = vec![Claim {
+            source: "traffic_gb_dft".into(),
+            unit: String::new(),
+            fid: "0".into(),
+            kind: "traffic_count".into(),
+            geom: Geom::Point(P { x: 1.0, y: 1.0 }),
+            attrs: [
+                ("aadt".into(), json!(12285)),
+                ("road".into(), json!("A5028")),
+                ("hgv".into(), json!(450)),
+                ("buses".into(), json!(120)),
+                ("pedal_cycles".into(), json!(85)),
+                ("am_peak_hour".into(), json!(1100)),
+                ("pm_peak_hour".into(), json!(1250)),
+            ].into(),
+            priority: 0,
+            attrs_only: false,
+        }];
+        let t = Traffic { kind: "traffic_count".into(), reach: 25.0 };
+        assert_eq!(traffic_counts(&mut roads, &counts, &t), 2);
+        assert!(!roads[0].attrs.contains_key("aadt"));
+        assert_eq!(roads[1].attrs["aadt"], json!(12285.0));
+        assert_eq!(roads[1].attrs["hgv"], json!(450));
+        assert_eq!(roads[1].attrs["buses"], json!(120));
+        assert_eq!(roads[1].attrs["pedal_cycles"], json!(85));
+        assert_eq!(roads[2].attrs["aadt"], json!(12285.0));
+        assert_eq!(roads[2].attrs["am_peak_hour"], json!(1100));
+        assert_eq!(roads[2].attrs["pm_peak_hour"], json!(1250));
     }
 }

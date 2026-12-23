@@ -13,9 +13,9 @@ volume = [0.0, 1.0, 0.05]
 settings_visible = 14
 
 minimap_texels = 2048
-minimap_px = 220.0
-minimap_span = 170.0
-arrow_px = 14.0
+minimap_px = 152.0
+minimap_span = 150.0
+arrow_px = 13.0
 
 cutaway_radius = 1.5
 

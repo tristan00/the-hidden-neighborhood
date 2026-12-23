@@ -4,23 +4,33 @@ version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "mapview"
+name = "hidden_kingdom"
 path = "src/main.rs"
+
+[features]
+default = []
+fast-dev = ["bevy/dynamic_linking"]
 
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 map.workspace = true
+sources_core.workspace = true
+sources.workspace = true
+observe.workspace = true
+concepts.workspace = true
+fill.workspace = true
 render_kit.workspace = true
 render_ground = { path = "../render_ground" }
 render_buildings = { path = "../render_buildings" }
 render_plants = { path = "../render_plants" }
 render_things = { path = "../render_things" }
-render_figures = { path = "../render_figures" }
 sim = { path = "../sim" }
 game = { path = "../game" }
-bevy = { version = "0.20.1", default-features = false, features = ["3d", "png", "ui", "bevy_audio"] }
+bevy = { version = "0.20.1", default-features = false, features = ["2d", "3d", "png", "ui", "bevy_audio"] }
+gltf = { version = "1.4", default-features = false, features = ["names", "utils", "KHR_materials_emissive_strength"] }
+image.workspace = true
 rayon.workspace = true
 toml.workspace = true
 geo.workspace = true

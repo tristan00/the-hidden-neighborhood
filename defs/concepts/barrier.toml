@@ -29,9 +29,9 @@ material_words = [
   ["plant", ["hedge", "shrub"]],
 ]
 material_attrs = ["material", "wall", "fence_type", "form", "type_text"]
-form_material = { chain_link = "metal", guard_rail = "metal", jersey = "concrete", hedge = "plant" }
+form_material = { chain_link = "metal", guard_rail = "metal", jersey = "concrete", hedge = "plant", panel = "wood", picket = "wood", rail = "wood" }
 kind_form = { hedge = "hedge", wall = "wall", retaining_wall = "wall", city_wall = "wall", guard_rail = "guard_rail", jersey_barrier = "jersey", chain = "chain" }
-form_kind = { hedge = "hedge", open = "fence", chain_link = "fence", picket = "fence", panel = "fence", railing = "fence", rail = "fence", wall = "wall", guard_rail = "guard_rail", jersey = "jersey_barrier" }
+form_kind = { hedge = "hedge", open = "fence", chain_link = "fence", picket = "fence", panel = "fence", railing = "fence", rail = "fence", solid = "fence", wall = "wall", guard_rail = "guard_rail", jersey = "jersey_barrier" }
 wall_kinds = "wall|retaining_wall|city_wall"
 open_forms = "railing|picket|chain_link|rail"
 plinth_height = 0.6
@@ -72,6 +72,10 @@ plinth_gap = 0.5
 plinth_max = 1.15
 upper = [0.1, 0.5]
 max_thickness = 3.0
+hedge_min_thickness = 0.75
+hedge_min_bins = 3
+hedge_prof_veg_min = 0.35
+fence_max_thickness = 0.45
 
 [imagery]
 classes = ["vegetation"]
@@ -84,7 +88,7 @@ canopy = "canopy"
 band = "height"
 vegetation_class = "vegetation"
 height = [1.0, 3.0]
-reach = 1.0
+reach = 0.8
 clear = 3.0
 sample = 1.0
 min_len = 4.0
@@ -153,11 +157,11 @@ alone = [0.6, 0.75]
 continuity = [0.75, 0.9]
 top_sd = [0.3, 0.2]
 canopy = 4.5
-canopy_share = 0.5
+canopy_share = 0.45
 low_top = [0.6, 3.5]
 q_height = 0.1
-min_len = 3.0
-building_gap = 0.5
+min_len = 3.5
+building_gap = 0.6
 
 [lines.dense]
 density = 6.0
@@ -168,7 +172,7 @@ continuity = 0.9
 top_sd = 0.2
 
 [lines.hedge]
-veg = 0.3
+veg = 0.35
 axis_deg = 10.0
 width = [0.6, 3.0]
 wide_votes = 3.0
@@ -177,7 +181,7 @@ outer = 0.3
 continuity = 0.85
 low_top = 0.75
 canopy = 0.1
-classed_veg = 0.5
+classed_veg = 0.55
 
 [lines.merge]
 angle_deg = 10.0
@@ -192,7 +196,7 @@ hedge_off = 1.0
 hedge_angle_deg = 15.0
 
 [lines.eave]
-height = 2.2
+height = 2.0
 cos = 0.978
 off = 1.6
 min_edge = 1.5
@@ -218,8 +222,8 @@ ground_band = "ground"
 density_band = "density"
 min_density = 2.0
 building_gap = 1.0
-grad = [0.65, 4.5]
-drop = [0.75, 4.5]
+grad = [0.95, 4.5]
+drop = [1.1, 4.5]
 near = 1.0
 far = 2.0
 flat = 0.25
@@ -239,14 +243,20 @@ min_len = 1.0
 canopy = [["lidar", "height"], ["canopy", "height"]]
 classes = ["vegetation", "tree"]
 height = [0.8, 3.0]
-max_width = 2.5
+max_width = 2.2
 min_len = 6.0
-elongation = 4.0
+elongation = 4.5
 fill = 0.6
 
 [guard_rail]
-height = [0.6, 1.1]
+height = [0.55, 1.05]
+max_width = 0.4
 reach = 2.5
 cos = 0.95
 share = 0.7
+slope_deg = 15.0
+drop = 1.2
+min_len = 4.0
+sample = 2.0
+strip_share = 0.6
 kind = "guard_rail"

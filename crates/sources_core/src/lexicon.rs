@@ -19,8 +19,8 @@ pub enum Lex {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
-    #[allow(dead_code)]
-    notes: Vec<String>,
+    #[serde(rename = "notes")]
+    _notes: serde::de::IgnoredAny,
     table: Table,
 }
 

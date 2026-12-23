@@ -1,10 +1,23 @@
 use super::{at, bearing, Def};
 use map::claims::{matches, Claim};
 use map::gx::{self, P};
-use map::schema::Prop;
+use map::area::ObservedProp;
 use observe::world::World;
-use geo::Contains;
 use std::collections::BTreeMap;
+
+fn normalize_prop_kind(raw_prop: &str, c: &Claim) -> String {
+    if raw_prop != "furniture" {
+        return raw_prop.to_string();
+    }
+    match c.s("type").unwrap_or("").to_ascii_lowercase().as_str() {
+        "bench" | "park_bench" => "bench".into(),
+        "waste_basket" | "trash_can" | "litter_bin" | "waste_receptacle" | "waste_bin" => "trash_can".into(),
+        "post_box" | "letter_box" | "mailbox" | "mail_box" | "letterbox" | "collection_box" => "mailbox".into(),
+        "fire_hydrant" | "hydrant" => "fire_hydrant".into(),
+        "bollard" => "bollard".into(),
+        _ => "furniture".into(),
+    }
+}
 
 fn text_of(c: &Claim, d: &Def) -> String {
     d.text.iter().find_map(|k| c.s(k)).unwrap_or("").to_string()
@@ -14,13 +27,15 @@ fn walk_index(w: &World) -> gx::SegIndex {
     let mut idx = gx::SegIndex::new();
     for (i, e) in w.net.edges.iter().enumerate() {
         for s in 0..2 {
-            if e.walk[s] > 0.0 {
-                let off = e.hw[s] + e.verge[s] + e.walk[s] / 2.0;
-                let l: Vec<P> = e.pts.windows(2).flat_map(|q| {
-                    let n = gx::mul(gx::perp(gx::norm(gx::sub(q[1], q[0]))), if s == 0 { off } else { -off });
-                    [gx::add(q[0], n), gx::add(q[1], n)]
-                }).collect();
-                idx.add_line(&l, i);
+            if let (Some(hw), Some(wk)) = (e.hw[s], e.walk[s]) {
+                if wk > 0.0 {
+                    let off = hw + e.verge[s].unwrap_or(0.0) + wk / 2.0;
+                    let l: Vec<P> = e.pts.windows(2).flat_map(|q| {
+                        let n = gx::mul(gx::perp(gx::norm(gx::sub(q[1], q[0]))), if s == 0 { off } else { -off });
+                        [gx::add(q[0], n), gx::add(q[1], n)]
+                    }).collect();
+                    idx.add_line(&l, i);
+                }
             }
         }
     }
@@ -40,17 +55,14 @@ pub fn face(how: &str, p: P, edge: &gx::SegIndex, walks: &gx::SegIndex, ways: &g
             _ => road(),
         },
         "along" => match ways.near(p, d.face_reach) {
-            Some((q, _, _)) => {
-                let n = bearing(p, q);
-                n + std::f64::consts::FRAC_PI_2
-            }
-            None => road(),
+            Some((q, _, _)) => bearing(p, q) + std::f64::consts::FRAC_PI_2,
+            None => edge.near(p, d.face_reach).map(|(q, _, _)| bearing(p, q) + std::f64::consts::FRAC_PI_2).unwrap_or(0.0),
         },
         _ => road(),
     }
 }
 
-fn reaches(cands: &[Prop], d: &Def) -> BTreeMap<String, (f64, usize)> {
+fn reaches(cands: &[ObservedProp], d: &Def) -> BTreeMap<String, (f64, usize)> {
     use std::collections::HashMap;
     let cell = d.merge.max.max(1.0);
     let key = |p: [f64; 2]| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
@@ -92,22 +104,26 @@ fn reaches(cands: &[Prop], d: &Def) -> BTreeMap<String, (f64, usize)> {
         .collect()
 }
 
-pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
-    let carriage = w.net.carriage.clone();
+pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<ObservedProp>) {
+    let mut unseen = 0;
+    let mut cands: Vec<ObservedProp> = vec![];
     let mut edge = gx::SegIndex::new();
-    edge.add_mp(&carriage, 0);
+    edge.add_mp(&w.net.carriage, 0);
     let walks = walk_index(w);
     let mut ways = gx::SegIndex::new();
     for (i, e) in w.net.edges.iter().enumerate() {
-        ways.add_line(&e.pts, i);
-    }
-    for c in w.facts.get("path") {
-        if let Some(l) = c.line() {
-            ways.add_line(l, usize::MAX);
+        if !e.bridge && (e.hw[0].unwrap_or(0.0) > 0.0 || e.hw[1].unwrap_or(0.0) > 0.0) && e.pts.len() >= 2 {
+            ways.add_line(&e.pts, i);
         }
     }
-    let (mut moved, mut walled, mut indoors, mut unseen) = (0, 0, 0, 0);
-    let mut cands: Vec<Prop> = vec![];
+    let vehicle_ways: Vec<(&Vec<P>, usize)> = w
+        .net
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.bridge && (e.hw[0].unwrap_or(0.0) > 0.0 || e.hw[1].unwrap_or(0.0) > 0.0) && e.pts.len() >= 2)
+        .map(|(i, e)| (&e.pts, i))
+        .collect();
     for (kind, cs) in w.facts.kinds() {
         for c in cs {
             let Some(rule) = d.rule.iter().find(|r| &r.kind == kind && r.when.iter().all(|(k, p)| matches(c.s(k), p))) else { continue };
@@ -115,41 +131,36 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
                 unseen += 1;
                 continue;
             }
-            let Some(mut p) = c.point() else { continue };
+            let Some(p) = c.point() else { continue };
             if !w.in_bounds(p) {
                 continue;
             }
-            let mut inferred = false;
-            if !rule.in_road && carriage.contains(&geo::Point(p)) {
-                if let Some((q, _, _)) = edge.near(p, d.face_reach) {
-                    p = gx::add(q, gx::mul(gx::norm(gx::sub(q, p)), d.setback));
-                    inferred = true;
-                    moved += 1;
-                }
-            }
-            if let Some(b) = w.bld.iter().find(|b| b.poly.contains(&geo::Point(p))) {
-                let wall = geo::MultiLineString::new(b.poly.0.iter().map(|q| q.exterior().clone()).collect());
-                match geo::ClosestPoint::closest_point(&wall, &geo::Point(p)) {
-                    geo::Closest::Intersection(q) | geo::Closest::SinglePoint(q) if gx::dist(q.0, p) <= d.wall_reach => {
-                        p = gx::add(q.0, gx::mul(gx::norm(gx::sub(q.0, p)), d.setback));
-                        inferred = true;
-                        walled += 1;
+            let yaw = c.f("direction").map(f64::to_radians).or_else(|| {
+                if rule.face == "along" {
+                    let best = vehicle_ways
+                        .iter()
+                        .map(|(pts, _)| {
+                            let (q, _, seg) = gx::line_closest(p, pts);
+                            (gx::dist(p, q), pts, seg)
+                        })
+                        .filter(|(dist, _, _)| *dist <= d.face_reach)
+                        .min_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some((_, pts, seg)) = best {
+                        let a = pts[seg];
+                        let b = pts[(seg + 1).min(pts.len() - 1)];
+                        let u = gx::norm(gx::sub(b, a));
+                        if gx::len(u) > 0.0 {
+                            return Some(u.x.atan2(u.y));
+                        }
                     }
-                    _ => {
-                        indoors += 1;
-                        continue;
-                    }
+                    Some(face(&rule.face, p, &edge, &walks, &ways, d))
+                } else if !rule.face.is_empty() {
+                    Some(face(&rule.face, p, &edge, &walks, &ways, d))
+                } else {
+                    None
                 }
-            }
-            if (!rule.in_road && carriage.contains(&geo::Point(p))) || w.bld.iter().any(|b| b.poly.contains(&geo::Point(p))) {
-                indoors += 1;
-                continue;
-            }
-            let yaw = match c.f("direction") {
-                Some(deg) => deg.to_radians(),
-                None => face(&rule.face, p, &edge, &walks, &ways, d),
-            };
-            let height = c.f("height").filter(|h| *h >= d.height_valid[0] && *h <= d.height_valid[1]).unwrap_or(rule.height);
+            });
+            let height = c.f("height").filter(|h| *h >= d.height_valid[0] && *h <= d.height_valid[1]);
             let mut attrs: BTreeMap<String, String> = d.keep.iter().filter_map(|k| Some((k.clone(), c.s(k)?.to_string()))).collect();
             if let Some(f) = d.form.iter().find(|f| f.prop == rule.prop && f.when.iter().all(|(k, pat)| matches(c.s(k), pat))) {
                 attrs.insert("form".into(), f.form.clone());
@@ -158,7 +169,16 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
             if let Some(code) = c.s("type").filter(|_| kind == "sign") {
                 attrs.insert("code".into(), code.to_string());
             }
-            cands.push(Prop { kind: rule.prop.clone(), p: gx::round_pt(p), yaw, height, text: text_of(c, d), source: c.source.clone(), inferred, attrs, filled_by: String::new() });
+            let txt = text_of(c, d);
+            cands.push(ObservedProp {
+                kind: normalize_prop_kind(&rule.prop, c),
+                p: gx::round_pt(p),
+                yaw,
+                height,
+                text: (!txt.is_empty()).then_some(txt),
+                source: c.source.clone(),
+                attrs,
+            });
         }
     }
     let reach = reaches(&cands, d);
@@ -167,17 +187,24 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
     }
     let mut merged = 0;
     let mut n: BTreeMap<String, usize> = BTreeMap::new();
-    let merge_cell = reach.values().map(|x| x.0).fold(d.merge.default, f64::max).max(1.0);
+    let merge_cell = reach.values().map(|x| x.0).fold(d.merge.default, f64::max).max(3.5);
     let mkey = |p: [f64; 2]| ((p[0] / merge_cell).floor() as i64, (p[1] / merge_cell).floor() as i64);
     let mut prop_grid: std::collections::HashMap<(String, i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    let mut prop_offs: Vec<Option<(usize, usize, f64, f64)>> = Vec::with_capacity(props.len() + cands.len());
     for (i, o) in props.iter().enumerate() {
         let (gx, gy) = mkey(o.p);
         prop_grid.entry((o.kind.clone(), gx, gy)).or_default().push(i);
+        prop_offs.push(super::road_offset(w, &ways, at(o), 18.0));
     }
     for c in cands {
-        let r = reach.get(&c.kind).map(|x| x.0).unwrap_or(d.merge.default);
+        let mut r = reach.get(&c.kind).map(|x| x.0).unwrap_or(d.merge.default);
+        let is_shelter = matches!(c.kind.as_str(), "shelter" | "bus_stop" | "tram_stop");
+        if is_shelter {
+            r = r.max(8.0);
+        }
         let (gx, gy) = mkey(c.p);
         let pc = at(&c);
+        let c_off = super::road_offset(w, &ways, pc, 18.0);
         let mut hit = None;
         for dx in -1..=1 {
             for dy in -1..=1 {
@@ -187,7 +214,13 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
                             continue;
                         }
                         let o = &props[idx];
-                        if gx::dist(at(o), pc) < r && (o.attrs.get("code").is_none() || c.attrs.get("code").is_none() || o.attrs.get("code") == c.attrs.get("code") || (!o.text.is_empty() && o.text == c.text)) {
+                        let code_ok = is_shelter || o.attrs.get("code").is_none() || c.attrs.get("code").is_none() || o.attrs.get("code") == c.attrs.get("code") || (o.text.is_some() && o.text == c.text);
+                        let same_road = o.source != c.source
+                            && match (prop_offs[idx], c_off) {
+                                (Some((ei1, s1, a1, l1)), Some((ei2, s2, a2, l2))) => ei1 == ei2 && s1 == s2 && (a1 - a2).abs() <= d.merge.default && (l1 - l2).abs() <= 3.0,
+                                _ => false,
+                            };
+                        if (gx::dist(at(o), pc) < r || same_road) && code_ok {
                             hit = Some(idx);
                         }
                     }
@@ -199,7 +232,7 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
             for (k, v) in &c.attrs {
                 o.attrs.entry(k.clone()).or_insert_with(|| v.clone());
             }
-            if o.text.is_empty() {
+            if o.text.is_none() {
                 o.text = c.text.clone();
             }
             merged += 1;
@@ -208,14 +241,12 @@ pub fn mapped(w: &mut World, d: &Def, props: &mut Vec<Prop>) {
         *n.entry(c.kind.clone()).or_default() += 1;
         let idx = props.len();
         prop_grid.entry((c.kind.clone(), gx, gy)).or_default().push(idx);
+        prop_offs.push(c_off);
         props.push(c);
     }
     for (k, v) in &n {
         w.ledger.observe(&format!("props: {k}"), *v);
     }
-    w.ledger.infer("props mapped on the carriageway moved just off it", moved);
     w.ledger.observe("props given by two sources (kept once, attributes merged)", merged);
-    w.ledger.infer("props mapped just inside a footprint set on its wall", walled);
-    w.ledger.observe("props mapped deep inside a building (indoors, left out)", indoors);
     w.ledger.observe("mapped things not seen above ground (underground hydrants, kerb nodes; left out)", unseen);
 }

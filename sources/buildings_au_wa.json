@@ -1,0 +1,62 @@
+{
+ "id": "buildings_au_wa",
+ "name": "Western Australia Buildings and Structures (DPIRD-084 / SLIP)",
+ "license": "CC BY 4.0 (Government of Western Australia)",
+ "notes": [
+  "SLIP_Public_Services/Buildings_and_Structures/MapServer/4 building footprints."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 52,
+ "coverage": [
+  [
+   -35.2,
+   112.9,
+   -13.7,
+   129.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -32.08998,
+  115.94267
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/Buildings_and_Structures/MapServer/4/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=objectid,type&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "objectid": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "type"
+   },
+   "codes": {
+    "type": [
+     [
+      "shed",
+      "shed"
+     ],
+     [
+      "house",
+      "house"
+     ],
+     [
+      "*",
+      "yes"
+     ]
+    ]
+   }
+  }
+ ]
+}

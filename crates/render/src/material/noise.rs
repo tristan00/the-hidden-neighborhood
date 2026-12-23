@@ -46,31 +46,3 @@ pub fn fbm(u: f32, v: f32, fx: i32, fy: i32, octaves: u32, seed: u32) -> f32 {
         0.0
     }
 }
-
-pub struct Cell {
-    pub near: f32,
-    pub edge: f32,
-    pub id: f32,
-}
-
-pub fn cells(u: f32, v: f32, fx: i32, fy: i32, jitter: f32, seed: u32) -> Cell {
-    let (x, y) = (u * fx as f32, v * fy as f32);
-    let (i, j) = (x.floor() as i32, y.floor() as i32);
-    let (mut near, mut second, mut id) = (f32::MAX, f32::MAX, 0.0);
-    for dy in -1..=1 {
-        for dx in -1..=1 {
-            let (a, b) = ((i + dx).rem_euclid(fx.max(1)), (j + dy).rem_euclid(fy.max(1)));
-            let sx = (i + dx) as f32 + 0.5 + (hash(a, b, seed) - 0.5) * jitter - x;
-            let sy = (j + dy) as f32 + 0.5 + (hash(a, b, seed.wrapping_add(1)) - 0.5) * jitter - y;
-            let d = sx.hypot(sy);
-            if d < near {
-                second = near;
-                near = d;
-                id = hash(a, b, seed.wrapping_add(2));
-            } else if d < second {
-                second = d;
-            }
-        }
-    }
-    Cell { near, edge: (second - near) * 0.5, id }
-}

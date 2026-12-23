@@ -20,6 +20,10 @@ struct Params {
     max_candidates: usize,
     page: usize,
     max_pages: usize,
+    #[serde(default)]
+    min_features: Option<usize>,
+    #[serde(default)]
+    size: Option<[f64; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -49,11 +53,30 @@ struct Candidate {
 }
 
 fn score(p: &Params, title: &str) -> usize {
-    let t = title.to_lowercase();
-    if p.not_words.iter().any(|w| t.contains(w.as_str())) {
+    if net::blocked_layer(&[title], &p.not_words).is_some() {
         return 0;
     }
-    p.words.iter().filter(|w| t.contains(w.as_str())).count()
+    p.words.iter().filter(|w| net::matching_word(&[title], std::slice::from_ref(w)).is_some()).count()
+}
+
+fn sane_claims(p: &Params, cs: &mut Vec<map::claims::Claim>) -> bool {
+    use geo::Area;
+    cs.retain(|c| match &c.geom {
+        map::claims::Geom::Area(mp) => mp.0.iter().any(|poly| poly.unsigned_area() > 0.01),
+        map::claims::Geom::Line(pts) => pts.len() >= 2 && map::gx::length(pts) > 0.01,
+        map::claims::Geom::Point(pt) => pt.x.is_finite() && pt.y.is_finite(),
+    });
+    if cs.len() < p.min_features.unwrap_or(1) {
+        return false;
+    }
+    let Some([lo, hi]) = p.size else { return true };
+    let mut vals: Vec<f64> = match p.geometry.as_str() {
+        "polygon" => cs.iter().filter_map(|c| c.area().map(|a| a.unsigned_area())).collect(),
+        "line" => cs.iter().filter_map(|c| c.line().map(|pts| map::gx::length(pts))).collect(),
+        _ => return true,
+    };
+    vals.sort_by(f64::total_cmp);
+    !vals.is_empty() && (lo..=hi).contains(&vals[vals.len() / 2])
 }
 
 fn socrata(p: &Params, s: &Socrata, names: &[String], dir: &std::path::Path) -> Result<Vec<Candidate>> {
@@ -134,30 +157,81 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let (lat, lon) = proj.inv(geo::Coord { x: 0.0, y: 0.0 });
     let dir = net::cache_root().join(&m.id);
     let mut found: Vec<Candidate> = vec![];
+    let mut tried = vec![];
     if let Some(s) = &p.socrata {
-        let names = sources_core::geocode::place_names(lat, lon)?;
-        found.extend(socrata(&p, s, &names, &dir)?);
+        let names = sources_core::geocode::place_names(lat, lon).unwrap_or_default();
+        if !names.is_empty() {
+            match socrata(&p, s, &names, &dir) {
+                Ok(v) => found.extend(v),
+                Err(e) => tried.push(format!("socrata: {e:#}")),
+            }
+        }
     }
     for sv in &p.services {
-        found.extend(match sv.protocol.as_str() {
-            "ogc_api" => ogc_api(sv, lat, lon, &dir)?,
-            "wfs" => wfs(sv, lat, lon, &dir)?,
+        let got = match sv.protocol.as_str() {
+            "ogc_api" => ogc_api(sv, lat, lon, &dir),
+            "wfs" => wfs(sv, lat, lon, &dir),
             x => anyhow::bail!("{}: service protocol must be ogc_api or wfs, not {x}", m.id),
-        });
+        };
+        match got {
+            Ok(v) => found.extend(v),
+            Err(e) => tried.push(format!("{}: {e:#}", sv.url)),
+        }
     }
     let mut ranked: Vec<(usize, Candidate)> = found.into_iter().map(|c| (score(&p, &c.title), c)).filter(|(s, _)| *s > 0).collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.title.cmp(&b.1.title)));
     ranked.dedup_by(|a, b| a.1.url == b.1.url);
-    let mut tried = vec![];
     for (_, c) in ranked.into_iter().take(p.max_candidates) {
         let mut fm = m.clone();
         fm.adapter = "features".into();
         fm.params = json!({"protocol": c.protocol, "url": c.url, "page": p.page, "max_pages": p.max_pages, "axis": "lonlat"});
         match crate::features::fetch(&fm, proj, half) {
-            Ok(Got::Claims(cs, hit, note)) if !cs.is_empty() => return Ok(Got::Claims(cs, hit, format!("discovered {:?} ({}); {note}", c.title, c.url))),
+            Ok(Got::Claims(mut cs, hit, note)) => {
+                if sane_claims(&p, &mut cs) {
+                    return Ok(Got::Claims(cs, hit, format!("discovered {:?} ({}); {note}", c.title, c.url)));
+                }
+                tried.push(format!("{}: implausible geometry or too few features", c.title));
+            }
             Ok(_) => tried.push(format!("{}: nothing here", c.title)),
             Err(e) => tried.push(format!("{}: {e:#}", c.title)),
         }
     }
     Ok(Got::Nothing(if tried.is_empty() { "no candidate layer's title holds the words".into() } else { format!("no candidate had features here: {}", tried.join("; ")) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_scores_with_word_boundaries_and_rejects_deprecated_names() {
+        let p = Params {
+            geometry: "line".into(),
+            words: vec!["fence".into()],
+            not_words: vec!["permit".into(), "fencing".into()],
+            socrata: None,
+            services: vec![],
+            max_candidates: 5,
+            page: 100,
+            max_pages: 1,
+            min_features: Some(2),
+            size: Some([1.0, 200.0]),
+        };
+        assert_eq!(score(&p, "City Fences"), 1);
+        assert_eq!(score(&p, "Fence Permits"), 0);
+        assert_eq!(score(&p, "[Superseded] City Fences"), 0);
+        assert_eq!(score(&p, "Dispensary Fence"), 0);
+        assert_eq!(score(&p, "Fencing Venues"), 0);
+    }
+
+    #[test]
+    fn all_discover_manifests_parse_params() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let ms = sources_core::manifest::load_all(&root.join("sources")).unwrap();
+        for m in ms.into_iter().filter(|m| m.adapter == "discover") {
+            let p: Params = serde_json::from_value(m.params.clone()).unwrap_or_else(|e| panic!("{} params: {e}", m.id));
+            assert!(!p.words.is_empty(), "{}: empty words", m.id);
+        }
+    }
 }

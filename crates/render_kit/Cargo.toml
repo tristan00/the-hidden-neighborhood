@@ -4,5 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+ab_glyph = "0.2"
 earcut = "0.4"
 serde.workspace = true

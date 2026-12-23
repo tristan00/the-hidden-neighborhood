@@ -1,0 +1,50 @@
+{
+ "id": "buildings_gb_historic_england",
+ "name": "Historic England National Heritage List (Listed Building Polygons)",
+ "license": "Open Government Licence v3.0 (Historic England)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 40,
+ "authority": {
+  "name": 60
+ },
+ "coverage": [
+  [
+   49.9,
+   -6.0,
+   55.9,
+   2.0
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  51.5074,
+  -0.1278
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services-eu1.arcgis.com/ZOdPfBS3aqqDYPUQ/arcgis/rest/services/National_Heritage_List_for_England_NHLE_v02_VIEW/FeatureServer/3/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ListEntry,Name,Grade&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ListEntry": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "Name",
+    "register_id": "ListEntry"
+   }
+  }
+ ]
+}

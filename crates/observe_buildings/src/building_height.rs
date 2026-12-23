@@ -106,6 +106,17 @@ pub fn height_raster(w: &World, d: &Def) -> std::result::Result<Height, String> 
     Err(if lacking.is_empty() { format!("none of the rasters {names:?} here") } else { lacking.join("; ") })
 }
 
+fn is_open_canopy(b: &observe::world::Bld) -> bool {
+    b.b.open || matches!(b.b.kind.as_deref(), Some("roof" | "canopy" | "carport" | "shelter"))
+}
+
+fn is_estimated_height(b: &observe::world::Bld) -> bool {
+    b.b.attr_sources.get("eave").is_some_and(|s| {
+        let l = s.to_ascii_lowercase();
+        l.contains("microsoft") || l.contains("google") || l.contains("ml")
+    })
+}
+
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("building_height")?;
     let h = match height_raster(w, &d) {
@@ -120,24 +131,64 @@ pub fn run(w: &mut World) -> Result<()> {
     let tops: Vec<Option<(f64, bool)>> = w.bld.par_iter().map(|b| top_of(&h, &b.poly, &d)).collect();
     let (mut measured, mut conflicts, mut small) = (0, 0, 0);
     for (b, got) in w.bld.iter_mut().zip(tops) {
+        let open = is_open_canopy(b);
         let Some((top, median)) = got else { continue };
         let area = geo::Area::unsigned_area(&b.poly);
         let unstated = b.claim.f("height").is_none() && b.claim.f("levels").is_none();
-        let tall_kind = matches!(b.b.kind.as_str(), "tower" | "chimney" | "silo" | "water_tower" | "bunker" | "lighthouse" | "minaret" | "bell_tower" | "spire");
+        let tall_kind = matches!(b.b.kind.as_deref(), Some("tower" | "chimney" | "silo" | "water_tower" | "bunker" | "lighthouse" | "minaret" | "bell_tower" | "spire"));
         if unstated && !tall_kind && area < d.tiny_area && top > d.tiny_max_height {
             continue;
         }
-        small += usize::from(median);
-        if let Some(stated) = b.claim.f("height") {
-            if (stated - top).abs() > d.conflict_m {
-                w.ledger.conflicts.push(format!("building {}: height {:.1} m stated, {:.1} m measured in {} (measured kept)", b.claim.key(), stated, top, h.name));
-                conflicts += 1;
+        if open && top > 5.5 {
+            let estimated = is_estimated_height(b);
+            let explicit_high = b.claim.f("height").filter(|s| *s > 5.5 && !estimated);
+            let matches_stated = explicit_high.is_some_and(|stated| (stated - top).abs() <= d.conflict_m);
+            if !matches_stated {
+                continue;
             }
         }
-        b.claim.attrs.insert("height".into(), json!(top));
-        b.b.eave = b.b.base + top;
-        b.b.ridge = b.b.eave;
-        b.b.inferred.retain(|x| x != "height");
+        small += usize::from(median);
+        if let Some(stated) = b.claim.f("height") {
+            let estimated = is_estimated_height(b);
+            if (stated - top).abs() > d.conflict_m {
+                let keep_stated = !estimated && !open && h.name == "dem";
+                w.ledger.conflicts.push(format!(
+                    "building {}: height {:.1} m stated, {:.1} m measured in {} ({})",
+                    b.claim.key(),
+                    stated,
+                    top,
+                    h.name,
+                    if keep_stated { "stated kept" } else { "measured kept" }
+                ));
+                conflicts += 1;
+                if keep_stated {
+                    continue;
+                }
+            }
+        } else if let Some(lv) = b.claim.f("levels").filter(|lv| *lv >= 2.0) {
+            let stated_h = b.b.eave.map(|e| e - b.b.base.unwrap_or(0.0)).unwrap_or(lv * 3.0);
+            if (stated_h - top).abs() > d.conflict_m {
+                let keep_stated = h.name == "dem" && !open && top < stated_h * 0.65;
+                w.ledger.conflicts.push(format!(
+                    "building {}: levels {:.0} ({:.1} m) stated, {:.1} m measured in {} ({})",
+                    b.claim.key(),
+                    lv,
+                    stated_h,
+                    top,
+                    h.name,
+                    if keep_stated { "stated kept" } else { "measured kept" }
+                ));
+                conflicts += 1;
+                if keep_stated {
+                    continue;
+                }
+            }
+        }
+        let base = b.b.base.unwrap_or(0.0);
+        b.b.eave = Some(base + top);
+        b.b.ridge = Some(base + top);
+        b.b.attr_sources.insert("eave".into(), h.src.clone());
+        b.b.attr_sources.insert("ridge".into(), h.src.clone());
         measured += 1;
     }
     w.ledger.observe(&format!("building heights measured in {}", h.src), measured);
@@ -203,44 +254,50 @@ fn is_crown(h: &Height, p: P, d: &Def, small: bool) -> bool {
 fn top_of(h: &Height, poly: &geo::MultiPolygon, d: &Def) -> Option<(f64, bool)> {
     let area = geo::Area::unsigned_area(poly);
     let small = area < d.small_area;
-    let inner = geo::Buffer::buffer(poly, -d.inset);
-    let bb = geo::BoundingRect::bounding_rect(&inner)?;
+    let simp = geo::Simplify::simplify(poly, 0.12);
+    let src = if simp.0.is_empty() { poly } else { &simp };
+    let buf = geo::Buffer::buffer(src, -d.inset);
+    let inner = if buf.0.is_empty() { src } else { &buf };
+    let bb = geo::BoundingRect::bounding_rect(inner)?;
+    let span = (bb.max().x - bb.min().x).max(bb.max().y - bb.min().y);
+    let step = d.sample.max(span / 48.0);
     let check_planar = (h.vb.is_none() || small) && d.dem_max_rough > 0.0;
     let mut hs: Vec<f64> = vec![];
     let (mut non_crown_standing, mut planar_standing) = (0usize, 0usize);
-    let mut y = bb.min().y + d.sample / 2.0;
+    let mut y = bb.min().y + step / 2.0;
     while y < bb.max().y {
-        let iy = h.r.row_y(y);
-        let mut x = bb.min().x + d.sample / 2.0;
-        while x < bb.max().x {
-            let p = P { x, y };
-            if geo::Contains::contains(&inner, &geo::Point(p)) {
-                if let (Some(iy), Some(ix)) = (iy, h.r.col_x(x)) {
-                    let z = h.r.get(h.hb, ix, iy);
-                    if z.is_finite() {
-                        let crown = match h.vb {
-                            Some((vb, min)) if !small => h.r.get(vb, ix, iy) as f64 >= min,
-                            _ => is_crown(h, p, d, small),
-                        };
-                        if !crown {
-                            let z = z as f64;
-                            if check_planar {
-                                let standing = z >= d.min_height;
-                                non_crown_standing += usize::from(standing);
-                                if plane_roughness(&h.r, h.hb, p).is_some_and(|r| r > d.dem_max_rough) {
-                                    x += d.sample;
-                                    continue;
+        if let Some(iy) = h.r.row_y(y) {
+            let mut x = bb.min().x + step / 2.0;
+            while x < bb.max().x {
+                if let Some(ix) = h.r.col_x(x) {
+                    let p = P { x, y };
+                    if geo::Contains::contains(inner, &geo::Point(p)) {
+                        let z = h.r.get(h.hb, ix, iy);
+                        if z.is_finite() {
+                            let crown = match h.vb {
+                                Some((vb, min)) if !small => h.r.get(vb, ix, iy) as f64 >= min,
+                                _ => is_crown(h, p, d, small),
+                            };
+                            if !crown {
+                                let z = z as f64;
+                                if check_planar {
+                                    let standing = z >= d.min_height;
+                                    non_crown_standing += usize::from(standing);
+                                    if plane_roughness(&h.r, h.hb, p).is_some_and(|r| r > d.dem_max_rough) {
+                                        x += step;
+                                        continue;
+                                    }
+                                    planar_standing += usize::from(standing);
                                 }
-                                planar_standing += usize::from(standing);
+                                hs.push(z);
                             }
-                            hs.push(z);
                         }
                     }
                 }
+                x += step;
             }
-            x += d.sample;
         }
-        y += d.sample;
+        y += step;
     }
     if check_planar && non_crown_standing > 0 && (planar_standing as f64) < d.dem_min_planar_share * non_crown_standing as f64 {
         return None;
@@ -357,5 +414,155 @@ mod tests {
             }
         }
         assert!(top_of(&make_dem(w, h, cell, vals), &poly, &d).is_none(), "crown-buried roof should not be measured from canopy");
+    }
+
+    #[test]
+    fn open_canopy_and_estimated_height_helpers_work_with_observed_buildings() {
+        let poly = box_poly(4.0);
+        let mk = |kind: &str, open: bool, eave: Option<f64>, src: Option<&str>| {
+            let mut attr_sources = std::collections::BTreeMap::new();
+            if let Some(s) = src {
+                attr_sources.insert("eave".into(), s.into());
+            }
+            observe::world::Bld {
+                b: map::area::ObservedBuilding { kind: Some(kind.into()), open, base: Some(0.0), eave, ridge: eave, attr_sources, ..Default::default() },
+                poly: poly.clone(),
+                claim: map::claims::Claim { source: String::new(), unit: String::new(), fid: String::new(), kind: "building".into(), geom: map::claims::Geom::Area(poly.clone()), attrs: Default::default(), priority: 0, attrs_only: false },
+            }
+        };
+        let blds = vec![
+            mk("roof", true, Some(16.0), None),
+            mk("shelter", false, Some(15.0), Some("microsoft-ml")),
+            mk("house", false, Some(16.0), Some("osm")),
+        ];
+        assert!(is_open_canopy(&blds[0]));
+        assert!(is_open_canopy(&blds[1]));
+        assert!(!is_open_canopy(&blds[2]));
+        assert!(!is_estimated_height(&blds[0]));
+        assert!(is_estimated_height(&blds[1]));
+        assert!(!is_estimated_height(&blds[2]));
+    }
+
+    #[test]
+    fn lidar_height_overrides_noisy_osm_height_tag() {
+        map::defs::init(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let (w_px, h_px, cell) = (40, 40, 0.5);
+        let mut vals = vec![0.0f32; w_px * h_px];
+        for j in 0..h_px {
+            for i in 0..w_px {
+                let x = -10.0 + (i as f64 + 0.5) * cell;
+                let y = -10.0 + (j as f64 + 0.5) * cell;
+                if x.abs() <= 5.0 && y.abs() <= 5.0 {
+                    vals[j * w_px + i] = 8.1;
+                }
+            }
+        }
+        let proj = map::proj::Proj::new(0.0, 0.0);
+        let (slat, wlon) = proj.inv(P { x: -10.0, y: -10.0 });
+        let (nlat, elon) = proj.inv(P { x: 10.0, y: 10.0 });
+        let (wm, sm) = map::proj::merc(slat, wlon);
+        let (em, nm) = map::proj::merc(nlat, elon);
+        let lidar = Raster {
+            source: "lidar".into(),
+            bands: vec!["height".into(), "multi".into()],
+            w: w_px,
+            h: h_px,
+            data: vec![Band::F32(vals), Band::F32(vec![0.0f32; w_px * h_px])],
+            merc: [wm, sm, em, nm],
+            proj,
+            shift: P { x: 0.0, y: 0.0 },
+        };
+        let poly = box_poly(5.0);
+        let mut attrs = std::collections::BTreeMap::new();
+        attrs.insert("height".into(), json!(15.1));
+        let claim = map::claims::Claim {
+            source: "osm".into(),
+            unit: "osm".into(),
+            fid: "1".into(),
+            kind: "building".into(),
+            geom: map::claims::Geom::Area(poly.clone()),
+            attrs,
+            priority: 50,
+            attrs_only: false,
+        };
+        let mut world = observe::world::World::new(
+            observe::world::Place { lat: 0.0, lon: 0.0, half: 20.0, label: "t".into() },
+            map::claims::ByKind::new(vec![]),
+            vec![],
+            map::ledger::Ledger::default(),
+        );
+        world.rasters.push(lidar);
+        world.bld.push(observe::world::Bld {
+            b: map::area::ObservedBuilding { base: Some(0.0), eave: Some(15.1), ridge: Some(15.1), ..Default::default() },
+            poly,
+            claim,
+        });
+        run(&mut world).expect("building_height succeeds");
+        let eave = world.bld[0].b.eave.unwrap();
+        assert!((eave - 8.1).abs() < 0.2, "expected LiDAR 8.1m to override noisy 15.1m OSM tag, got {eave}");
+        assert!(world.bld[0].claim.attrs.get("height").is_some_and(|v| v == 15.1));
+        assert_eq!(world.bld[0].b.levels, None);
+        assert!(!world.bld[0].b.attr_sources.contains_key("levels"));
+    }
+
+    #[test]
+    fn lidar_leaves_unobserved_base_and_levels_none_without_mutating_claim() {
+        map::defs::init(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let (w_px, h_px) = (200, 40);
+        let vals = vec![8.2f32; w_px * h_px];
+        let proj = map::proj::Proj::new(0.0, 0.0);
+        let (slat, wlon) = proj.inv(P { x: -50.0, y: -10.0 });
+        let (nlat, elon) = proj.inv(P { x: 50.0, y: 10.0 });
+        let (wm, sm) = map::proj::merc(slat, wlon);
+        let (em, nm) = map::proj::merc(nlat, elon);
+        let lidar = Raster {
+            source: "lidar".into(),
+            bands: vec!["height".into(), "multi".into(), "dtm".into()],
+            w: w_px,
+            h: h_px,
+            data: vec![Band::F32(vals), Band::F32(vec![0.0f32; w_px * h_px]), Band::F32(vec![50.0f32; w_px * h_px])],
+            merc: [wm, sm, em, nm],
+            proj,
+            shift: P { x: 0.0, y: 0.0 },
+        };
+        let mut world = observe::world::World::new(
+            observe::world::Place { lat: 0.0, lon: 0.0, half: 60.0, label: "t".into() },
+            map::claims::ByKind::new(vec![]),
+            vec![],
+            map::ledger::Ledger::default(),
+        );
+        world.rasters.push(lidar);
+        for k in 0..11 {
+            let x0 = -45.0 + k as f64 * 8.0;
+            let poly = gx::mp(gx::rect_poly(x0, -3.5, x0 + 6.0, 3.5));
+            let levels = if k < 10 { Some(2.0) } else { None };
+            world.bld.push(observe::world::Bld {
+                b: map::area::ObservedBuilding {
+                    id: k,
+                    class: Some("house".into()),
+                    levels,
+                    ..Default::default()
+                },
+                poly: poly.clone(),
+                claim: map::claims::Claim {
+                    source: "osm".into(),
+                    unit: "osm".into(),
+                    fid: format!("b{k}"),
+                    kind: "building".into(),
+                    geom: map::claims::Geom::Area(poly),
+                    attrs: Default::default(),
+                    priority: 50,
+                    attrs_only: false,
+                },
+            });
+        }
+        run(&mut world).expect("building_height succeeds");
+        let target = &world.bld[10];
+        assert_eq!(target.b.base, None);
+        assert_eq!(target.b.attr_sources.get("base"), None);
+        assert_eq!(target.b.levels, None);
+        assert_eq!(target.b.attr_sources.get("levels"), None);
+        assert!((target.b.eave.unwrap() - 8.2).abs() < 1e-4);
+        assert!(target.claim.attrs.get("height").is_none());
     }
 }

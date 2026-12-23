@@ -13,7 +13,7 @@ struct Def {
 
 pub fn draw(b: &mut Builder, map: &Map, pal: &Palette, lay: &Layers) -> Result<f64> {
     let d: Def = map::defs::load("render/markings")?;
-    let z = lay.top() + d.lift;
+    let z = lay.of("driveway") + lay.step + d.lift;
     for mk in &map.markings {
         let paint = Paint::new("marking", *pal.marking.get(&mk.color).unwrap_or(&pal.marking_default));
         let [on, off] = mk.dash;
@@ -24,7 +24,8 @@ pub fn draw(b: &mut Builder, map: &Map, pal: &Palette, lay: &Layers) -> Result<f
             if len <= 0.0 {
                 continue;
             }
-            b.stand(super::bridge::deck_under(map, b.ground(), [(a[0] + e[0]) / 2.0, (a[1] + e[1]) / 2.0]));
+            let u = [(e[0] - a[0]) / len, (e[1] - a[1]) / len];
+            b.stand(super::bridge::deck_under_along(map, b.ground(), [(a[0] + e[0]) / 2.0, (a[1] + e[1]) / 2.0], Some(u), Some("road")));
             if on <= 0.0 || off <= 0.0 {
                 b.ribbon(a, e, mk.width, z, &paint);
             } else {

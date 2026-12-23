@@ -18,9 +18,7 @@ pub fn run(name: &str, w: &mut World) -> Option<Result<()>> {
         "drive" => drive::run(w),
         "walk" => walk::run(w),
         "barrier" => barrier::run(w),
-        "barrier_photos" => barrier::photos::run(w),
         "gate" => gate::run(w),
-        "yard" => lot::yard::run(w),
         "detected" => detected::run(w),
         _ => return None,
     })

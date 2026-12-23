@@ -1,5 +1,5 @@
 size = [1280, 800]
-vsync = true
+vsync = false
 settle_frames = 30
 captures = "captures"
 

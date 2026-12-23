@@ -29,7 +29,10 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
     let mut keys: BTreeMap<u64, String> = BTreeMap::new();
     let mut unmatched = vec![];
     for (g, r) in genera.iter().zip(matched) {
-        let v = r?;
+        let Ok(v) = r else {
+            unmatched.push(g.clone());
+            continue;
+        };
         let exact = |x: &Value| x["rank"] == "GENUS" && x["matchType"] == "EXACT" && x["canonicalName"] == g.as_str() && x["kingdom"] == "Plantae" && x["status"] == "ACCEPTED" && x["confidence"].as_i64().unwrap_or(0) >= p.min_confidence;
         let alts: Vec<&Value> = v["alternatives"].as_array().map(|a| a.iter().filter(|x| exact(x)).collect()).unwrap_or_default();
         let hit = if exact(&v) { Some(&v) } else if alts.len() == 1 { Some(alts[0]) } else { None };

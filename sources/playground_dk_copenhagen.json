@@ -1,0 +1,43 @@
+{
+ "id": "playground_dk_copenhagen",
+ "name": "City of Copenhagen playground equipment",
+ "license": "Københavns Kommune open data (kk.dk/opendata)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   55.61,
+   12.44,
+   55.74,
+   12.74
+  ]
+ ],
+ "countries": [
+  "DNK"
+ ],
+ "sample": [
+  55.7085,
+  12.5687
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=k101:dp_lege_aktivitetselementer_p&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "id": "*"
+   },
+   "kind": "playground_equipment",
+   "geom": "point",
+   "attrs": {
+    "register_id": "id"
+   }
+  }
+ ]
+}

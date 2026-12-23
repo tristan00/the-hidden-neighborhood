@@ -1,0 +1,39 @@
+{
+ "id": "ortho_ca_bc",
+ "name": "GeoBC Provincial Orthophoto Imagery Mosaic (British Columbia, WMS)",
+ "license": "Open Government Licence - British Columbia",
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   48.94,
+   -123.52,
+   49.48,
+   -121.40
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  49.25753,
+  -123.16052
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://openmaps.gov.bc.ca/ecwp/ecw_wms.dll?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=regional_mosaics_bc_lowermainland_xc500mm_bcalb_1999&STYLES=&SRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.5,
+  "max_px": 2048,
+  "answer_s": 30,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

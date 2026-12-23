@@ -27,12 +27,26 @@
  "tile_zoom": 15,
  "params": {
   "protocol": "wfs",
-  "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Hydro/MapServer/1/query?where=MTFCC%20NOT%20IN%20(%27H2051%27,%27H2053%27,%27H2060%27)&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,NAME,MTFCC&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Hydro/MapServer/1/query?where=MTFCC%20NOT%20IN%20(%27H2051%27,%27H2053%27,%27H2060%27,%27H2081%27)&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,NAME,MTFCC&f=geojson&resultOffset={start}&resultRecordCount={count}",
   "page": 1000,
   "max_pages": 5,
   "axis": "lonlat"
  },
  "rules": [
+  {
+   "match": {
+    "MTFCC": "H2025"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "group": "water",
+   "set": {
+    "use": "wetland"
+   },
+   "attrs": {
+    "name": "NAME"
+   }
+  },
   {
    "match": {
     "MTFCC": "*"

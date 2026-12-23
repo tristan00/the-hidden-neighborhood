@@ -27,6 +27,8 @@ pub enum Fault {
     Carriageway,
     Door,
     Path,
+    Barrier,
+    Water,
     Object,
 }
 
@@ -44,8 +46,15 @@ pub struct Check {
     objs: Buckets,
     taken: Vec<(P, f64)>,
     paths: Vec<Vec<P>>,
+    path_walk: Vec<bool>,
     path_bbs: Vec<(P, P)>,
     path_boxes: Buckets,
+    barriers: SegIndex,
+    barrier_half: Vec<f64>,
+    max_barrier: f64,
+    waters: Vec<Vec<P>>,
+    water_bbs: Vec<(P, P)>,
+    water_boxes: Buckets,
 }
 
 struct Buckets {
@@ -103,8 +112,26 @@ impl Check {
             objs: Buckets::new(d.cell),
             taken: vec![],
             paths: vec![],
+            path_walk: vec![],
             path_bbs: vec![],
             path_boxes: Buckets::new(d.cell),
+            barriers: SegIndex::new(),
+            barrier_half: vec![],
+            max_barrier: 0.0,
+            waters: vec![],
+            water_bbs: vec![],
+            water_boxes: Buckets::new(d.cell),
+        };
+        let add_solid_ring = |c: &mut Check, r: Vec<P>| {
+            if r.len() < 3 {
+                return;
+            }
+            let i = c.rings.len();
+            c.walls.add_line(&r, i);
+            let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
+            c.boxes.add(lo, hi, i);
+            c.ring_bbs.push((lo, hi));
+            c.rings.push(r);
         };
         for b in &m.buildings {
             for pg in gx::poly_of(&b.rings).0 {
@@ -123,6 +150,18 @@ impl Check {
                 c.boxes.add(lo, hi, i);
                 c.ring_bbs.push((lo, hi));
                 c.rings.push(r);
+            }
+            for e in &b.elements {
+                let footprint = matches!(e.kind.as_str(), "porch" | "steps" | "bay_window" | "loading_dock" | "vestibule")
+                    || (e.z < 1.5 && e.size[0] > 0.25 && e.size[1] > 0.25);
+                if footprint && e.size[0] > 0.05 && e.size[1] > 0.05 {
+                    let dir = gx::norm(p(e.dir));
+                    if gx::len(dir) > 0.0 {
+                        let center = gx::add(p(e.p), gx::mul(dir, e.size[1] * 0.5));
+                        let ring = line(&crate::common::rect(center, dir, e.size[0], e.size[1]));
+                        add_solid_ring(&mut c, ring);
+                    }
+                }
             }
             for dr in &b.doors {
                 let a = p(dr.p);
@@ -147,17 +186,71 @@ impl Check {
                 }
                 let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
                 c.path_boxes.add(lo, hi, c.paths.len());
+                c.path_walk.push(matches!(s.kind.as_str(), "walk" | "concrete"));
                 c.path_bbs.push((lo, hi));
                 c.paths.push(r);
+            }
+        }
+        for (i, br) in m.barriers.iter().enumerate() {
+            let l = line(&br.line);
+            if l.len() >= 2 {
+                let half_t = br.thickness.unwrap_or(0.2).max(0.12) * 0.5;
+                c.barriers.add_line(&l, i);
+                c.barrier_half.push(half_t);
+                c.max_barrier = c.max_barrier.max(half_t);
+            } else {
+                c.barrier_half.push(0.0);
+            }
+        }
+        let add_water = |c: &mut Check, r: Vec<P>| {
+            if r.len() < 3 {
+                return;
+            }
+            let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
+            c.water_boxes.add(lo, hi, c.waters.len());
+            c.water_bbs.push((lo, hi));
+            c.waters.push(r);
+        };
+        for w in &m.water {
+            for r in &w.rings {
+                add_water(&mut c, line(r));
+            }
+        }
+        for s in m.surfaces.iter().filter(|s| matches!(s.kind.as_str(), "water" | "pool" | "hot_tub")) {
+            for r in &s.rings {
+                add_water(&mut c, line(r));
             }
         }
         for o in &m.props {
             c.take(p(o.p), d.object_radius);
         }
+        for sh in &m.shrubs {
+            if let Some(r) = sh.rings.first().filter(|r| !r.is_empty()) {
+                let n = r.len() as f64;
+                let cx = r.iter().map(|q| q[0]).sum::<f64>() / n;
+                let cy = r.iter().map(|q| q[1]).sum::<f64>() / n;
+                c.take(P { x: cx, y: cy }, 0.55);
+            }
+        }
         for t in &m.trees {
             c.take(p(t.p), d.object_radius);
         }
+        reserve_yard_corridors(m, &mut c);
         c
+    }
+
+    pub fn add_path(&mut self, poly: &geo::MultiPolygon, walk: bool) {
+        for pg in &poly.0 {
+            let r = pg.exterior().0.clone();
+            if r.len() < 3 {
+                continue;
+            }
+            let (lo, hi) = r.iter().fold((r[0], r[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) }));
+            self.path_boxes.add(lo, hi, self.paths.len());
+            self.path_walk.push(walk);
+            self.path_bbs.push((lo, hi));
+            self.paths.push(r);
+        }
     }
 
     pub fn in_building(&self, q: P, r: f64) -> bool {
@@ -186,13 +279,46 @@ impl Check {
         hit
     }
 
+    pub fn on_barrier(&self, q: P, r: f64) -> bool {
+        let d = def();
+        let reach = self.max_barrier + r + d.margin;
+        let mut hit = false;
+        self.barriers.for_each_near(q, reach, |a, b, i| {
+            if hit {
+                return;
+            }
+            if gx::seg_dist(q, a, b) < self.barrier_half[i] + r + d.margin {
+                hit = true;
+            }
+        });
+        hit
+    }
+
+    pub fn in_water(&self, q: P, r: f64) -> bool {
+        let d = def();
+        let pad = r + d.margin;
+        self.water_boxes.any_near(q, pad, |i| {
+            let (lo, hi) = self.water_bbs[i];
+            q.x + pad >= lo.x && q.x - pad <= hi.x && q.y + pad >= lo.y && q.y - pad <= hi.y && (inside(q, &self.waters[i]) || gx::line_dist(q, &self.waters[i]) < pad)
+        })
+    }
+
     pub fn fault(&self, q: P, r: f64) -> Option<Fault> {
+        self.fault_with(q, r, false)
+    }
+    pub fn fault_with(&self, q: P, r: f64, allow_walk: bool) -> Option<Fault> {
         let d = def();
         if self.in_building(q, r) {
             return Some(Fault::Building);
         }
         if self.on_carriageway(q, r) {
             return Some(Fault::Carriageway);
+        }
+        if self.on_barrier(q, r) {
+            return Some(Fault::Barrier);
+        }
+        if self.in_water(q, r) {
+            return Some(Fault::Water);
         }
         if self.door_boxes.any_near(q, r * 1.5, |i| {
             let (a, n, w) = self.doors[i];
@@ -203,6 +329,9 @@ impl Check {
             return Some(Fault::Door);
         }
         if self.path_boxes.any_near(q, r, |i| {
+            if allow_walk && self.path_walk[i] {
+                return false;
+            }
             let (lo, hi) = self.path_bbs[i];
             q.x + r >= lo.x && q.x - r <= hi.x && q.y + r >= lo.y && q.y - r <= hi.y && (inside(q, &self.paths[i]) || gx::line_dist(q, &self.paths[i]) < r)
         }) {
@@ -248,11 +377,113 @@ impl Check {
     }
 
     pub fn claim(&mut self, q: P, r: f64) -> Result<(), Fault> {
-        match self.fault(q, r) {
+        self.claim_with(q, r, false)
+    }
+    pub fn claim_with(&mut self, q: P, r: f64, allow_walk: bool) -> Result<(), Fault> {
+        match self.fault_with(q, r, allow_walk) {
             Some(f) => Err(f),
             None => {
                 self.take(q, r);
                 Ok(())
+            }
+        }
+    }
+}
+
+fn seg_clear(a: P, b: P, c: &Check) -> bool {
+    let n = (gx::dist(a, b) / 0.45).ceil().max(1.0) as usize;
+    (1..n).all(|k| {
+        let q = gx::lerp(a, b, k as f64 / n as f64);
+        !c.in_building(q, 0.22) && !c.on_barrier(q, 0.18) && !c.in_water(q, 0.22)
+    })
+}
+
+fn route_yard(a: P, b: P, house_bb: Option<(P, P)>, c: &Check) -> Vec<P> {
+    if seg_clear(a, b, c) {
+        return vec![a, b];
+    }
+    let Some((lo, hi)) = house_bb else { return vec![] };
+    let pad = 0.9;
+    let corners = [
+        P { x: lo.x - pad, y: lo.y - pad },
+        P { x: hi.x + pad, y: lo.y - pad },
+        P { x: hi.x + pad, y: hi.y + pad },
+        P { x: lo.x - pad, y: hi.y + pad },
+    ];
+    let mut best: Option<(f64, Vec<P>)> = None;
+    for &c0 in &corners {
+        if seg_clear(a, c0, c) && seg_clear(c0, b, c) {
+            let l = gx::dist(a, c0) + gx::dist(c0, b);
+            if best.as_ref().is_none_or(|x| l < x.0) {
+                best = Some((l, vec![a, c0, b]));
+            }
+        }
+    }
+    if best.is_none() {
+        for i in 0..4 {
+            for j in [1, 3] {
+                let c0 = corners[i];
+                let c1 = corners[(i + j) % 4];
+                if seg_clear(a, c0, c) && seg_clear(c0, c1, c) && seg_clear(c1, b, c) {
+                    let l = gx::dist(a, c0) + gx::dist(c0, c1) + gx::dist(c1, b);
+                    if best.as_ref().is_none_or(|x| l < x.0) {
+                        best = Some((l, vec![a, c0, c1, b]));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|x| x.1).unwrap_or_default()
+}
+
+fn reserve_yard_corridors(m: &Map, c: &mut Check) {
+    for (li, lot) in m.lots.iter().enumerate() {
+        let Some(hi) = lot.house.and_then(|id| m.buildings.iter().position(|b| b.id == id)).or_else(|| lot.buildings.first().copied()) else {
+            continue;
+        };
+        let hb = &m.buildings[hi];
+        if hb.doors.is_empty() {
+            continue;
+        }
+        let house_bb = hb.rings.first().and_then(|r| {
+            let pts = line(r);
+            (!pts.is_empty()).then(|| pts.iter().fold((pts[0], pts[0]), |(lo, hi), q| (P { x: lo.x.min(q.x), y: lo.y.min(q.y) }, P { x: hi.x.max(q.x), y: hi.y.max(q.y) })))
+        });
+        let door_pt = |dr: &map::schema::Door| gx::add(p(dr.p), gx::mul(gx::norm(p(dr.dir)), 0.55));
+        let front = hb.doors.iter().find(|d| matches!(d.kind.as_str(), "front" | "shop" | "main" | "entrance" | "default" | "")).or_else(|| hb.doors.first()).map(door_pt);
+        let back = hb.doors.iter().find(|d| matches!(d.kind.as_str(), "back" | "garden" | "rear" | "side")).map(door_pt);
+        let drive = front.and_then(|fp| {
+            m.surfaces
+                .iter()
+                .filter(|s| s.kind == "driveway" && s.lot == Some(li))
+                .flat_map(|s| s.rings.iter())
+                .map(|r| gx::line_closest(fp, &line(r)).0)
+                .min_by(|x, y| gx::dist(fp, *x).total_cmp(&gx::dist(fp, *y)))
+        });
+        let mut links = vec![];
+        if let (Some(f), Some(d)) = (front, drive) {
+            if gx::dist(f, d) > 0.8 && gx::dist(f, d) < 25.0 {
+                links.push((f, d));
+            }
+        }
+        if let (Some(f), Some(b)) = (front, back) {
+            if gx::dist(f, b) > 0.8 && gx::dist(f, b) < 35.0 {
+                links.push((f, b));
+            }
+        }
+        for &oi in lot.buildings.iter().filter(|&&bi| bi != hi) {
+            let ob = &m.buildings[oi];
+            let op = ob.doors.first().map(door_pt).or_else(|| ob.rings.first().map(|r| crate::common::centroid(&line(r))));
+            if let (Some(src), Some(dst)) = (back.or(front), op) {
+                if gx::dist(src, dst) > 0.8 && gx::dist(src, dst) < 30.0 {
+                    links.push((src, dst));
+                }
+            }
+        }
+        for (a, b) in links {
+            let path = route_yard(a, b, house_bb, c);
+            if path.len() >= 2 {
+                c.add_path(&gx::strip(&path, 0.42, 0.42), false);
             }
         }
     }

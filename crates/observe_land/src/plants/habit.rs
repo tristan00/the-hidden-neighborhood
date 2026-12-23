@@ -37,7 +37,7 @@ pub fn genus_habits(trees: &[Tree], measured: &[bool], min: usize) -> BTreeMap<S
         .filter(|(_, (c, _))| c.len() >= min)
         .map(|(g, (mut c, mut b))| {
             let n = c.len();
-            (g, (super::median(&mut c).unwrap(), super::median(&mut b).unwrap(), n))
+            (g, (map::median(&mut c).unwrap(), map::median(&mut b).unwrap(), n))
         })
         .collect()
 }

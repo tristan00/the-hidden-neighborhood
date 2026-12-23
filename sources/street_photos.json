@@ -1,8 +1,8 @@
 {
  "id": "street_photos",
- "name": "Panoramax street pictures around the place, read for garden barriers and vegetation (builder input, apart from the verification photos)",
- "license": "pictures per picture etalab-2.0 or CC BY-SA 4.0 (Panoramax contributors); the models' weights: Mask2Former Mapillary Vistas (Meta, CC BY-NC 4.0 dataset terms), CLIP (OpenAI, MIT)",
- "notes": ["SRC106: pictures over a square 3 half-sizes out, kept only outside the street-level check's listing box (the place's square widened by sqrt 2, as verify photos/fetch.rs lists) and only from days with no picture inside that box; the check drops its own photos from any day the builder used. 300 pictures at most, an even stride over the drives (verify's max_photos 200 gives shares good to a few points). The band read is the lower half of the picture down to 0.85 of its height (below a level camera's horizon, above a car mount); a class holds a column with 0.3 of its band pixels: judgment. The vegetation class is read only where vegetation fills 0.1 of the band."],
+ "name": "Panoramax street pictures around the place (builder input, apart from verification photos)",
+ "license": "pictures per picture etalab-2.0 or CC BY-SA 4.0 (Panoramax contributors)",
+ "notes": ["Stage 1A image listing and download; inference pooled sequentially in defs/models/street_read.json."],
  "role": "evidence",
  "adapter": "street_photos",
  "priority": 0,
@@ -14,25 +14,7 @@
   "limit": 1000,
   "max_pages": 40,
   "image": "sd",
-  "inner": 1.4143,
   "outer": 3.0,
-  "max_photos": 300,
-  "script": "tools/street_read.py",
-  "python": "python",
-  "packages": [["torch", "torch"], ["transformers", "transformers"], ["PIL", "pillow"], ["numpy", "numpy"]],
-  "reader": {
-   "seg": "facebook/mask2former-swin-large-mapillary-vistas-semantic",
-   "clip": "openai/clip-vit-large-patch14",
-   "classes": {"wall": ["Wall"], "fence": ["Fence"], "hedge": ["Vegetation"]},
-   "band": [0.5, 0.85],
-   "min_col": 0.3,
-   "min_vegetation": 0.1,
-   "vegetation": {
-    "palm": "a street photo of palm trees",
-    "conifer": "a street photo of conifer trees with needles",
-    "broadleaf": "a street photo of broadleaf trees",
-    "arid": "a street photo of desert shrubs and dry scrub"
-   }
-  }
+  "max_photos": 300
  }
 }

@@ -4,7 +4,7 @@ use crate::{def, Ctx};
 use anyhow::Result;
 use map::game::{RoadEdge, Roads, Walkway};
 use map::gx::{self, P};
-use map::schema::{Map, Pt};
+use map::schema::{Map, Pt, Street};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -43,6 +43,38 @@ pub fn offset(line: &[Pt], d: f64) -> Vec<Pt> {
             gx::round_pt(q)
         })
         .collect()
+}
+
+pub fn lane_offsets(s: &Street, keep_right: bool) -> (usize, Vec<f64>) {
+    let mut limits = s.half;
+    for (limit, parking) in limits.iter_mut().zip(&s.parking) {
+        if matches!(parking.position.as_str(), "lane" | "yes") && parking.depth > 0.0 {
+            *limit -= parking.depth;
+        }
+    }
+    let width = limits[0] + limits[1];
+    if width < 2.2 {
+        limits = s.half;
+    }
+    let width = limits[0] + limits[1];
+    let capacity = (width / 2.2).floor().max(1.0) as usize;
+    let count = (s.lanes as usize).max(if s.oneway { 1 } else { 2 }).min(capacity);
+    let mid = (limits[0] - limits[1]) * 0.5;
+    if !s.oneway && count == 1 {
+        return (1, vec![mid, mid]);
+    }
+    let forward = if s.oneway { count } else { count.div_ceil(2) };
+    let step = width / count as f64;
+    let sign = if keep_right { -1.0 } else { 1.0 };
+    let mut offsets = Vec::with_capacity(count);
+    if s.oneway {
+        offsets.extend((0..count).map(|i| limits[0] - (i as f64 + 0.5) * step));
+    } else {
+        let divider = mid - sign * (forward as f64 - count as f64 * 0.5) * step;
+        offsets.extend((0..forward).map(|i| divider + sign * (i as f64 + 0.5) * step));
+        offsets.extend((0..count - forward).map(|i| divider - sign * (i as f64 + 0.5) * step));
+    }
+    (forward, offsets)
 }
 
 fn side(map: &Map, d: &RoadsDef) -> Result<(String, String)> {
@@ -92,8 +124,24 @@ fn maxspeed_mps(v: &str) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod speed_tests {
+mod tests {
     use super::maxspeed_mps;
+
+    #[test]
+    fn parking_and_travel_share_the_carriageway() {
+        let mut s = super::Street { half: [4.25; 2], lanes: 3, ..Default::default() };
+        for p in &mut s.parking {
+            p.position = "lane".into();
+            p.depth = 2.0;
+        }
+        assert_eq!(super::lane_offsets(&s, false), (1, vec![1.125, -1.125]));
+        assert_eq!(super::lane_offsets(&s, true), (1, vec![-1.125, 1.125]));
+        s.half = [3.5, 3.5];
+        assert_eq!(super::lane_offsets(&s, true), (1, vec![0.0, 0.0]));
+        s.parking[1].position = "street_side".into();
+        s.oneway = true;
+        assert_eq!(super::lane_offsets(&s, true), (2, vec![0.25, -2.25]));
+    }
 
     #[test]
     fn parses_kmh_mph_and_walk() {
@@ -126,18 +174,14 @@ pub fn run(c: &mut Ctx) -> Result<()> {
             continue;
         }
         let (a, b) = (node(s.line[0], &mut nodes), node(s.line[s.line.len() - 1], &mut nodes));
-        let lanes = s.lanes.max(1) as usize;
-        let (fw, bw) = if s.oneway { (lanes, 0) } else { (lanes.div_ceil(2), (lanes / 2).max(1)) };
-        let sgn = if keep_right { -1.0 } else { 1.0 };
-        let (hf, hb) = if keep_right { (s.half[1], s.half[0]) } else { (s.half[0], s.half[1]) };
-        let mut lines = vec![];
-        for i in 0..fw {
-            let off = if s.oneway { s.half[0] - (i as f64 + 0.5) / fw as f64 * (s.half[0] + s.half[1]) } else { sgn * (i as f64 + 0.5) / fw as f64 * hf };
-            lines.push(offset(&s.line, off));
-        }
-        let rev: Vec<Pt> = s.line.iter().rev().copied().collect();
-        for i in 0..bw {
-            lines.push(offset(&rev, sgn * (i as f64 + 0.5) / bw as f64 * hb));
+        let (fw, offsets) = lane_offsets(s, keep_right);
+        let mut lines = Vec::with_capacity(offsets.len());
+        for (i, off) in offsets.into_iter().enumerate() {
+            let mut line = offset(&s.line, off);
+            if i >= fw {
+                line.reverse();
+            }
+            lines.push(line);
         }
         let mut blocked = false;
         cells_on(&g.f, &s.line, |k, _| blocked |= g.bar[k] != 0 && g.gate[k] != VEHICLE_GATE && !g.road[k]);

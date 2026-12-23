@@ -1,0 +1,91 @@
+{
+ "id": "parcels_us_nc_statewide",
+ "name": "North Carolina Statewide Parcels (NC OneMap)",
+ "license": "Public Domain (NC Center for Geographic Information and Analysis)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   33.84,
+   -84.33,
+   36.59,
+   -75.45
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  35.48279,
+  -80.61254
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/FeatureServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=parno,parusecode,parusedesc,struct&outSR=4326&f=geojson&orderByFields=objectid&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "parno",
+    "use": "parusedesc|parusecode"
+   },
+   "words": {
+    "use": [
+     [
+      "residential",
+      [
+       "res",
+       "single",
+       "family",
+       "dwelling",
+       "condo",
+       "multi"
+      ]
+     ],
+     [
+      "commercial",
+      [
+       "comm",
+       "retail",
+       "office",
+       "business"
+      ]
+     ],
+     [
+      "industrial",
+      [
+       "ind",
+       "manuf",
+       "warehouse"
+      ]
+     ],
+     [
+      "agricultural",
+      [
+       "agr",
+       "farm",
+       "forest"
+      ]
+     ],
+     [
+      "vacant",
+      [
+       "vacant"
+      ]
+     ]
+    ]
+   }
+  }
+ ],
+ "complete": [
+  "parcel"
+ ]
+}

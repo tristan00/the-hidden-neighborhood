@@ -1,0 +1,46 @@
+{
+ "id": "trees_it_milano",
+ "name": "Comune di Milano Alberi (Public Trees Inventory)",
+ "license": "CC BY 4.0 (Comune di Milano)",
+ "role": "facts",
+ "adapter": "csv_points",
+ "priority": 60,
+ "coverage": [
+  [
+   45.38,
+   9.04,
+   45.54,
+   9.28
+  ]
+ ],
+ "countries": [
+  "ITA"
+ ],
+ "sample": [
+  45.51942,
+  9.17102
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://dati.comune.milano.it/dataset/609a5892-f5fa-4fa3-98e3-eab9ebeba5b8/resource/604dd6bb-7ec8-4262-babb-1fa392f864cc/download/ds2484_alberi_20260331_csv.zip",
+  "lat_field": "LAT_Y_4326",
+  "lon_field": "LONG_X_4326",
+  "id_field": "obj_id"
+ },
+ "rules": [
+  {
+   "match": {},
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "genus": "genere",
+    "species": "specie",
+    "cultivar": "varieta",
+    "height": "h_m",
+    "dbh": "diam_tronc",
+    "crown": "diam_chiom",
+    "register_id": "obj_id"
+   }
+  }
+ ]
+}

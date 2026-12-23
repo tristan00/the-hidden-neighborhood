@@ -2,7 +2,7 @@ use map::claims::matches;
 use map::gx::{self, P};
 use map::schema::BarrierBase;
 use observe::world::World;
-use super::def::{Def, Imagery, Measure, Profile};
+use super::def::{BarrierPhotos, Def, Imagery, Measure, Profile};
 use super::{Draft, Tally};
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -76,9 +76,11 @@ pub(super) fn measure(w: &World, d: &Measure, line: &[P]) -> Option<Seen> {
         for j in a..=b {
             let q = at(j);
             let m = r.at(mb, q).unwrap_or(0.0) as f64;
-            if let Some(v) = r.at(vb, q).filter(|v| v.is_finite()) {
-                mid_w += m;
-                veg_w += m * v as f64;
+            if w.lidar_veg_trusted {
+                if let Some(v) = r.at(vb, q).filter(|v| v.is_finite()) {
+                    mid_w += m;
+                    veg_w += m * v as f64;
+                }
             }
             for (i, pb) in pbs.iter().enumerate() {
                 prof[i] += r.at(*pb, q).unwrap_or(0.0) as f64;
@@ -107,6 +109,18 @@ impl Seen {
         self.seen >= d.min_seen && self.see_through.is_some_and(|t| t >= d.open_min) && self.thickness <= d.open_thickness
     }
 
+    fn prof_hedge(&self, d: &Measure) -> bool {
+        if self.seen < d.min_seen || self.thickness < d.hedge_min_thickness || self.see_through.is_some_and(|t| t > d.solid_max + 0.15) {
+            return false;
+        }
+        let total: f64 = self.profile.iter().sum();
+        if total <= 0.0 {
+            return false;
+        }
+        let active_bins = self.profile.iter().filter(|&&v| v / total >= 0.10).count();
+        active_bins >= d.hedge_min_bins && self.veg.is_none_or(|v| v >= d.hedge_prof_veg_min)
+    }
+
     fn form(&self, d: &Measure) -> Option<&'static str> {
         if self.seen < d.min_seen {
             return None;
@@ -114,12 +128,13 @@ impl Seen {
         if self.open(d) {
             return Some("open");
         }
-        if self.veg.is_some_and(|v| v >= d.veg_min) {
+        if self.veg.is_some_and(|v| v >= d.veg_min) || self.prof_hedge(d) {
             return Some("hedge");
         }
         match self.see_through {
             Some(t) if t >= d.open_min => Some("open"),
             Some(t) if t <= d.solid_max => Some("solid"),
+            _ if self.thickness <= d.fence_max_thickness => Some("panel"),
             _ => None,
         }
     }
@@ -223,9 +238,11 @@ pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
     let (lsrc, isrc) = (d.own_lidar.raster.as_str(), "aerial_cover");
     let classed = seen.as_ref().is_some_and(|s| s.seen >= d.own_lidar.min_seen && s.veg.is_some());
     let open = seen.as_ref().is_some_and(|s| s.open(&d.own_lidar));
-    let img_hedge = !classed && !open && green(w, &d.imagery, &line, d.own_lidar.sample).is_some_and(|g| g >= d.imagery.hedge_min);
+    let thin_structure = seen.as_ref().is_some_and(|s| s.seen >= d.own_lidar.min_seen && s.thickness <= d.own_lidar.fence_max_thickness && s.veg.is_none_or(|v| v < d.own_lidar.hedge_prof_veg_min));
+    let img_hedge = !classed && !open && !thin_structure && green(w, &d.imagery, &line, d.own_lidar.sample).is_some_and(|g| g >= d.imagery.hedge_min);
     let (lf, fsrc, fhow) = if img_hedge { (Some("hedge"), isrc, "imagery") } else { (lf, lsrc, "lidar") };
     let (lf, fhow) = if lf.is_none() && !open && dr.prof.is_some_and(|p| p.0 == "hedge") { (Some("hedge"), "the lidar's surface profile") } else { (lf, fhow) };
+    let (lf, fhow) = if lf.is_none() && !open && dr.b.kind == d.untyped && dr.prof.is_some_and(|p| p.0 == "fence_or_wall") { (Some("solid"), "the lidar's surface profile") } else { (lf, fhow) };
     let found = d.fusion.tiers.first().is_some_and(|t0| d.fusion.tiers.get(dr.tier) != Some(t0));
     let b = &mut dr.b;
     if open && found && b.kind == "hedge" {
@@ -233,9 +250,7 @@ pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
         b.form = d.unknown.clone();
         b.attr_src.remove("kind");
         b.attr_src.remove("form");
-        t.conflicts.push(format!("hedge from {} near ({:.0}, {:.0}): the lidar sees the ground through it, a fence", b.source, b.line[0][0], b.line[0][1]));
     }
-    let at = format!("({:.0}, {:.0})", b.line[0][0], b.line[0][1]);
     let untyped = b.kind == d.untyped;
     let walled = matches(Some(&b.kind), &d.wall_kinds);
     if b.form == d.unknown {
@@ -257,7 +272,6 @@ pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
                 }
             }
             (_, Some("hedge")) if !untyped && b.kind != "hedge" => {
-                t.conflicts.push(format!("{} from {} near {}: the {fhow} shows foliage along it", b.kind, b.source, at));
                 if walled {
                     b.form = "wall".into();
                     t.got(b, "form", &ksrc, "the kind");
@@ -268,7 +282,9 @@ pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
                 t.got(b, "form", &ksrc, "the kind");
             }
             (None, Some(lf)) => {
-                b.form = lf.into();
+                let masonry = matches!(b.material.as_str(), "brick" | "stone" | "concrete");
+                let resolved = if lf == "solid" && !walled && !masonry { "panel" } else { lf };
+                b.form = resolved.into();
                 t.got(b, "form", fsrc, fhow);
             }
             (Some(f), None) => {
@@ -278,6 +294,9 @@ pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
             (None, None) => {}
         }
     }
+    if b.form == "solid" && !walled && !matches!(b.material.as_str(), "brick" | "stone" | "concrete") {
+        b.form = "panel".into();
+    }
     if b.kind == d.untyped {
         if let Some(k) = d.form_kind.get(&b.form) {
             let src = b.attr_src.get("form").cloned().unwrap_or_default();
@@ -286,16 +305,9 @@ pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
         }
     }
     if let Some(base) = b.base.as_mut().filter(|x| x.height.is_nan()) {
-        match plinth {
-            Some(h) => {
-                base.height = h;
-                t.got(b, "base_height", lsrc, "lidar");
-            }
-            None => {
-                base.height = d.plinth_height;
-                b.inferred = true;
-                t.got(b, "base_height", "default", "the def (inferred)");
-            }
+        if let Some(h) = plinth {
+            base.height = h;
+            t.got(b, "base_height", lsrc, "lidar");
         }
     }
     if b.material == d.unknown {
@@ -317,19 +329,91 @@ pub(super) fn attributes(w: &World, d: &Def, dr: &mut Draft, t: &mut Tally) {
             t.got(b, "height", lsrc, "lidar");
         }
     }
-    b.height = match dr.height {
-        Some(h) => h,
-        None => {
-            b.inferred = true;
-            let how = w.ledger.params.get(&format!("barrier.kind.{}.height", b.kind)).map_or("default", |p| p.how);
-            let (src, said) = if how == "measured" { ("place_median", "the place's tagged median (inferred)") } else { ("default", "the def's default (inferred)") };
-            t.got(b, "height", src, said);
-            d.kind.get(&b.kind).map(|k| k.height).unwrap_or(f64::NAN)
-        }
-    };
-    if b.base.as_ref().is_some_and(|x| x.height >= b.height) {
+    b.height = dr.height.unwrap_or(f64::NAN);
+    if b.base.as_ref().is_some_and(|x| x.height.is_finite() && b.height.is_finite() && x.height >= b.height) {
         b.base = None;
         b.attr_src.remove("base");
         b.attr_src.remove("base_height");
     }
+}
+
+pub(super) fn photo_colour(w: &World, bp: &BarrierPhotos, line: &[P], kind: &str) -> Option<(String, Vec<u8>)> {
+    let photos = w.evidence.get(&bp.kind);
+    if photos.is_empty() || line.is_empty() {
+        return None;
+    }
+    let (attr, col_attr) = if bp.wall_forms.iter().any(|wf| wf == kind) || kind == "wall" || kind == "retaining_wall" || kind == "city_wall" {
+        ("wall", bp.wall_colour.as_str())
+    } else if kind == "fence" || kind == "guard_rail" {
+        ("fence", bp.fence_colour.as_str())
+    } else {
+        return None;
+    };
+    let mid = gx::along(line, gx::length(line) * 0.5).0;
+    let mut rs = vec![];
+    let mut gs = vec![];
+    let mut bs = vec![];
+    for c in photos {
+        let Some(p) = c.point() else { continue };
+        if gx::dist(p, mid) > 40.0 {
+            continue;
+        }
+        if c.f(attr).unwrap_or(0.0) < 0.08 {
+            continue;
+        }
+        if let Some(arr) = c.attrs.get(col_attr).and_then(|v| v.as_array()).filter(|a| a.len() == 3) {
+            if let (Some(r), Some(g), Some(b)) = (arr[0].as_u64(), arr[1].as_u64(), arr[2].as_u64()) {
+                rs.push(r.min(255) as u8);
+                gs.push(g.min(255) as u8);
+                bs.push(b.min(255) as u8);
+            }
+        }
+    }
+    if rs.is_empty() {
+        return None;
+    }
+    rs.sort_unstable();
+    gs.sort_unstable();
+    bs.sort_unstable();
+    let k = rs.len() / 2;
+    Some((bp.source.clone(), vec![rs[k], gs[k], bs[k]]))
+}
+
+pub(super) fn hedge_ortho_colour(w: &World, blds: &gx::PolyBoxes, line: &[P], step: f64) -> Option<Vec<u8>> {
+    let img = w.raster("ortho")?;
+    let (ri, gi, bi) = (img.band("red")?, img.band("green")?, img.band("blue")?);
+    let ss = samples(line, step);
+    let mut rs = vec![];
+    let mut gs = vec![];
+    let mut bs = vec![];
+    for (p, _) in ss {
+        if blds.contains_pt(p) {
+            continue;
+        }
+        let (Some(r), Some(g), Some(b)) = (img.at(ri, p), img.at(gi, p), img.at(bi, p)) else { continue };
+        let (rf, gf, bf) = (r as f64, g as f64, b as f64);
+        if !rf.is_finite() || !gf.is_finite() || !bf.is_finite() {
+            continue;
+        }
+        let luma = (rf + gf + bf) / 3.0;
+        if !(25.0..=245.0).contains(&luma) {
+            continue;
+        }
+        let s = rf + gf + bf;
+        let exg = if s > 0.0 { (2.0 * gf - rf - bf) / s } else { 0.0 };
+        if exg <= 0.02 {
+            continue;
+        }
+        rs.push(rf.round().clamp(0.0, 255.0) as u8);
+        gs.push(gf.round().clamp(0.0, 255.0) as u8);
+        bs.push(bf.round().clamp(0.0, 255.0) as u8);
+    }
+    if rs.len() < 2 {
+        return None;
+    }
+    rs.sort_unstable();
+    gs.sort_unstable();
+    bs.sort_unstable();
+    let k = rs.len() / 2;
+    Some(vec![rs[k], gs[k], bs[k]])
 }

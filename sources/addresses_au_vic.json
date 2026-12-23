@@ -1,0 +1,50 @@
+{
+ "id": "addresses_au_vic",
+ "name": "Vicmap Property Address points (Victoria, Australia)",
+ "license": "CC BY 4.0 (State of Victoria)",
+ "notes": [
+  "Vicmap Address open-data-platform:address WFS GeoJSON."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   -39.2,
+   140.9,
+   -33.9,
+   150.0
+  ]
+ ],
+ "countries": [
+  "AUS"
+ ],
+ "sample": [
+  -37.8129,
+  144.95903
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://opendata.maps.vic.gov.au/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=open-data-platform:address&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&srsName=EPSG:4326&outputFormat=application/json&count={count}&startIndex={start}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "pfi": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "register_id": "pfi",
+    "housenumber": "house_number_1",
+    "unit": "blg_unit_id_1",
+    "street": "road_name",
+    "postcode": "postcode"
+   }
+  }
+ ]
+}

@@ -1,0 +1,91 @@
+{
+ "id": "transit_ie_direct",
+ "name": "Ireland National GTFS Transit Feed (Transport for Ireland)",
+ "license": "CC BY 4.0 (National Transport Authority / Transport for Ireland)",
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   51.4,
+   -10.6,
+   55.4,
+   -5.9
+  ]
+ ],
+ "countries": [
+  "IRL"
+ ],
+ "sample": [
+  53.33878,
+  -6.288
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "ie_tfi",
+    "provider": "Transport for Ireland",
+    "url": "https://www.transportforireland.ie/transitData/Data/GTFS_All.zip",
+    "bbox": [
+     51.4,
+     -10.6,
+     55.4,
+     -5.9
+    ],
+    "countries": [
+     "IE"
+    ]
+   }
+  ],
+  "max_span_deg": 8.0,
+  "max_feeds": 2,
+  "max_feed_bytes": 314572800,
+  "max_table_bytes": 800000000,
+  "pad_m": 60.0
+ },
+ "rules": [
+  {
+   "match": {
+    "stop_id": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "stop_name",
+    "stop_id": "stop_id",
+    "routes": "routes",
+    "mode": "route_type",
+    "departures_per_day": "departures",
+    "headway_s": "headway_s",
+    "service_date": "service_date",
+    "feed": "feed",
+    "operator": "provider"
+   },
+   "codes": {
+    "mode": [
+     [
+      "0|9*",
+      "tram"
+     ],
+     [
+      "1|4*",
+      "subway"
+     ],
+     [
+      "2|1*",
+      "rail"
+     ],
+     [
+      "3|7*|11|8*",
+      "bus"
+     ],
+     [
+      "4",
+      "ferry"
+     ]
+    ]
+   }
+  }
+ ]
+}

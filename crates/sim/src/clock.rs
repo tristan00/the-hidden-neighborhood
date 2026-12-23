@@ -94,22 +94,31 @@ impl Clock {
     pub fn dark(&self) -> bool {
         self.sun < def().dark_below_deg
     }
-    fn solar(&self) -> f64 {
-        self.unix() + self.lon / DEG_TURN * SEC_PER_DAY
+    fn solar_zone_min(&self) -> f64 {
+        self.lon / DEG_TURN * HOURS_PER_DAY * MIN_PER_HOUR
+    }
+    fn zoned(&self, zone_min: f64) -> f64 {
+        self.unix() + zone_min * MIN_PER_HOUR
     }
     pub fn hour(&self) -> f64 {
-        self.solar().rem_euclid(SEC_PER_DAY) / SEC_PER_HOUR
+        self.hour_in(self.solar_zone_min())
+    }
+    pub fn hour_in(&self, zone_min: f64) -> f64 {
+        self.zoned(zone_min).rem_euclid(SEC_PER_DAY) / SEC_PER_HOUR
     }
     pub fn day(&self) -> i64 {
-        (self.solar() / SEC_PER_DAY).floor() as i64
+        (self.zoned(self.solar_zone_min()) / SEC_PER_DAY).floor() as i64
+    }
+    pub fn day_of_year_in(&self, zone_min: f64) -> u32 {
+        let days = (self.zoned(zone_min) / SEC_PER_DAY).floor() as i64;
+        (days - days_to_year(civil_year(days))) as u32 + 1
     }
     pub fn weekday(&self) -> u32 {
         let d = def();
         (self.day() + d.epoch_weekday as i64).rem_euclid(d.week_days as i64) as u32
     }
     pub fn day_of_year(&self) -> u32 {
-        let days = self.day();
-        (days - days_to_year(civil_year(days))) as u32 + 1
+        self.day_of_year_in(self.solar_zone_min())
     }
     pub fn advance(&mut self) {
         self.tick += 1;
@@ -117,6 +126,12 @@ impl Clock {
     }
     pub fn jump(&mut self, ticks: u64) {
         self.tick += ticks;
+        self.update_sun();
+    }
+    pub fn shift_to_hour(&mut self, target_hour: f64) {
+        let delta_h = (target_hour - self.hour()).rem_euclid(HOURS_PER_DAY);
+        self.start += delta_h * SEC_PER_HOUR;
+        self.sun_at = f64::MIN;
         self.update_sun();
     }
     pub fn day_secs() -> f64 {

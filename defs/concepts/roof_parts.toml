@@ -1,5 +1,6 @@
-step_m = 1.5
-min_area = 15.0
+step_m = 1.8
+min_area = 12.0
 min_height = 2.0
 simplify = 0.5
 max_parts = 6
+min_density = 4.0

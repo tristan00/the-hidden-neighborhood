@@ -22,6 +22,7 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
     let mut entry = Check::new("outside doors lead into a room", format!("hard: an outside door more than {} m from every room of the ground storey", d.common.touch));
     let mut shell = Check::new("rooms inside the walls and under the roof", format!("hard: a room more than {} m² outside the footprint, or a floor above the ridge", d.common.overlap_area));
     let mut stairs = Check::new("upper levels are reached by a stair", "hard: a level above the lowest with rooms and no stair climbing to it".into());
+    let mut coverage = Check::new("rooms cover level outlines without voids", format!("hard: un-roomed gaps > {} m² inside level outline", d.common.overlap_area));
     for it in &s.map.interiors {
         let Some(b) = s.map.buildings.get(it.building) else {
             shell.tested += 1;
@@ -69,6 +70,14 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
                     shell.failed.push(format!("{name}: level {li} {} room {:.1} m² outside the walls", r.kind, out));
                 }
             }
+            if l.kind == "storey" && !l.rooms.is_empty() && !l.outline.is_empty() {
+                coverage.tested += 1;
+                let union_rooms = gx::union_all(&l.rooms.iter().map(|r| gx::poly_of(&r.rings)).collect::<Vec<_>>());
+                let gap_area = gx::poly_of(&l.outline).difference(&union_rooms).unsigned_area();
+                if gap_area > d.common.overlap_area {
+                    coverage.failed.push(format!("{name}: level {li} has {gap_area:.2} m² un-roomed void"));
+                }
+            }
         }
         let mut order: Vec<(usize, &Level)> = it.levels.iter().enumerate().collect();
         order.sort_by(|a, b| a.1.z.total_cmp(&b.1.z));
@@ -79,5 +88,5 @@ pub(crate) fn checks(s: &Scene, d: &Def) -> Vec<Check> {
             }
         }
     }
-    vec![storeys, garage, entry, shell, stairs]
+    vec![storeys, garage, entry, shell, stairs, coverage]
 }

@@ -25,12 +25,12 @@
     "Image Service"
    ],
    "page": 100,
-   "pages": 1,
+   "pages": 2,
    "box_deg": 0.05,
    "max_extent_deg2": 30.0
   },
   "target_m": 0.15,
-  "detail_gain_min": 0.25,
+  "detail_gain_min": 0.15,
   "probe_spread": 2,
   "tile_px": 256,
   "origin": [
@@ -62,7 +62,39 @@
    "FlightDate"
   ],
   "export_max_px": 2048,
-  "coarser_steps": 1
+  "coarser_steps": 2,
+  "service_not_words": [
+   "canopy",
+   "change",
+   "land_cover",
+   "landcover",
+   "classification",
+   "impervious",
+   "heatmap",
+   "mask",
+   "ndvi",
+   "ndwi",
+   "index",
+   "suitability",
+   "potential",
+   "flood",
+   "zoning",
+   "parcel",
+   "cadastral",
+   "dem",
+   "dtm",
+   "dsm",
+   "hillshade",
+   "slope",
+   "contour",
+   "hazard",
+   "risk",
+   "wetland",
+   "soil",
+   "population",
+   "census",
+   "traffic"
+  ]
  },
  "radius_m": 260.0,
  "notes": [

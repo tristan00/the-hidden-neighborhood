@@ -71,6 +71,8 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
         "grid" => {
             let ts = tiles(p, pl)?;
             let mut hit = true;
+            let mut ok = 0usize;
+            let mut first_err = None;
             for chunk in ts.chunks(net::def().per_host.max(1)) {
                 let got: Vec<Result<bool>> = std::thread::scope(|sc| {
                     let hs: Vec<_> = chunk
@@ -88,7 +90,22 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
                     hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("tile fetch panicked")))).collect()
                 });
                 for g in got {
-                    hit &= g?;
+                    match g {
+                        Ok(h) => {
+                            ok += 1;
+                            hit &= h;
+                        }
+                        Err(e) => {
+                            if first_err.is_none() {
+                                first_err = Some(e);
+                            }
+                        }
+                    }
+                }
+            }
+            if ok == 0 {
+                if let Some(e) = first_err {
+                    return Err(e);
                 }
             }
             Ok(hit)
@@ -96,19 +113,36 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
         "archive" => {
             let pat = p.member.as_deref().context("access archive needs member")?;
             let mut hit = true;
+            let mut ok = 0usize;
+            let mut first_err = None;
             for (e, n) in tiles(p, pl)? {
                 let want = tile_fill(pat, e, n)?;
                 let key = cache.join(format!("{}.member", net::hash8(&format!("{} {want}", p.url))));
-                let (bytes, h) = net::cached_bytes(&key, || {
+                let got = net::cached_bytes(&key, || {
                     let src = zip::remote(&p.url)?;
                     let ms = zip::members(&src)?;
                     match ms.iter().find(|m| map::claims::matches(Some(&m.name), &want)) {
                         Some(m) => zip::read_member(&src, m, net::def().max_body_bytes),
                         None => Ok(vec![]),
                     }
-                })?;
-                hit &= h;
-                each(Body { bytes, member: None }).with_context(|| format!("{} member {want}", p.url))?;
+                });
+                match got {
+                    Ok((bytes, h)) => {
+                        ok += 1;
+                        hit &= h;
+                        each(Body { bytes, member: None }).with_context(|| format!("{} member {want}", p.url))?;
+                    }
+                    Err(e) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                    }
+                }
+            }
+            if ok == 0 {
+                if let Some(e) = first_err {
+                    return Err(e);
+                }
             }
             Ok(hit)
         }
@@ -139,10 +173,26 @@ pub fn bodies(p: &Params, pl: &Place, cache: &Path, each: &(dyn Fn(Body) -> Resu
                     None => latest.push((href, it)),
                 }
             }
-            for (href, _) in latest {
-                let (bytes, h) = net::cached_bytes(&cache.join(format!("{}.zip", net::hash8(&href))), || net::get_req(&href, &req(p))?.with_context(|| format!("404 from {href}")))?;
-                hit &= h;
-                each(Body { bytes, member: p.member.clone() }).with_context(|| href.clone())?;
+            let mut ok = 0usize;
+            let mut first_err = None;
+            for (href, _) in &latest {
+                match net::cached_bytes(&cache.join(format!("{}.zip", net::hash8(href))), || net::get_req(href, &req(p))?.with_context(|| format!("404 from {href}"))) {
+                    Ok((bytes, h)) => {
+                        ok += 1;
+                        hit &= h;
+                        each(Body { bytes, member: p.member.clone() }).with_context(|| href.clone())?;
+                    }
+                    Err(e) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                    }
+                }
+            }
+            if !latest.is_empty() && ok == 0 {
+                if let Some(e) = first_err {
+                    return Err(e);
+                }
             }
             Ok(hit)
         }

@@ -1,0 +1,46 @@
+{
+ "id": "street_lights_gb_lambeth",
+ "name": "London Borough of Lambeth Street Lighting (UK)",
+ "license": "Open Government Licence v3 (LB Lambeth)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   51.41,
+   -0.17,
+   51.51,
+   -0.07
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  51.46969,
+  -0.1274
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gis.lambeth.gov.uk/arcgis/rest/services/LambethStreetLighting/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,ASSET_CODE,STRUCTURE_HEIGHT,STRUCTURE_MATERIAL&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "register_id": "ASSET_CODE|OBJECTID",
+    "ref": "ASSET_CODE",
+    "height": "STRUCTURE_HEIGHT",
+    "material": "STRUCTURE_MATERIAL"
+   }
+  }
+ ]
+}

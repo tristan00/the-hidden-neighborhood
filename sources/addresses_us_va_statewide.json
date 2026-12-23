@@ -1,0 +1,53 @@
+{
+ "id": "addresses_us_va_statewide",
+ "name": "Virginia Statewide Address Points (VGIN)",
+ "license": "Public Domain (Virginia Geographic Information Network)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   36.54,
+   -83.68,
+   39.47,
+   -75.24
+  ]
+ ],
+ "countries": [
+  "USA"
+ ],
+ "sample": [
+  38.85039,
+  -77.11946
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VA_Base_Layers/VA_Address_Points/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=SITEADDID,ADDRNUM,ADDRNUMSUF,UNITID,FULLNAME&f=geojson&orderByFields=OBJECTID&resultOffset={start}&resultRecordCount={count}",
+  "page": 2000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "ADDRNUM": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "register_id": "SITEADDID",
+    "housenumber": "ADDRNUM",
+    "unit": "UNITID",
+    "street": "FULLNAME"
+   },
+   "derive": {
+    "housenumber": [
+     "+",
+     "ADDRNUM",
+     "ADDRNUMSUF"
+    ]
+   }
+  }
+ ]
+}

@@ -63,4 +63,15 @@ mod tests {
         assert!((decode_pixel(0.0, 10.0, 50.0, rgb_m, 0.0, nd) - 26.10).abs() < 1e-4);
         assert!((decode_pixel(255.0, 255.0, 156.0, rgb_m, 0.0, nd) - (-1.00)).abs() < 1e-4);
     }
+
+    #[test]
+    fn all_terrarium_manifests_parse_params() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let ms = sources_core::manifest::load_all(&root.join("sources")).unwrap();
+        for m in ms.into_iter().filter(|m| m.adapter == "terrarium") {
+            let p: Params = serde_json::from_value(m.params.clone()).unwrap_or_else(|e| panic!("{} params: {e}", m.id));
+            assert!(!p.url.is_empty(), "{}: empty url", m.id);
+        }
+    }
 }

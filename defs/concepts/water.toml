@@ -13,6 +13,20 @@ min_area = 16.0
 imagery_layer = "ndwi"
 imagery_class = "water"
 
+[verify]
+min_area = 200.0
+tree_cover = "conifer|broadleaf|mixed_trees|tree|trees|forest|wood"
+veg_cover = "vegetation|shrub|grass|developed_open|crop|vineyard|wetland|scrub|herbaceous|brushwood|agricultural"
+impervious_cover = "roof|paved|concrete|building|impervious|asphalt|driveway|sidewalk|patio|parking|court"
+water_cover = "water|pool"
+canopy_height = 2.0
+min_water_share = 0.15
+max_non_water_share = 0.60
+low_ndvi = 0.2
+min_ndwi = 0.05
+max_lidar_std_z = 0.6
+min_lidar_spread_share = 0.40
+
 [[area]]
 kind = "pool"
 water = "pool"

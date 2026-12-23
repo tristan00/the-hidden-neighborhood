@@ -1,23 +1,18 @@
+use map::area::{ObservedPath, ObservedSurface};
 use map::claims::{matches, Claim};
 use map::gx::{self, P};
-use map::schema::{Barrier, Marking, Prop, Steps};
 use observe::world::World;
 use anyhow::Result;
 use geo::{Area, Contains, Length};
 use serde::Deserialize;
-use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Def {
     kind: String,
     sidewalk_kind: String,
     classes: String,
     steps_class: String,
-    width: BTreeMap<String, f64>,
     width_valid: [f64; 2],
-    usual: BTreeMap<String, String>,
-    surface: Vec<(String, String)>,
     default_surface: String,
     area_kind: String,
     area_class: String,
@@ -26,45 +21,13 @@ struct Def {
     slack: f64,
     min_len: f64,
     sample: f64,
-    steps: StepsDef,
     pitch: Pitch,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StepsDef {
-    riser: f64,
-    going: f64,
-    riser_valid: [f64; 2],
-    rail_kind: String,
-    rail_type: String,
-    reach: f64,
-    rail_rise: f64,
-    both_width: f64,
-    rail_height: f64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Pitch {
     kind: String,
     type_pat: String,
-    sport: BTreeMap<String, Sport>,
-    line_width: f64,
-    mapped: Vec<String>,
-    sides: usize,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Sport {
-    size: [f64; 2],
-    halfway: bool,
-    circle: f64,
-    box_: [f64; 2],
-    arc: f64,
-    equipment: String,
-    height: f64,
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -93,24 +56,17 @@ pub fn run(w: &mut World) -> Result<()> {
             Some((a.clone(), geo::BoundingRect::bounding_rect(a)))
         })
         .collect();
-    let kind_of = |s: &str| d.surface.iter().find(|(p, _)| matches(Some(s), p)).map(|(_, k)| k.clone());
-    let (mut drawn, mut by_usual, mut from_area, mut width_median) = (0, 0, 0, 0);
-    let mut steps_out: Vec<Steps> = vec![];
-    let mut rails: Vec<Barrier> = vec![];
-    let rail_lines: Vec<Vec<P>> = w.facts.get(&d.steps.rail_kind).iter().filter(|c| matches(c.s("type"), &d.steps.rail_type)).filter_map(|c| c.line().cloned()).collect();
+    let (mut drawn, mut from_area) = (0, 0);
     struct PathWork {
-        step_data: Option<(usize, Vec<P>, f64)>,
-        surface: Option<(String, geo::MultiPolygon, bool, String)>,
+        path: ObservedPath,
+        surface: Option<(String, Option<String>, geo::MultiPolygon, String)>,
         from_area: usize,
-        width_median: usize,
-        by_usual: usize,
     }
     let work: Vec<Option<PathWork>> = {
         use rayon::prelude::*;
         claims
             .par_iter()
-            .enumerate()
-            .map(|(ci, c)| {
+            .map(|c| {
                 let l = c.line()?;
                 if l.len() < 2 || !l.iter().any(|p| w.in_bounds(*p)) {
                     return None;
@@ -130,191 +86,131 @@ pub fn run(w: &mut World) -> Result<()> {
                     (hits as f64 >= d.area_share * pts.len() as f64).then_some(a)
                 });
                 let stated = c.f("width").filter(|x| *x >= d.width_valid[0] && *x <= d.width_valid[1]);
-                let (mut l_fa, mut l_wm, mut l_bu) = (0, 0, 0);
-                let (width, w_inferred) = match (stated, area) {
-                    (Some(x), _) => (x, false),
+                let mut l_fa = 0;
+                let width_obs = match (stated, area) {
+                    (Some(x), _) => Some(x),
                     (None, Some(a)) => {
                         l_fa = 1;
                         let per: f64 = a.0.iter().map(|p| geo::Euclidean.length(p.exterior())).sum();
-                        ((2.0 * a.unsigned_area() / per.max(d.sample)).min(d.area_max), false)
+                        Some((2.0 * a.unsigned_area() / per.max(d.sample)).min(d.area_max))
                     }
-                    _ => {
-                        l_wm = 1;
-                        (d.width.get(&class).or_else(|| d.width.get("default")).copied().unwrap_or(d.width_valid[0]), true)
-                    }
+                    (None, None) => None,
                 };
-                let step_data = is_steps.then(|| (ci, l.clone(), width));
-                let stated_s = c.s("surface").and_then(kind_of);
-                let (kind, s_inferred) = match stated_s {
-                    Some(k) => (k, false),
-                    None => {
-                        l_bu = 1;
-                        (d.usual.get(&class).and_then(|u| kind_of(u)).unwrap_or_else(|| d.default_surface.clone()), true)
-                    }
-                };
-                let strip = gx::strip(l, width / 2.0, width / 2.0);
-                let near_polys: Vec<geo::MultiPolygon> = match geo::BoundingRect::bounding_rect(&strip) {
-                    Some(sb) => obstacles
-                        .iter()
-                        .filter(|(ob, _)| ob.min().x <= sb.max().x && ob.max().x >= sb.min().x && ob.min().y <= sb.max().y && ob.max().y >= sb.min().y)
-                        .map(|(_, p)| geo::MultiPolygon(vec![(*p).clone()]))
-                        .collect(),
-                    None => vec![],
-                };
-                let part = if near_polys.is_empty() {
-                    gx::clean(strip)
+                let stated_s = c.s("surface").and_then(map::surface::normalize_surface).map(str::to_string);
+                let surface_mat = stated_s.clone();
+                let surface = if let Some(w_val) = width_obs {
+                    let strip = gx::strip(l, w_val / 2.0, w_val / 2.0);
+                    let near_polys: Vec<geo::MultiPolygon> = match geo::BoundingRect::bounding_rect(&strip) {
+                        Some(sb) => obstacles
+                            .iter()
+                            .filter(|(ob, _)| ob.min().x <= sb.max().x && ob.max().x >= sb.min().x && ob.min().y <= sb.max().y && ob.max().y >= sb.min().y)
+                            .map(|(_, p)| geo::MultiPolygon(vec![(*p).clone()]))
+                            .collect(),
+                        None => vec![],
+                    };
+                    let part = if near_polys.is_empty() {
+                        gx::clean(strip)
+                    } else {
+                        let near_out = gx::union_all(&near_polys);
+                        gx::clean(gx::minus(&strip, &near_out))
+                    };
+                    let part = geo::MultiPolygon(part.0.into_iter().filter(|p| p.unsigned_area() >= d.min_len * w_val).collect());
+                    (!part.0.is_empty()).then(|| (stated_s.clone().unwrap_or_else(|| d.default_surface.clone()), surface_mat.clone(), part, c.source.clone()))
                 } else {
-                    let near_out = gx::union_all(&near_polys);
-                    gx::clean(gx::minus(&strip, &near_out))
+                    None
                 };
-                let part = geo::MultiPolygon(part.0.into_iter().filter(|p| p.unsigned_area() >= d.min_len * width).collect());
-                let surface = (!part.0.is_empty()).then(|| (kind, part, w_inferred || s_inferred, c.source.clone()));
-                Some(PathWork { step_data, surface, from_area: l_fa, width_median: l_wm, by_usual: l_bu })
+                let path = ObservedPath {
+                    class,
+                    line: gx::line_of(l),
+                    width: width_obs,
+                    surface: stated_s,
+                    step_count: c.f("step_count").filter(|k| *k >= 1.0).map(|k| k as u32),
+                    steps: is_steps,
+                    source: c.source.clone(),
+                };
+                Some(PathWork { path, surface, from_area: l_fa })
             })
             .collect()
     };
     for pw in work.into_iter().flatten() {
         from_area += pw.from_area;
-        width_median += pw.width_median;
-        by_usual += pw.by_usual;
-        if let Some((ci, l, width)) = pw.step_data {
-            steps_out.push(steps_of(w, &d.steps, &claims[ci], &l, width, &rail_lines, &mut rails));
-        }
-        if let Some((kind, part, inf, src)) = pw.surface {
-            w.surface(&kind, &part, None, inf, &src);
+        w.area.paths.push(pw.path);
+        if let Some((kind, mat, part, src)) = pw.surface {
+            w.area.surfaces.push(ObservedSurface {
+                kind,
+                rings: gx::rings_of(&part),
+                lot: None,
+                source: src,
+                lift: None,
+                area_use: None,
+                material: mat,
+                colour: None,
+            });
             drawn += 1;
         }
     }
-    let (n_steps, n_rails) = (steps_out.len(), rails.len());
-    w.map.steps = steps_out;
-    w.map.barriers.extend(rails);
-    w.ledger.observe("public paths drawn outside the streets and lots", drawn);
+    w.ledger.observe("public paths recorded", w.area.paths.len());
+    w.ledger.observe("public paths with observed geometry drawn outside streets and lots", drawn);
     w.ledger.observe("path widths read from the footway area they run in", from_area);
-    w.ledger.infer("path widths from the place's median of their class", width_median);
-    w.ledger.infer("path surfaces from the place's usual surface of their class", by_usual);
-    w.ledger.observe("steps", n_steps);
-    w.ledger.infer("handrails along steps (mapped ones kept, inferred ones where a code requires)", n_rails);
     pitches(w, &d.pitch);
     Ok(())
 }
 
-fn steps_of(w: &mut World, d: &StepsDef, c: &Claim, l: &[P], width: f64, rail_lines: &[Vec<P>], rails: &mut Vec<Barrier>) -> Steps {
-    let mut inferred = vec![];
-    let going_count = (gx::length(l) / d.going).round().max(1.0);
-    let rise = w.map.terrain.as_ref().map(|t| t.at(gx::round_pt(l[l.len() - 1])) - t.at(gx::round_pt(l[0])));
-    let (line, rise) = match rise {
-        Some(r) if r < 0.0 => (l.iter().rev().copied().collect::<Vec<P>>(), Some(-r)),
-        r => (l.to_vec(), r),
-    };
-    let (count, riser) = match (c.f("step_count"), rise) {
-        (Some(k), Some(r)) if k >= 1.0 && (d.riser_valid[0]..=d.riser_valid[1]).contains(&(r / k)) => (k, r / k),
-        (Some(k), _) if k >= 1.0 => {
-            inferred.push("riser".to_string());
-            (k, d.riser)
-        }
-        (_, Some(r)) if r / d.riser >= 1.0 => {
-            let k = (r / d.riser).round();
-            inferred.push("count".to_string());
-            (k, r / k)
-        }
-        _ => {
-            inferred.push("count".to_string());
-            inferred.push("riser".to_string());
-            (going_count, d.riser)
-        }
-    };
-    let mut handrail = [false; 2];
-    for (s, sg) in [(0, 1.0), (1, -1.0)] {
-        let side: Vec<P> = line.windows(2).flat_map(|p| {
-            let n = gx::mul(gx::perp(gx::norm(gx::sub(p[1], p[0]))), sg * width / 2.0);
-            [gx::add(p[0], n), gx::add(p[1], n)]
-        }).collect();
-        handrail[s] = rail_lines.iter().any(|r| side.iter().any(|q| gx::line_dist(*q, r) <= d.reach));
-    }
-    let stated = c.s("handrail").map(|v| v != "no");
-    if !handrail.iter().any(|x| *x) && (stated == Some(true) || (stated.is_none() && count * riser > d.rail_rise)) {
-        handrail = if width > d.both_width { [true, true] } else { [false, true] };
-        inferred.push("handrail".to_string());
-        for (s, sg) in [(0, 1.0), (1, -1.0)] {
-            if !handrail[s] {
-                continue;
-            }
-            let side: Vec<P> = line.iter().enumerate().map(|(i, p)| {
-                let t = if i + 1 < line.len() { gx::sub(line[i + 1], *p) } else { gx::sub(*p, line[i - 1]) };
-                gx::add(*p, gx::mul(gx::perp(gx::norm(t)), sg * width / 2.0))
-            }).collect();
-            rails.push(Barrier { kind: "handrail".into(), material: "unknown".into(), line: gx::line_of(&side), height: d.rail_height, gates: vec![], lot: None, inferred: true, source: c.source.clone(), form: "handrail".into(), base: None, thickness: None, see_through: None, attr_src: BTreeMap::new(), filled_by: String::new(), ..Default::default() });
-        }
-    }
-    Steps { line: gx::line_of(&line), width, count: count as u32, riser, handrail, source: c.source.clone(), inferred }
-}
-
 fn pitches(w: &mut World, d: &Pitch) {
-    let (mut lined, mut equipped, mut unknown) = (0, 0, BTreeMap::<String, usize>::new());
-    let claims: Vec<Claim> = w.facts.get(&d.kind).iter().filter(|c| matches(c.s("type"), &d.type_pat)).cloned().collect();
-    for c in claims {
+    let mut n = 0;
+    for c in w.facts.get(&d.kind).iter().filter(|c| matches(c.s("type"), &d.type_pat)) {
         let Some(a) = c.area() else { continue };
-        let Some((ctr, axis, hl, hw)) = gx::obb(a) else { continue };
+        let Some((ctr, _, _, _)) = gx::obb(a) else { continue };
         if !w.in_bounds(ctr) {
             continue;
         }
         let sport_s = c.s("sport").unwrap_or("").to_string();
-        let Some(sp) = sport_s.split(';').find_map(|s| d.sport.get(s)) else {
-            if !sport_s.is_empty() {
-                *unknown.entry(sport_s).or_default() += 1;
-            }
-            continue;
-        };
-        let k = (hl * 2.0 / sp.size[0]).min(hw * 2.0 / sp.size[1]).min(1.0);
-        let (l2, w2) = (sp.size[0] * k / 2.0, sp.size[1] * k / 2.0);
-        let across = gx::perp(axis);
-        let at = |u: f64, v: f64| gx::add(gx::add(ctr, gx::mul(axis, u)), gx::mul(across, v));
-        let mut attrs = BTreeMap::new();
-        attrs.insert("sport".to_string(), sport_s.clone());
-        let mut lines: Vec<Vec<P>> = vec![vec![at(-l2, -w2), at(l2, -w2), at(l2, w2), at(-l2, w2), at(-l2, -w2)]];
-        if sp.halfway {
-            lines.push(vec![at(0.0, -w2), at(0.0, w2)]);
-        }
-        let ring = |cu: f64, r: f64, from: f64, to: f64| -> Vec<P> {
-            (0..=d.sides).map(|i| {
-                let t = from + (to - from) * i as f64 / d.sides as f64;
-                at(cu + r * t.cos(), r * t.sin())
-            }).collect()
-        };
-        use std::f64::consts::{FRAC_PI_2, PI, TAU};
-        if sp.circle > 0.0 {
-            lines.push(ring(0.0, sp.circle * k, 0.0, TAU));
-        }
-        for sg in [-1.0, 1.0] {
-            let end = sg * l2;
-            if sp.box_[0] > 0.0 {
-                let (bd, bw) = (sp.box_[0] * k * -sg, sp.box_[1] * k / 2.0);
-                lines.push(vec![at(end, -bw), at(end + bd, -bw), at(end + bd, bw), at(end, bw)]);
-            }
-            if sp.arc > 0.0 {
-                let (from, to) = if sg < 0.0 { (-FRAC_PI_2, FRAC_PI_2) } else { (FRAC_PI_2, PI + FRAC_PI_2) };
-                lines.push(ring(end, sp.arc * k, from, to));
-            }
-        }
-        for l in lines {
-            w.map.markings.push(Marking { kind: "pitch_line".into(), line: gx::line_of(&l), width: d.line_width, dash: [0.0, 0.0], color: "white".into(), inferred: true, filled_by: String::new(), attrs: attrs.clone() });
-        }
-        lined += 1;
-        if sp.equipment.is_empty() || w.map.props.iter().any(|o| d.mapped.contains(&o.kind) && a.contains(&geo::Point(P { x: o.p[0], y: o.p[1] }))) {
-            continue;
-        }
-        for sg in [-1.0, 1.0] {
-            let p = at(sg * l2, 0.0);
-            let face = gx::mul(axis, -sg);
-            let mut pa = BTreeMap::new();
-            pa.insert("sport".to_string(), sport_s.clone());
-            w.map.props.push(Prop { kind: sp.equipment.clone(), p: gx::round_pt(p), height: sp.height, yaw: face.x.atan2(face.y), text: String::new(), source: c.source.clone(), inferred: true, attrs: pa, filled_by: String::new() });
-        }
-        equipped += 1;
+        w.area.surfaces.push(ObservedSurface {
+            kind: "pitch".into(),
+            rings: gx::rings_of(a),
+            lot: None,
+            source: c.source.clone(),
+            lift: None,
+            area_use: (!sport_s.is_empty()).then_some(sport_s),
+            material: c.s("surface").and_then(map::surface::normalize_surface).map(str::to_string),
+            colour: None,
+        });
+        n += 1;
     }
-    w.ledger.infer("pitches lined from their stated sport's rulebook, scaled to the outline", lined);
-    w.ledger.infer("pitches given their sport's goals or hoops at the short ends", equipped);
-    if !unknown.is_empty() {
-        w.ledger.gap("pitch lines", format!("sports with no rulebook field in path.pitch.sport: {unknown:?}"));
+    w.ledger.observe("mapped sport pitches", n);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::claims::{ByKind, Geom};
+    use map::ledger::Ledger;
+    use observe::world::Place;
+
+    #[test]
+    fn paths_without_surface_or_with_raw_osm_surface_emit_canonical_kinds() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        map::defs::init(&root);
+        let mk = |fid: &str, y: f64, surf: Option<&str>| {
+            let mut attrs = std::collections::BTreeMap::new();
+            attrs.insert("class".into(), serde_json::json!("footway"));
+            attrs.insert("width".into(), serde_json::json!(2.0));
+            if let Some(s) = surf {
+                attrs.insert("surface".into(), serde_json::json!(s));
+            }
+            Claim { source: "osm".into(), unit: String::new(), fid: fid.into(), kind: "path".into(), geom: Geom::Line(vec![P { x: -10.0, y }, P { x: 10.0, y }]), attrs, priority: 1, attrs_only: false }
+        };
+        let facts = ByKind::new(vec![mk("p0", 0.0, None), mk("p1", 5.0, Some("pebblestone")), mk("p2", 10.0, Some("concrete:plates"))]);
+        let mut w = World::new(Place { lat: 52.21, lon: 5.39, half: 30.0, label: "nl_0013".into() }, facts, vec![], Ledger::default());
+        run(&mut w).unwrap();
+        let pal = map::defs::raw("render/palette").unwrap();
+        let order: Vec<&str> = pal["surface_order"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(w.area.surfaces.len(), 3);
+        for s in &w.area.surfaces {
+            assert!(order.contains(&s.kind.as_str()), "unexpected surface kind {}", s.kind);
+        }
+        assert!(w.area.surfaces.iter().any(|s| s.kind == "walk"));
+        assert!(w.area.surfaces.iter().any(|s| s.kind == "gravel" && s.material.as_deref() == Some("gravel")));
+        assert!(w.area.surfaces.iter().any(|s| s.kind == "concrete" && s.material.as_deref() == Some("concrete")));
     }
 }

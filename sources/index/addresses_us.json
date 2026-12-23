@@ -1,0 +1,20 @@
+[
+ {
+  "url": "https://pascogis.pascocountyfl.net/gisweb/rest/services/Accela/PascoAccela_OP/FeatureServer/0",
+  "title": "Pasco County address points (FL)",
+  "bbox": [
+   28.171,
+   -82.85,
+   28.479,
+   -82.055
+  ],
+  "kind": "address",
+  "fields": {
+   "housenumber": "ADDRESS_NUMBER",
+   "street": "FULL_STREET_NAME",
+   "unit": "UNIT_IDENTIFIER",
+   "postcode": "ZIP_CODE5",
+   "status": "STATUS"
+  }
+ }
+]

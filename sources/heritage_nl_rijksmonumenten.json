@@ -1,0 +1,46 @@
+{
+ "id": "heritage_nl_rijksmonumenten",
+ "name": "RCE Rijksmonumenten (Netherlands National Heritage Monuments)",
+ "license": "CC0 (Rijksdienst voor het Cultureel Erfgoed / PDOK)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   50.7,
+   3.3,
+   53.6,
+   7.3
+  ]
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  52.35193,
+  4.86759
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://service.pdok.nl/rce/ps-ch/wfs/v1_0?service=WFS&version=2.0.0&request=GetFeature&typeNames=ps-ch:rce_inspire_polygons&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&srsName=EPSG:4326&outputFormat=application/json&count={count}&startIndex={start}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "localid": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "register_id": "localid"
+   }
+  }
+ ]
+}

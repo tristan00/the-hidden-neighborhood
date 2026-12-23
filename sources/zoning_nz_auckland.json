@@ -1,0 +1,71 @@
+{
+ "id": "zoning_nz_auckland",
+ "name": "Auckland Unitary Plan Base Zones (New Zealand)",
+ "license": "CC BY 4.0 (Auckland Council)",
+ "notes": [
+  "Auckland Unitary Plan Operative Base Zones (Unitary_Plan_Base_Zone/FeatureServer/0) mapped via GROUPZONE to standard landuse classes in EPSG:4326."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   -37.3,
+   174.1,
+   -35.85,
+   175.55
+  ]
+ ],
+ "countries": [
+  "NZL"
+ ],
+ "sample": [
+  -36.86887,
+  174.75532
+ ],
+ "tile_zoom": 15,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services1.arcgis.com/n4yPwebTjJCmXB6W/arcgis/rest/services/Unitary_Plan_Base_Zone/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,GROUPZONE,ZONE&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 500,
+  "max_pages": 5,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "use": "GROUPZONE",
+    "zoning_name": "ZONE"
+   },
+   "codes": {
+    "use": [
+     [
+      "1",
+      "park"
+     ],
+     [
+      "2",
+      "residential"
+     ],
+     [
+      "3",
+      "commercial"
+     ],
+     [
+      "4",
+      "farmland"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

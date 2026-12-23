@@ -1,35 +1,16 @@
-title = "The Hidden Neighborhood"
+title = "Hidden Kingdom"
 window = [1280, 720]
 font_size = 16.0
-heading_size = 32.0
-margin = 12.0
-gap = 8.0
-text = [240, 240, 236]
-muted_text = [165, 175, 192]
-panel = [10, 12, 16, 210]
-panel_border = [90, 100, 120]
-button = [36, 40, 48]
-button_hover = [52, 60, 74]
-button_focus = [70, 96, 140]
-button_primary = [42, 92, 144]
-button_primary_hover = [56, 114, 174]
-button_primary_focus = [78, 138, 204]
-border_focus = [140, 185, 245]
+text = [240, 238, 232]
+panel = [10, 14, 22, 232]
+panel_border = [96, 112, 134]
+button = [28, 36, 48]
+button_hover = [42, 54, 72]
+button_primary = [226, 196, 128]
+button_primary_hover = [242, 214, 150]
+border_focus = [232, 198, 124]
 border_px = 2.0
 icon_px = 14.0
-icon_ink = [240, 240, 236]
-
-skyline_px = [1280, 720]
-tower_width = [40, 140]
-tower_height = [0.15, 0.6]
-window_px = [4, 6]
-window_gap = [6, 10]
-lit_share = 0.33
-sky_top = [6, 8, 20]
-sky_horizon = [30, 34, 64]
-tower = [12, 13, 18]
-lit = [255, 214, 140]
-skyline_seed = 1
 
 builds = "out"
 
@@ -42,19 +23,8 @@ tile_idle_ms = 100
 zoom = 16
 zoom_range = [3, 19]
 halves = [150.0, 250.0, 400.0]
-box_colour = [255, 196, 0]
+box_colour = [232, 198, 124]
 box_step = 0.1
 
-build_lines = 14
 
 tour_frames = 60
-
-[icons]
-play = [[[-0.5, -0.7], [0.7, 0.0], [-0.5, 0.7]]]
-pin = [[[0.0, -0.9], [-0.55, 0.1], [-0.4, 0.6], [0.0, 0.8], [0.4, 0.6], [0.55, 0.1]]]
-build = [[[-0.7, -0.8], [0.7, -0.8], [0.7, 0.1], [0.0, 0.8], [-0.7, 0.1]]]
-back = [[[0.6, -0.7], [-0.6, 0.0], [0.6, 0.7]]]
-load = [[[-0.8, -0.7], [0.8, -0.7], [0.8, 0.4], [0.0, 0.4], [-0.2, 0.7], [-0.8, 0.7]]]
-search = [[[-0.2, 0.8], [0.4, 0.6], [0.6, 0.0], [0.4, -0.4], [0.9, -0.8], [0.7, -0.9], [0.2, -0.5], [-0.2, -0.6], [-0.6, -0.4], [-0.8, 0.1], [-0.6, 0.6]]]
-quit = [[[-0.8, -0.6], [-0.6, -0.8], [0.8, 0.6], [0.6, 0.8]], [[0.6, -0.8], [0.8, -0.6], [-0.6, 0.8], [-0.8, 0.6]]]
-pick = [[[0.0, -0.6], [0.6, 0.0], [0.0, 0.6], [-0.6, 0.0]]]

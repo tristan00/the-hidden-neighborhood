@@ -1,0 +1,91 @@
+{
+ "id": "transit_de_direct",
+ "name": "Germany Direct GTFS Transit Feed (VBB Berlin-Brandenburg)",
+ "license": "CC BY 4.0 (VBB)",
+ "role": "facts",
+ "adapter": "gtfs",
+ "priority": 10,
+ "coverage": [
+  [
+   51.35,
+   11.2,
+   53.6,
+   14.8
+  ]
+ ],
+ "countries": [
+  "DEU"
+ ],
+ "sample": [
+  52.48823,
+  13.39337
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "feeds": [
+   {
+    "id": "de_berlin_vbb",
+    "provider": "VBB Berlin-Brandenburg",
+    "url": "https://www.vbb.de/vbbgtfs",
+    "bbox": [
+     51.35,
+     11.2,
+     53.6,
+     14.8
+    ],
+    "countries": [
+     "DE"
+    ]
+   }
+  ],
+  "max_span_deg": 8.0,
+  "max_feeds": 2,
+  "max_feed_bytes": 419430400,
+  "max_table_bytes": 1073741824,
+  "pad_m": 60.0
+ },
+ "rules": [
+  {
+   "match": {
+    "stop_id": "*"
+   },
+   "kind": "transit_stop",
+   "geom": "point",
+   "attrs": {
+    "name": "stop_name",
+    "stop_id": "stop_id",
+    "routes": "routes",
+    "mode": "route_type",
+    "departures_per_day": "departures",
+    "headway_s": "headway_s",
+    "service_date": "service_date",
+    "feed": "feed",
+    "operator": "provider"
+   },
+   "codes": {
+    "mode": [
+     [
+      "0|9*",
+      "tram"
+     ],
+     [
+      "1|4*",
+      "subway"
+     ],
+     [
+      "2|1*",
+      "rail"
+     ],
+     [
+      "3|7*|11|8*",
+      "bus"
+     ],
+     [
+      "4",
+      "ferry"
+     ]
+    ]
+   }
+  }
+ ]
+}

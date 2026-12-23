@@ -64,8 +64,27 @@ pub struct Ages {
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
+pub struct Regime {
+    pub size: Vec<f64>,
+    pub size5: f64,
+    pub children: f64,
+    pub seniors: f64,
+    pub dogs: f64,
+    pub cats: f64,
+    pub cars: [f64; 2],
+    pub roles: BTreeMap<String, f64>,
+    pub students: f64,
+    pub student_age: u32,
+    pub apartment_m2: f64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct CensusDef {
     pub tilt_max: f64,
+    pub global: Country,
+    #[serde(default)]
+    pub regime: BTreeMap<String, Regime>,
     pub country: BTreeMap<String, Country>,
     pub ages: Ages,
 }
@@ -103,14 +122,48 @@ fn tilt(p: &[f64], top: f64, mean: f64, tilt_max: f64) -> Vec<f64> {
 
 pub fn census(map: &Map) -> Result<Option<Country>> {
     let d: CensusDef = def("census")?;
+    let mut out = d.global.clone();
+    let reg = map.meta.fabric.demographic_regime.as_deref().and_then(|r| d.regime.get(r));
+    if let Some(r) = reg {
+        out.size = r.size.clone();
+        out.size5 = r.size5;
+        out.children = r.children;
+        out.seniors = r.seniors;
+        out.dogs = r.dogs;
+        out.cats = r.cats;
+        out.cars = r.cars;
+        out.roles = r.roles.clone();
+        out.students = r.students;
+        out.student_age = r.student_age;
+        out.apartment_m2 = r.apartment_m2;
+    }
     let code = sources::countries::at(map.meta.lat, map.meta.lon)?;
-    let mut out = code.and_then(|c| d.country.get(&c).cloned());
-    if let (Some(k), Some((m2, _))) = (out.as_mut(), map.meta.rates.get("dwelling_m2")) {
+    if let Some(c) = code.and_then(|id| d.country.get(&id)) {
+        if reg.is_none() {
+            out.size = c.size.clone();
+            out.size5 = c.size5;
+            out.children = c.children;
+            out.seniors = c.seniors;
+            out.dogs = c.dogs;
+            out.cats = c.cats;
+            out.cars = c.cars;
+            out.roles = c.roles.clone();
+            out.students = c.students;
+            out.student_age = c.student_age;
+            out.apartment_m2 = c.apartment_m2;
+        }
+        out.school = c.school;
+        out.weekend = c.weekend.clone();
+        out.names = c.names.clone();
+        out.dog_names = c.dog_names.clone();
+        out.cat_names = c.cat_names.clone();
+    }
+    if let Some((m2, _)) = map.meta.rates.get("dwelling_m2") {
         if *m2 > 0.0 {
-            k.apartment_m2 = *m2;
+            out.apartment_m2 = *m2;
         }
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 pub fn interp(t: &[(f64, f64)], x: f64) -> f64 {
@@ -239,4 +292,52 @@ pub fn run(c: &mut Ctx, census: Option<Country>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use map::game::{GameLayer, Home};
+    use map::ledger::Ledger;
+    use map::schema::{Building, Meta};
+
+    #[test]
+    fn non_whitelist_countries_populate_residents_via_regime_rates_and_global_baseline() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+        map::defs::init(root);
+        let sites = [
+            ("EST", 59.437, 24.7536, Some("dense_urban_singles")),
+            ("JPN", 35.680, 139.765, Some("aging_town")),
+            ("CAN", 43.680, -79.413, Some("family_suburban")),
+            ("ITA", 41.902, 12.496, None),
+            ("IRL", 53.349, -6.260, Some("mixed_residential")),
+            ("NZL", -41.286, 174.776, None),
+        ];
+        for (tag, lat, lon, reg) in sites {
+            let mut map = Map {
+                meta: Meta { lat, lon, half_size: 100.0, ..Default::default() },
+                buildings: vec![Building {
+                    id: 0,
+                    class: "apartments".into(),
+                    levels: 3.0,
+                    rings: vec![vec![[0.0, 0.0], [15.0, 0.0], [15.0, 12.0], [0.0, 12.0], [0.0, 0.0]]],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            map.meta.fabric.demographic_regime = reg.map(str::to_string);
+            map.meta.rates.insert("household_size".into(), (2.1, "census".into()));
+            let c = census(&map).unwrap().expect("global/regime baseline must never hard-stop");
+            let mut layer = GameLayer {
+                seed: 42,
+                homes: vec![Home { unit: 0, building: 0, ..Default::default() }, Home { unit: 1, building: 0, ..Default::default() }],
+                ..Default::default()
+            };
+            let mut ledger = Ledger::default();
+            let mut ctx = Ctx { map: &map, layer: &mut layer, ledger: &mut ledger, grid: None };
+            run(&mut ctx, Some(c)).unwrap();
+            assert!(!layer.homes[0].residents.is_empty(), "{tag} home 0 has no residents");
+            assert!(!layer.homes[1].residents.is_empty(), "{tag} home 1 has no residents");
+        }
+    }
 }

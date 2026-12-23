@@ -1,0 +1,83 @@
+{
+ "id": "signs_nl_rotterdam",
+ "name": "Gemeente Rotterdam traffic signs (VERKEERSBORDEN)",
+ "license": "Gemeente Rotterdam open data (public keyless ArcGIS services; the catalogue row says public domain, terms not re-read)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   51.84,
+   4.0,
+   52.0,
+   4.62
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://diensten.rotterdam.nl/arcgis/rest/services/SB_Infra/Verkeersborden/MapServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "MODELNUMMER": "*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "type": "MODELNUMMER"
+   },
+   "codes": {
+    "type": [
+     [
+      "S",
+      "street_name"
+     ],
+     [
+      "B06*",
+      "give_way"
+     ],
+     [
+      "B07*",
+      "stop"
+     ],
+     [
+      "A01*",
+      "speed_limit"
+     ],
+     [
+      "C02*",
+      "no_entry"
+     ],
+     [
+      "C03*|C04*",
+      "one_way"
+     ],
+     [
+      "L02*",
+      "pedestrian_crossing"
+     ],
+     [
+      "E04*",
+      "parking"
+     ],
+     [
+      "J*",
+      "warning"
+     ]
+    ]
+   }
+  }
+ ],
+ "countries": [
+  "NLD"
+ ],
+ "sample": [
+  51.87609,
+  4.49769
+ ]
+}

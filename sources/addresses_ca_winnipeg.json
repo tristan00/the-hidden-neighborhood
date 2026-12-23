@@ -1,0 +1,45 @@
+{
+ "id": "addresses_ca_winnipeg",
+ "name": "City of Winnipeg Addresses",
+ "license": "Open Government Licence - Winnipeg",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   49.71,
+   -97.35,
+   50.0,
+   -96.95
+  ]
+ ],
+ "countries": [
+  "CAN"
+ ],
+ "sample": [
+  49.89527,
+  -97.18681
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.winnipeg.ca/resource/cam2-ii3u.geojson?$where=intersects(point,'POLYGON(({w}%20{s},{e}%20{s},{e}%20{n},{w}%20{n},{w}%20{s}))')&$order=:id&$limit={count}&$offset={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "street_number": "*",
+    "street_name": "*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "street_number",
+    "street": "street_name"
+   }
+  }
+ ]
+}

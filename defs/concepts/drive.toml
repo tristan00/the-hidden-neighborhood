@@ -8,7 +8,6 @@ smooth = 0.35
 apron_share = 0.5
 pad_surface = "paving"
 surface = "driveway"
-tag_material = { asphalt = "asphalt", concrete = "concrete", "concrete:plates" = "concrete", paving_stones = "paving", sett = "paving", bricks = "paving", gravel = "gravel", fine_gravel = "gravel", compacted = "gravel", paved = "asphalt" }
 cover_material = { concrete = "concrete", paved = "asphalt", bare = "gravel" }
 material_share = 0.6
 rect_fill = 0.8

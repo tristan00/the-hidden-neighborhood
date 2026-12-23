@@ -1,0 +1,50 @@
+{
+ "id": "buildings_gb_historic_scotland",
+ "name": "Historic Environment Scotland Listed Buildings",
+ "license": "Open Government Licence v3.0 (Historic Environment Scotland)",
+ "role": "facts",
+ "adapter": "features",
+ "priority": 40,
+ "authority": {
+  "name": 60
+ },
+ "coverage": [
+  [
+   54.6,
+   -8.7,
+   60.9,
+   -0.7
+  ]
+ ],
+ "countries": [
+  "GBR"
+ ],
+ "sample": [
+  55.86896,
+  -4.29129
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://inspire.hes.scot/arcgis/rest/services/HES/Listed_Buildings/MapServer/1/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=DES_REF,DES_TITLE,CATEGORY&f=geojson",
+  "page": 1000,
+  "max_pages": 1,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "DES_REF": "*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "set": {
+    "type": "historic"
+   },
+   "attrs": {
+    "name": "DES_TITLE",
+    "register_id": "DES_REF"
+   }
+  }
+ ]
+}

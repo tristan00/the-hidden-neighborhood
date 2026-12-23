@@ -5,6 +5,7 @@ pub mod heldout;
 pub mod photos;
 pub mod plan;
 pub mod report;
-pub mod view;
+pub mod stage1;
+pub mod stage3;
 
 pub(crate) const P90: f64 = 0.9;

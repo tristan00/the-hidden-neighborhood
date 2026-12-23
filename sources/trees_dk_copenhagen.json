@@ -38,13 +38,14 @@
    "match": {},
    "kind": "tree",
    "geom": "point",
-   "attrs": {
-    "species": "traeart|slaegt",
-    "leaf_type": "slaegt",
-    "name_da": "dansk_navn",
-    "planted": "planteaar",
-    "register_id": "id"
-   },
+    "attrs": {
+     "species": "traeart|slaegt",
+     "genus": "slaegt",
+     "leaf_type": "slaegt",
+     "name_da": "dansk_navn",
+     "planted": "planteaar",
+     "register_id": "id"
+    },
    "codes": {
     "leaf_type": [
      [

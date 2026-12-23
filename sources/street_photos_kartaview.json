@@ -1,0 +1,23 @@
+{
+ "id": "street_photos_kartaview",
+ "name": "KartaView street-level imagery",
+ "license": "CC BY-SA 4.0 (KartaView contributors)",
+ "role": "evidence",
+ "adapter": "street_photos",
+ "priority": 0,
+ "coverage": "global",
+ "sample": [
+  30.286,
+  -97.744
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "format": "kartaview",
+  "search": "https://api.kartaview.org/2.0/photo/?lat={lat}&lng={lon}&radius={radius}&page={page}",
+  "limit": 100,
+  "max_pages": 5,
+  "image": "imageLthUrl",
+  "outer": 2.0,
+  "max_photos": 60
+ }
+}

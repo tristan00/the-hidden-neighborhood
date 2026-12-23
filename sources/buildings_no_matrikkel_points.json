@@ -1,0 +1,172 @@
+{
+ "id": "buildings_no_matrikkel_points",
+ "name": "Kartverket Matrikkelen national building points (SSB types, Norway)",
+ "license": "NLOD 2.0 / CC BY 4.0 (Kartverket)",
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 52,
+ "coverage": [
+  [
+   57.9,
+   4.5,
+   71.2,
+   31.2
+  ]
+ ],
+ "countries": [
+  "NOR"
+ ],
+ "sample": [
+  65.8362,
+  13.1881
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "url": "https://wfs.geonorge.no/skwms1/wfs.matrikkelen-bygningspunkt?service=WFS&version=2.0.0&request=GetFeature&typeNames=app:Bygning&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "crs": 4326,
+  "axis": "xy",
+  "page": 1000,
+  "max_pages": 10
+ },
+ "rules": [
+  {
+   "match": {
+    "bygningstype": "*"
+   },
+   "kind": "building",
+   "geom": "point",
+   "attrs": {
+    "type": "bygningstype",
+    "register_id": "bygningsnummer|bygningId"
+   },
+   "codes": {
+    "type": [
+     [
+      "111|112|113",
+      "detached"
+     ],
+     [
+      "121|122|123|124",
+      "semidetached_house"
+     ],
+     [
+      "131|133|135|136",
+      "terrace"
+     ],
+     [
+      "141|142|143|144|145|146",
+      "apartments"
+     ],
+     [
+      "151|152|159",
+      "dormitory"
+     ],
+     [
+      "161|162|163",
+      "cabin"
+     ],
+     [
+      "181|182",
+      "garage"
+     ],
+     [
+      "183",
+      "boathouse"
+     ],
+     [
+      "193|199",
+      "residential"
+     ],
+     [
+      "211|212|214|216|219",
+      "industrial"
+     ],
+     [
+      "221|223|229",
+      "service"
+     ],
+     [
+      "231|232|233|239",
+      "warehouse"
+     ],
+     [
+      "241|243|244|245|248|249",
+      "barn"
+     ],
+     [
+      "242",
+      "greenhouse"
+     ],
+     [
+      "311|312|313|319",
+      "office"
+     ],
+     [
+      "321|322|323|329",
+      "retail"
+     ],
+     [
+      "330",
+      "commercial"
+     ],
+     [
+      "411|412|415|416|419|429",
+      "transportation"
+     ],
+     [
+      "431|439",
+      "parking"
+     ],
+     [
+      "441|449",
+      "service"
+     ],
+     [
+      "511|512|519|521|522|523|524|529",
+      "hotel"
+     ],
+     [
+      "531|532|533|539",
+      "commercial"
+     ],
+     [
+      "611|612|613|614|615|616|619",
+      "school"
+     ],
+     [
+      "621|623|629",
+      "university"
+     ],
+     [
+      "641|642|643|649",
+      "civic"
+     ],
+     [
+      "651|652|653|654|655|659",
+      "sports_hall"
+     ],
+     [
+      "661|662|663|669",
+      "civic"
+     ],
+     [
+      "671|672|673|674|675|679",
+      "church"
+     ],
+     [
+      "719|721|722|723|729|731|732|739",
+      "hospital"
+     ],
+     [
+      "819|821|822|823|824|825|829|840",
+      "public"
+     ],
+     [
+      "999",
+      "yes"
+     ]
+    ]
+   }
+  }
+ ]
+}

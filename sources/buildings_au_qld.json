@@ -48,6 +48,13 @@
     "ground_elevation": "dtm_centre",
     "survey": "featuresourceproject",
     "survey_date": "captureenddate"
+   },
+   "derive": {
+    "height": [
+     "-",
+     "bsm_max",
+     "dtm_centre"
+    ]
    }
   }
  ]
